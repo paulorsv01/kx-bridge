@@ -50,6 +50,7 @@ from kobrax_client import KobraXClient
 # Extracted modules, re-exported here so existing imports (tests, callers)
 # keep working against kobrax_moonraker_bridge unchanged.
 from spoolman_client import SpoolmanClient
+from kxgauge_client import KXGaugeClient
 from gcode_store import GCodeStore
 from gcode_meta import (
     _parse_gcode_estimated_time,
@@ -98,11 +99,44 @@ from bridge_logging import (
     _browser_handler,
 )
 
-from bridge_constants import KOBRA_TO_KLIPPER_STATE, MOONRAKER_VERSION, KLIPPER_VERSION
+from bridge_constants import (
+    KOBRA_TO_KLIPPER_STATE, MOONRAKER_VERSION, KLIPPER_VERSION,
+    DEFAULT_KXGAUGE_MAPPING,
+)
 
 
 class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                    MoonrakerCompatMixin, EndpointsMixin):
+    def _kxgauge_notify_state(self, kobra_state: str) -> None:
+        """Fires the mapped KXGauge emotion for a state set outside of
+        _on_print (offline transitions in _poll_loop/run_bridge, which set
+        self._state["kobra_state"] directly rather than through the MQTT
+        print/report callback)."""
+        if not self._kxgauge:
+            return
+        emotion = self._kxgauge_mapping.get(kobra_state)
+        if emotion:
+            self._kxgauge.set_emotion(emotion)
+
+    def _load_kxgauge_mapping_config(self) -> dict[str, str]:
+        """Reads [kxgauge_mapping] (kobra_state -> KXGauge emotion name) from
+        config.ini. Falls back to DEFAULT_KXGAUGE_MAPPING for any state not
+        present in the file, or entirely if the section is missing."""
+        import configparser
+        cfg_path = self._find_config_path()
+        if not cfg_path.is_file():
+            return dict(DEFAULT_KXGAUGE_MAPPING)
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(cfg_path, encoding="utf-8")
+        sec = "kxgauge_mapping"
+        if not cfg.has_section(sec):
+            return dict(DEFAULT_KXGAUGE_MAPPING)
+        out = dict(DEFAULT_KXGAUGE_MAPPING)
+        for key, value in cfg.items(sec):
+            if value.strip():
+                out[key] = value.strip().lower()
+        return out
+
     def __init__(self, client: KobraXClient, args=None, store=None, printer_id: str = "1", all_bridges=None):
         self.client = client
         self._args = args
@@ -237,6 +271,18 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
         self._spoolman_slot_reported: dict[int, float] = {}  # per-slot mm already sent to Spoolman
         self._spoolman_last_usage: float = 0.0   # supplies_usage at last attribution tick
         self._spoolman_last_sync: float = 0.0
+
+        # KXGauge display (https://gitea.it-drui.de/viewit/kxgauge)
+        _kg_url = (getattr(args, "kxgauge_url", "") or "").strip()
+        _kg_enabled = bool(int(getattr(args, "kxgauge_enabled", 0) or 0))
+        try:
+            _kg_heat_peak = float(getattr(args, "kxgauge_heat_peak", 250) or 250)
+        except (TypeError, ValueError):
+            _kg_heat_peak = 250.0
+        self._kxgauge: KXGaugeClient | None = (
+            KXGaugeClient(_kg_url, _kg_heat_peak) if (_kg_enabled and _kg_url) else None
+        )
+        self._kxgauge_mapping: dict[str, str] = self._load_kxgauge_mapping_config()
 
         # Validate theme name (no special characters or umlauts)
         raw_theme = (getattr(args, "ui_theme", None) or "default").strip()
@@ -873,6 +919,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                         _offline = False
                         self._state["print_state"] = "standby"
                         self._state["kobra_state"] = "free"
+                        self._kxgauge_notify_state("free")
                         self._state["connection_error"] = ""
                         log.info("MQTT connection re-established")
                     except Exception as e:
@@ -901,6 +948,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                     log.warning("MQTT connection lost (query returned no response) - switching to offline mode")
                     self._state["print_state"] = "error"
                     self._state["kobra_state"] = "offline"
+                    self._kxgauge_notify_state("offline")
                     self._state["connection_error"] = f"MQTT connection lost ({self._args.printer_ip})"
                     try:
                         self.client.disconnect()
@@ -955,6 +1003,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                     log.info("Printer unreachable - switching to offline mode")
                     self._state["print_state"] = "error"
                     self._state["kobra_state"] = "offline"
+                    self._kxgauge_notify_state("offline")
                     self._state["connection_error"] = f"Printer unreachable ({self._args.printer_ip})"
                     try:
                         self.client.disconnect()
@@ -1034,6 +1083,7 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_post("/api/connect",             bridge.handle_api_connect)
     r.add_post("/api/disconnect",          bridge.handle_api_disconnect)
     r.add_post("/api/restart",             bridge.handle_api_restart)
+    r.add_post("/api/kxgauge/test",        bridge.handle_kx_kxgauge_test)
     r.add_post("/api/speed",               bridge.handle_api_speed)
     r.add_post("/api/ams/feed",            bridge.handle_api_ams_feed)
     r.add_post("/api/ams/set_slot",        bridge.handle_api_ams_set_slot)
@@ -1121,6 +1171,9 @@ def _build_per_printer_args(base_args, p: dict):
     a.power_on_url     = p.get("power_on_url")     or getattr(base_args, "power_on_url", "")     or ""
     a.power_off_url    = p.get("power_off_url")    or getattr(base_args, "power_off_url", "")    or ""
     a.power_status_url = p.get("power_status_url") or getattr(base_args, "power_status_url", "") or ""
+    a.kxgauge_url       = p.get("kxgauge_url")       or getattr(base_args, "kxgauge_url", "")       or ""
+    a.kxgauge_enabled   = p.get("kxgauge_enabled")   or getattr(base_args, "kxgauge_enabled", 0)    or 0
+    a.kxgauge_heat_peak = p.get("kxgauge_heat_peak") or getattr(base_args, "kxgauge_heat_peak", 250) or 250
     return a
 
 
@@ -1185,6 +1238,7 @@ async def run_bridge(args):
             log.warning(f"[Printer {pid}] Connection failed: {err} - offline mode")
             bridge._state["print_state"] = "error"
             bridge._state["kobra_state"] = "offline"
+            bridge._kxgauge_notify_state("offline")
             bridge._state["connection_error"] = err
 
         threading.Thread(
@@ -1284,6 +1338,11 @@ def main():
                         help="Spoolman URL (e.g. http://192.168.x.x:7912); leave empty to disable")
     parser.add_argument("--spoolman-sync-rate", type=int, default=env_loader.SPOOLMAN_SYNC_RATE,
                         help="Mid-print filament sync interval in seconds (0 = only on print end)")
+    parser.add_argument("--kxgauge-url",        default=env_loader.KXGAUGE_URL,
+                        help="KXGauge display base URL (e.g. http://192.168.x.x); leave empty to disable")
+    parser.add_argument("--kxgauge-enabled",    type=int, default=env_loader.KXGAUGE_ENABLED)
+    parser.add_argument("--kxgauge-heat-peak",  type=float, default=env_loader.KXGAUGE_HEAT_PEAK,
+                        help="Target temperature (°C) the KXGauge heat-ring scale maxes out at")
     parser.add_argument("--poll-interval", type=int, default=env_loader.POLL_INTERVAL,
                         help="Printer poll interval in seconds")
     parser.add_argument("--verbose-http-log", type=int, default=env_loader.VERBOSE_HTTP_LOG,

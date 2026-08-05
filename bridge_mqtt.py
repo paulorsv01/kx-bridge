@@ -40,6 +40,8 @@ class MqttCallbacksMixin:
         self._state["nozzle_target"] = float(d.get("target_nozzle_temp", 0))
         self._state["bed_temp"]      = float(d.get("curr_hotbed_temp", 0))
         self._state["bed_target"]    = float(d.get("target_hotbed_temp", 0))
+        if self._kxgauge:
+            self._kxgauge.set_heat_celsius(self._state["nozzle_temp"])
         self._push_status_update()
 
     def _on_print(self, payload: dict):
@@ -48,6 +50,10 @@ class MqttCallbacksMixin:
         self._state["print_state"]    = KOBRA_TO_KLIPPER_STATE.get(kobra_state, "printing")
         if kobra_state:
             self._state["kobra_state"] = kobra_state
+            if self._kxgauge:
+                emotion = self._kxgauge_mapping.get(kobra_state)
+                if emotion:
+                    self._kxgauge.set_emotion(emotion)
 
         # Automatically switch on the camera at print start (settings option).
         # Centralized here so it covers all print start paths (OrcaSlicer + UI).

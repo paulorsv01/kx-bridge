@@ -76,6 +76,58 @@ function _updateSpoolmanStatusDot(){
   }
 }
 
+// ── KXGauge ──
+var _kxgaugeMapping={};
+var KXGAUGE_EMOTIONS=['neutral','happy','angry','tired','surprised','curious','confused',
+  'sleepy','love','dizzy','crying','focused','glee','sad','worried','annoyed','skeptic',
+  'frustrated','unimpressed','suspicious','squint','furious','scared','awe'];
+var KXGAUGE_STATES=['free','printing','paused','pause','finished','error','offline'];
+function renderKxgaugeMapping(){
+  var wrap=document.getElementById('kxgauge-mapping-list');
+  if(!wrap)return;
+  wrap.innerHTML='';
+  KXGAUGE_STATES.forEach(function(state){
+    var row=document.createElement('div');
+    row.className='set-row';
+    var lbl=document.createElement('label');
+    lbl.textContent=state;
+    var sel=document.createElement('select');
+    sel.dataset.state=state;
+    KXGAUGE_EMOTIONS.forEach(function(em){
+      var opt=document.createElement('option');
+      opt.value=em;opt.textContent=em;
+      if((_kxgaugeMapping[state]||'')===em)opt.selected=true;
+      sel.appendChild(opt);
+    });
+    sel.onchange=function(){_kxgaugeMapping[state]=sel.value;};
+    row.appendChild(lbl);row.appendChild(sel);
+    wrap.appendChild(row);
+  });
+}
+function _resetKxgaugeStatusDot(){
+  var dot=document.getElementById('kxgauge-status-dot');
+  var lbl=document.getElementById('kxgauge-status-lbl');
+  if(!dot||!lbl)return;
+  dot.style.color='var(--txt2)';lbl.textContent='';
+}
+function testKxgaugeConnection(){
+  var dot=document.getElementById('kxgauge-status-dot');
+  var lbl=document.getElementById('kxgauge-status-lbl');
+  var url=(document.getElementById('s-kxgauge-url')||{}).value||'';
+  if(lbl)lbl.textContent='…';
+  post('/api/kxgauge/test',{url:url}).then(function(r){return r.json()}).then(function(d){
+    if(d.error){
+      if(dot)dot.style.color='var(--err)';
+      if(lbl)lbl.textContent=d.error;
+      return;
+    }
+    if(dot)dot.style.color='var(--ok)';
+    if(lbl)lbl.textContent='verbunden'+(d.emotion?' ('+d.emotion+')':'');
+  }).catch(function(){
+    if(dot)dot.style.color='var(--err)';
+    if(lbl)lbl.textContent='nicht erreichbar';
+  });
+}
 function _buildSpoolmanSection(){
   var sec=document.getElementById('fd-spoolman-section');
   var rows=document.getElementById('fd-spoolman-rows');
@@ -411,6 +463,11 @@ function applyLang(){
   setText('modal-sec-spoolman',T.modal_sec_spoolman||'Spoolman');
   setText('lbl-spoolman-url',T.lbl_spoolman_url||'Server-URL');
   setText('lbl-spoolman-sync-rate',T.lbl_spoolman_sync_rate||'Sync-Rate (s, 0=aus)');
+  setText('modal-sec-kxgauge',T.modal_sec_kxgauge||'KXGauge');
+  setText('lbl-kxgauge-enabled',T.settings_kxgauge_enabled||'Aktiviert');
+  setText('lbl-kxgauge-url',T.settings_kxgauge_url||'Geräte-URL');
+  setText('lbl-kxgauge-heat-peak',T.settings_kxgauge_heat_peak||'Ziel-Temperatur (°C)');
+  setText('lbl-kxgauge-test',T.settings_kxgauge_test||'Verbindung testen');
   setText('modal-sec-obico',T.modal_sec_obico||'Obico');
   setText('setcat-lbl-system',T.settings_version||'System');
   setText('lbl-set-lang',T.settings_cat_language||'Sprache');
@@ -1157,6 +1214,13 @@ function openSettings(){
     var su=document.getElementById('s-spoolman-url');if(su)su.value=d.spoolman_server||'';
     var sr=document.getElementById('s-spoolman-sync-rate');if(sr)sr.value=(d.spoolman_sync_rate!==undefined?d.spoolman_sync_rate:30);
     _updateSpoolmanStatusDot();
+    // KXGauge
+    var kge=document.getElementById('s-kxgauge-enabled');if(kge)kge.checked=!!d.kxgauge_enabled;
+    var kgu=document.getElementById('s-kxgauge-url');if(kgu)kgu.value=d.kxgauge_url||'';
+    var kgp=document.getElementById('s-kxgauge-heat-peak');if(kgp)kgp.value=(d.kxgauge_heat_peak!==undefined?d.kxgauge_heat_peak:250);
+    _kxgaugeMapping=d.kxgauge_mapping||{};
+    renderKxgaugeMapping();
+    _resetKxgaugeStatusDot();
   });
   // Sprach-Select im Settings-Panel mit aktueller Sprache spiegeln
   var ls=document.getElementById('s-lang-select');
@@ -1920,6 +1984,10 @@ function saveSettings(){
     verbose_http_log: (document.getElementById('s-verbose-http-log')||{}).checked?1:0,
     spoolman_server:  (document.getElementById('s-spoolman-url')||{}).value||'',
     spoolman_sync_rate: Math.max(0,parseInt((document.getElementById('s-spoolman-sync-rate')||{}).value||'30',10)),
+    kxgauge_enabled:   (document.getElementById('s-kxgauge-enabled')||{}).checked?1:0,
+    kxgauge_url:       (document.getElementById('s-kxgauge-url')||{}).value||'',
+    kxgauge_heat_peak: Math.max(0,Math.min(400,parseFloat((document.getElementById('s-kxgauge-heat-peak')||{}).value)||250)),
+    kxgauge_mapping:   _kxgaugeMapping,
   }).then(function(){
     btn.textContent=T.update_restarting;
     setTimeout(function(){

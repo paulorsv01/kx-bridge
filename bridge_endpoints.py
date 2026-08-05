@@ -43,6 +43,7 @@ from gcode_meta import (
     _extract_thumbnail,
     _extract_filament_info,
 )
+from bridge_constants import KXGAUGE_VALID_EMOTIONS
 from credentials import _kx_fetch_credentials
 from camera import _find_ffmpeg
 from bridge_logging import _set_verbose_http_log, _log_buffer, _log_sse_queues
@@ -745,6 +746,28 @@ class EndpointsMixin:
             elif "OFF" in up:
                 state = "off"
         return self._json_cors({"state": state})
+
+    async def handle_kx_kxgauge_test(self, request):
+        """Tests connectivity to the configured KXGauge display (GET /status)
+        for the "Verbindung testen" button in Settings. Uses the URL from the
+        request body if given (unsaved changes), else the configured one."""
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        url = str(body.get("url", "")).strip() or (getattr(self._args, "kxgauge_url", "") or "")
+        if not url:
+            return self._json_cors({"error": "no KXGauge URL configured"}, status=400)
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{url.rstrip('/')}/status", timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                    ok = resp.status == 200
+                    data = await resp.json(content_type=None)
+        except Exception as e:
+            return self._json_cors({"error": f"KXGauge unreachable: {e}"}, status=502)
+        if not ok:
+            return self._json_cors({"error": f"KXGauge returned HTTP {resp.status}"}, status=502)
+        return self._json_cors({"result": "ok", "emotion": (data or {}).get("emotion", "")})
 
     async def handle_kx_print(self, request):
         """Print start from the GCode store with optional filament assignments."""
@@ -2009,6 +2032,10 @@ class EndpointsMixin:
             "ace_dry_presets":  self._ace_dry_presets,
             "spoolman_server":  getattr(self._args, "spoolman_server", "") or "",
             "spoolman_sync_rate": getattr(self._args, "spoolman_sync_rate", 0),
+            "kxgauge_url":        getattr(self._args, "kxgauge_url", "") or "",
+            "kxgauge_enabled":    int(bool(getattr(self._args, "kxgauge_enabled", 0))),
+            "kxgauge_heat_peak":  getattr(self._args, "kxgauge_heat_peak", 250),
+            "kxgauge_mapping":    self._kxgauge_mapping,
         })
 
     async def handle_api_settings_post(self, request):
@@ -2026,7 +2053,7 @@ class EndpointsMixin:
             cfg.read(config_path, encoding="utf-8")
 
         # Sections sicherstellen
-        for section in ("connection", "print", "bridge", "ace_dry_presets", "spoolman"):
+        for section in ("connection", "print", "bridge", "ace_dry_presets", "spoolman", "kxgauge", "kxgauge_mapping"):
             if not cfg.has_section(section):
                 cfg.add_section(section)
 
@@ -2074,6 +2101,29 @@ class EndpointsMixin:
             except (TypeError, ValueError):
                 sr = 30
             cfg.set("spoolman", "sync_rate", str(sr))
+
+        # KXGauge
+        if "kxgauge_url" in data:
+            cfg.set("kxgauge", "url", str(data["kxgauge_url"]).strip())
+        if "kxgauge_enabled" in data:
+            cfg.set("kxgauge", "enabled", str(int(bool(data["kxgauge_enabled"]))))
+        if "kxgauge_heat_peak" in data:
+            try:
+                hp = max(0, min(400, float(data["kxgauge_heat_peak"])))
+            except (TypeError, ValueError):
+                hp = 250.0
+            cfg.set("kxgauge", "heat_peak", str(hp))
+        incoming_mapping = data.get("kxgauge_mapping") if isinstance(data, dict) else None
+        if isinstance(incoming_mapping, dict):
+            mapping = dict(self._kxgauge_mapping)
+            for state, emotion in incoming_mapping.items():
+                state = str(state).strip().lower()
+                emotion = str(emotion).strip().lower()
+                if state and emotion in KXGAUGE_VALID_EMOTIONS:
+                    mapping[state] = emotion
+            for state, emotion in mapping.items():
+                cfg.set("kxgauge_mapping", state, emotion)
+            self._kxgauge_mapping = mapping
 
         incoming_presets = data.get("ace_dry_presets") if isinstance(data, dict) else None
         presets = self._sanitize_ace_dry_presets(incoming_presets if isinstance(incoming_presets, dict) else self._ace_dry_presets)

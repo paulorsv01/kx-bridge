@@ -18,6 +18,7 @@ CONFIG_SECTION_CONNECTION = "connection"
 CONFIG_SECTION_PRINT      = "print"
 CONFIG_SECTION_BRIDGE     = "bridge"
 CONFIG_SECTION_SPOOLMAN   = "spoolman"
+CONFIG_SECTION_KXGAUGE    = "kxgauge"
 
 
 def _find_config_file() -> pathlib.Path | None:
@@ -78,6 +79,9 @@ CONFIG_ENV_MAPPING = {
     "VERBOSE_HTTP_LOG":     (CONFIG_SECTION_BRIDGE,  "verbose_http_log"),
     "SPOOLMAN_SERVER":      (CONFIG_SECTION_SPOOLMAN, "server"),
     "SPOOLMAN_SYNC_RATE":   (CONFIG_SECTION_SPOOLMAN, "sync_rate"),
+    "KXGAUGE_URL":          (CONFIG_SECTION_KXGAUGE, "url"),
+    "KXGAUGE_ENABLED":      (CONFIG_SECTION_KXGAUGE, "enabled"),
+    "KXGAUGE_HEAT_PEAK":    (CONFIG_SECTION_KXGAUGE, "heat_peak"),
 }
 
 
@@ -492,6 +496,9 @@ DELETE_PRINTER_FILE_AFTER_PRINT = _safe_int(get("DELETE_PRINTER_FILE_AFTER_PRINT
 PRINT_START_DIALOG = _safe_int(get("PRINT_START_DIALOG", get("FILE_READY_DIALOG", "1")), 1)
 SPOOLMAN_SERVER    = get("SPOOLMAN_SERVER",    "")
 SPOOLMAN_SYNC_RATE = _safe_int(get("SPOOLMAN_SYNC_RATE", "0"), 0)
+KXGAUGE_URL        = get("KXGAUGE_URL",        "")
+KXGAUGE_ENABLED    = _safe_int(get("KXGAUGE_ENABLED", "0"), 0)
+KXGAUGE_HEAT_PEAK  = _safe_int(get("KXGAUGE_HEAT_PEAK", "250"), 250)
 BRIDGE_HOST_IP     = get("BRIDGE_HOST_IP",     "")
 POLL_INTERVAL      = _safe_int(get("POLL_INTERVAL",  "3"), 3)
 VERBOSE_HTTP_LOG   = _safe_int(get("VERBOSE_HTTP_LOG", "0"), 0)
