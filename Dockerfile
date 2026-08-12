@@ -37,6 +37,9 @@ RUN mkdir -p /app/config && mkdir -p /app/data
 # und Container-Erkennung für den Bridge-Restart (Supervisor startet neu statt subprocess).
 ENV KX_DATA_DIR=/app/data
 ENV KX_IN_DOCKER=1
+# Ohne das puffert Python stdout/stderr komplett wenn kein TTY angehängt ist -
+# "docker logs" bleibt dann leer bis der Prozess beendet wird.
+ENV PYTHONUNBUFFERED=1
 
 EXPOSE 7125
 
