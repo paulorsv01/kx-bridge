@@ -20,3 +20,5 @@ data/
 # Dev-only Dateien — nicht ins öffentliche Repo
 CLAUDE.md
 release.sh
+release_lib.sh
+docker-publish-testing.sh
