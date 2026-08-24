@@ -98,7 +98,18 @@ class MqttCallbacksMixin:
             self._spoolman_slot_usage = {}
             self._spoolman_slot_reported = {}
             self._spoolman_last_usage = 0.0
-            self._spoolman_last_sync = 0.0
+            # Must be "now", not 0.0/epoch: _spoolman_sync_midprint() checks
+            # time.time() - _spoolman_last_sync >= sync_rate in the poll loop,
+            # and runs BEFORE _spoolman_attribute_tick() in the same iteration
+            # (see run_bridge's poll loop). With last_sync=0.0 that condition
+            # is true on the very first tick after print start, before any
+            # per-slot usage has been attributed yet - _spoolman_unreported()
+            # then falls back to splitting the printer's full (possibly
+            # already nonzero/carried-over) supplies_usage equally across
+            # every mapped spool, silently deducting filament from spools not
+            # even used in this print (reported live, several grams per spool
+            # per print).
+            self._spoolman_last_sync = time.time()
 
         # Job-History: Druckende erkennen
         if kobra_state in ("finished",) and self._current_job_id:

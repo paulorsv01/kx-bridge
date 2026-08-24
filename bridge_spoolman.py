@@ -57,8 +57,14 @@ class SpoolmanMixin:
     def _spoolman_unreported(self) -> dict[int, float]:
         """Return {slot_idx: mm} of usage not yet reported to Spoolman.
 
-        Falls back to equal split of total supplies_usage when per-slot
-        attribution data is absent (e.g. single-extruder with no AMS)."""
+        Falls back to crediting the single mapped slot with the full
+        supplies_usage when per-slot attribution data is absent (single-
+        extruder setup with no AMS - there's only ever one spool it could be).
+        With more than one mapped slot, splitting unattributed usage equally
+        across all of them would silently deduct filament from spools not
+        even used in the current print (Issue: filament removed from spools
+        not part of the print) - safer to report nothing for those slots and
+        wait for real attribution data than to guess wrong."""
         total_used = self._state.get("supplies_usage", 0)
         if self._spoolman_slot_usage:
             return {
@@ -66,10 +72,11 @@ class SpoolmanMixin:
                        - self._spoolman_slot_reported.get(slot, 0.0)
                 for slot in self._spoolman_slot_spools
             }
-        n = len(self._spoolman_slot_spools)
-        already = sum(self._spoolman_slot_reported.values())
-        per = (total_used - already) / n if n else 0.0
-        return {slot: per for slot in self._spoolman_slot_spools}
+        if len(self._spoolman_slot_spools) == 1:
+            slot = next(iter(self._spoolman_slot_spools))
+            already = self._spoolman_slot_reported.get(slot, 0.0)
+            return {slot: total_used - already}
+        return {}
 
     def _spoolman_report(self, unreported: dict[int, float], min_mm: float = 0.1) -> None:
         """Fire-and-forget report of unreported mm to each mapped spool."""
