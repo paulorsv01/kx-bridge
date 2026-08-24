@@ -339,39 +339,54 @@ function initPrinters(){
 // active printer via the dropdown re-evaluates has_power_control for the
 // newly active one instead of a fixed dashboard card tied to whichever
 // printer happened to be active on page load) ──
+// Single button showing the action a click would perform (not the current
+// state): printer on → button offers "Aus", printer off → button offers
+// "An". _headerPowerState holds the last known actual state ('on'/'off'/
+// null=unknown) so toggleHeaderPower() knows which action to send.
+var _headerPowerState=null;
 function _initHeaderPower(){
-  var wrap=document.getElementById('h-power-wrap');
-  if(!wrap)return;
-  if(!_activePrinter||!_activePrinter.has_power_control){wrap.style.display='none';return;}
-  wrap.style.display='flex';
+  var btn=document.getElementById('h-power-btn');
+  if(!btn)return;
+  if(!_activePrinter||!_activePrinter.has_power_control){btn.style.display='none';return;}
+  btn.style.display='';
   _refreshHeaderPower();
+}
+function _applyHeaderPowerState(state){
+  _headerPowerState=state;
+  var btn=document.getElementById('h-power-btn'), lbl=document.getElementById('h-power-lbl');
+  if(!btn||!lbl)return;
+  if(state==='on'){
+    btn.classList.remove('h-power-can-on');btn.classList.add('h-power-can-off');
+    lbl.textContent=T.printers_power_off_short||'Aus';
+  }else if(state==='off'){
+    btn.classList.remove('h-power-can-off');btn.classList.add('h-power-can-on');
+    lbl.textContent=T.printers_power_on_short||'An';
+  }else{
+    btn.classList.remove('h-power-can-on','h-power-can-off');
+    lbl.textContent=T.printers_power_on_short||'An';
+  }
 }
 function _refreshHeaderPower(){
   if(!_activePrinter||!_activePrinter.has_power_control)return;
   var bridgeUrl=(_activePrinter.bridge_url||'').replace(/\/+$/,'');
   fetch(bridgeUrl+'/kx/printers/'+encodeURIComponent(_activePrinter.id)+'/power-status',{signal:AbortSignal.timeout(5000)})
     .then(function(r){return r.json()})
-    .then(function(d){
-      var onBtn=document.getElementById('h-power-on'), offBtn=document.getElementById('h-power-off');
-      if(!onBtn||!offBtn)return;
-      onBtn.classList.toggle('spd-active',d.state==='on');
-      offBtn.classList.toggle('spd-active',d.state==='off');
-    })
-    .catch(function(){/* status endpoint optional - toggle just stays neutral */});
+    .then(function(d){_applyHeaderPowerState(d.state==='on'||d.state==='off'?d.state:null);})
+    .catch(function(){/* status endpoint optional - button just stays neutral */});
 }
-function setHeaderPower(action){
+function toggleHeaderPower(){
   if(!_activePrinter)return;
+  // Unknown current state: default to "on" - turning an already-off switch
+  // on is harmless, whereas guessing "off" on a printer mid-print is not.
+  var action=_headerPowerState==='on'?'off':'on';
   if(action==='off'&&!confirm(T.printers_power_off_confirm||'Turn printer power off? Make sure no print is running.'))return;
-  var onBtn=document.getElementById('h-power-on'), offBtn=document.getElementById('h-power-off');
-  if(onBtn)onBtn.style.opacity='0.5';
-  if(offBtn)offBtn.style.opacity='0.5';
+  var btn=document.getElementById('h-power-btn');
+  if(btn)btn.style.opacity='0.5';
   post('/kx/printers/'+encodeURIComponent(_activePrinter.id)+'/power',{action:action}).then(function(){
-    if(onBtn)onBtn.style.opacity='1';
-    if(offBtn)offBtn.style.opacity='1';
+    if(btn)btn.style.opacity='1';
     setTimeout(_refreshHeaderPower,1500);
   }).catch(function(e){
-    if(onBtn)onBtn.style.opacity='1';
-    if(offBtn)offBtn.style.opacity='1';
+    if(btn)btn.style.opacity='1';
     clog('Power-Fehler: '+e,'msg-err');
   });
 }
@@ -464,8 +479,6 @@ function applyLang(){
   setText('d-card-temps',T.card_temps);
   setText('d-card-lightfan',T.card_light_fan);
   setText('d-card-speed',T.card_speed);
-  setText('h-power-lbl-on',T.printers_power_on_short||'An');
-  setText('h-power-lbl-off',T.printers_power_off_short||'Aus');
   setText('d-card-cam',T.card_cam);
   setText('d-card-ams',T.panel_ams_title);
   setText('d-lbl-elapsed',T.lbl_elapsed);
