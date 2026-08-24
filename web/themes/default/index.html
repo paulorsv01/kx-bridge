@@ -335,6 +335,21 @@
           </div>
         </div>
 
+        <!-- Steckdose (Power Switch) -->
+        <div class="card" id="card-power" data-card="power" gs-w="6" gs-h="3" style="display:none">
+          <div class="card-title"><span>🔌</span> <span id="d-card-power">Steckdose</span></div>
+          <div style="display:flex;gap:8px;margin-top:4px">
+            <button class="spd-btn" id="d-power-on" onclick="setDashboardPower('on')">
+              <span class="spd-icon">🟢</span>
+              <span id="d-power-lbl-on">An</span>
+            </button>
+            <button class="spd-btn" id="d-power-off" onclick="setDashboardPower('off')">
+              <span class="spd-icon">🔴</span>
+              <span id="d-power-lbl-off">Aus</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Lüfter -->
         <div class="card" id="card-fan" data-card="fan" gs-w="6" gs-h="3">
           <div class="card-title"><span>🌀</span> <span id="d-card-lightfan">Lüfter</span></div>
