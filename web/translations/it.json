@@ -262,6 +262,7 @@
   "settings_power_off_url": "URL spegnimento",
   "settings_power_status_url": "URL stato",
   "settings_power_hint": "Opzionale: URL HTTP GET per una presa smart (es. Tasmota) che controlla l'alimentazione della stampante. Lasciare vuoto per nascondere il pulsante di accensione.",
+  "settings_power_status_inverted": "Mostra lo stato attuale invece dell'azione",
   "settings_mqtt_port": "Porta MQTT",
   "settings_mqtt_username_placeholder": "userXXXXXXXX",
   "settings_orca_profiles_import": "Importa profili",

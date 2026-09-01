@@ -262,6 +262,7 @@
   "settings_power_off_url": "URL d'extinction",
   "settings_power_status_url": "URL de statut",
   "settings_power_hint": "Optionnel : URL HTTP GET pour une prise connectée (ex. Tasmota) contrôlant l'alimentation secteur de l'imprimante. Laisser vide masque le bouton d'alimentation.",
+  "settings_power_status_inverted": "Afficher l'état actuel au lieu de l'action",
   "settings_mqtt_port": "Port MQTT",
   "settings_mqtt_username_placeholder": "userXXXXXXXX",
   "settings_orca_profiles_import": "Importer des profils",

@@ -1177,6 +1177,7 @@ def _build_per_printer_args(base_args, p: dict):
     a.power_on_url     = p.get("power_on_url")     or getattr(base_args, "power_on_url", "")     or ""
     a.power_off_url    = p.get("power_off_url")    or getattr(base_args, "power_off_url", "")    or ""
     a.power_status_url = p.get("power_status_url") or getattr(base_args, "power_status_url", "") or ""
+    a.power_status_inverted = int(p.get("power_status_inverted") or getattr(base_args, "power_status_inverted", 0) or 0)
     a.kxgauge_url       = p.get("kxgauge_url")       or getattr(base_args, "kxgauge_url", "")       or ""
     a.kxgauge_enabled   = p.get("kxgauge_enabled")   or getattr(base_args, "kxgauge_enabled", 0)    or 0
     a.kxgauge_heat_peak = p.get("kxgauge_heat_peak") or getattr(base_args, "kxgauge_heat_peak", 250) or 250
@@ -1329,6 +1330,8 @@ def main():
                         help="HTTP GET URL to power the printer off")
     parser.add_argument("--power-status-url", default=env_loader.POWER_STATUS_URL,
                         help="HTTP GET URL returning the smart plug's current on/off state")
+    parser.add_argument("--power-status-inverted", type=int, default=env_loader.POWER_STATUS_INVERTED,
+                        help="Show the power switch's current state instead of the toggle action")
     parser.add_argument("--default-ams-slot",default=env_loader.DEFAULT_AMS_SLOT)
     parser.add_argument("--auto-leveling",           type=int, default=env_loader.AUTO_LEVELING)
     parser.add_argument("--vibration-compensation",  type=int, default=env_loader.VIBRATION_COMPENSATION)

@@ -274,6 +274,7 @@
   "settings_power_off_url": "Ausschalt-URL",
   "settings_power_status_url": "Status-URL",
   "settings_power_hint": "Optional: einfache HTTP-GET-URLs für eine Steckdose (z.B. Tasmota), die den Drucker per Netzstrom schaltet. Leer lassen blendet den Power-Button aus.",
+  "settings_power_status_inverted": "Aktuellen Status statt Aktion anzeigen",
   "settings_mqtt_port": "MQTT-Port",
   "settings_mqtt_username_placeholder": "userXXXXXXXX",
   "settings_orca_profiles_import": "Profile importieren",

@@ -274,6 +274,7 @@
   "settings_power_off_url": "关机 URL",
   "settings_power_status_url": "状态 URL",
   "settings_power_hint": "可选：智能插座（如 Tasmota）的 HTTP GET 控制 URL，用于控制打印机的电源。留空则隐藏电源按钮。",
+  "settings_power_status_inverted": "显示当前状态而非可执行操作",
   "settings_mqtt_port": "MQTT 端口",
   "settings_mqtt_username_placeholder": "userXXXXXXXX",
   "settings_orca_profiles_import": "导入配置文件",

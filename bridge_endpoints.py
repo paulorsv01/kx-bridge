@@ -679,6 +679,7 @@ class EndpointsMixin:
                     (getattr(br._args, "power_on_url", "") or "").strip()
                     or (getattr(br._args, "power_off_url", "") or "").strip()
                 ),
+                "power_status_inverted": bool(getattr(br._args, "power_status_inverted", 0)),
             })
         return self._json_cors({"result": out})
 
@@ -2018,6 +2019,7 @@ class EndpointsMixin:
             "power_on_url":     getattr(self._args, "power_on_url", "") or "",
             "power_off_url":    getattr(self._args, "power_off_url", "") or "",
             "power_status_url": getattr(self._args, "power_status_url", "") or "",
+            "power_status_inverted": getattr(self._args, "power_status_inverted", 0),
             "default_ams_slot": getattr(self._args, "default_ams_slot", "auto"),
             "auto_leveling":          getattr(self._args, "auto_leveling", 1),
             "vibration_compensation": getattr(self._args, "vibration_compensation", 0),
@@ -2067,6 +2069,7 @@ class EndpointsMixin:
         cfg.set("connection", "power_on_url",     str(data.get("power_on_url",     getattr(self._args, "power_on_url", "")     or "")).strip())
         cfg.set("connection", "power_off_url",    str(data.get("power_off_url",    getattr(self._args, "power_off_url", "")    or "")).strip())
         cfg.set("connection", "power_status_url", str(data.get("power_status_url", getattr(self._args, "power_status_url", "") or "")).strip())
+        cfg.set("connection", "power_status_inverted", str(int(bool(data.get("power_status_inverted", getattr(self._args, "power_status_inverted", 0))))))
         cfg.set("print",      "default_ams_slot", str(data.get("default_ams_slot", getattr(self._args, "default_ams_slot", "auto"))))
         cfg.set("print",      "auto_leveling",           str(data.get("auto_leveling",           getattr(self._args, "auto_leveling",           1))))
         cfg.set("print",      "vibration_compensation",  str(int(bool(data.get("vibration_compensation", getattr(self._args, "vibration_compensation", 0))))))

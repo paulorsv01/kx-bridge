@@ -274,6 +274,7 @@
   "settings_power_off_url": "URL de apagado",
   "settings_power_status_url": "URL de estado",
   "settings_power_hint": "Opcional: URLs HTTP GET para un enchufe inteligente (p.ej. Tasmota) que controla la alimentación de la impresora. Déjalo vacío para ocultar el botón de encendido.",
+  "settings_power_status_inverted": "Mostrar el estado actual en lugar de la acción",
   "settings_mqtt_port": "MQTT Port",
   "settings_mqtt_username_placeholder": "userXXXXXXXX",
   "settings_orca_profiles_import": "Importar perfiles",
