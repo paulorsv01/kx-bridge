@@ -1347,6 +1347,9 @@ def main():
                         help="Spoolman URL (e.g. http://192.168.x.x:7912); leave empty to disable")
     parser.add_argument("--spoolman-sync-rate", type=int, default=env_loader.SPOOLMAN_SYNC_RATE,
                         help="Mid-print filament sync interval in seconds (0 = only on print end)")
+    parser.add_argument("--spoolman-purge-to-new-slot", dest="spoolman_purge_to_new_slot",
+                        type=int, default=env_loader.SPOOLMAN_PURGE_TO_NEW_SLOT,
+                        help="Attribute toolchange purge material to the newly-loaded slot instead of discarding it")
     parser.add_argument("--kxgauge-url",        default=env_loader.KXGAUGE_URL,
                         help="KXGauge display base URL (e.g. http://192.168.x.x); leave empty to disable")
     parser.add_argument("--kxgauge-enabled",    type=int, default=env_loader.KXGAUGE_ENABLED)

@@ -36,8 +36,13 @@ class SpoolmanMixin:
     def _spoolman_attribute_tick(self, activity_map: dict) -> None:
         """Attribute the supplies_usage delta since last tick to the active slot.
 
-        Skips attribution during loading/unloading transitions (tool changes +
-        purges) to avoid charging the wrong spool for purge material."""
+        By default, skips attribution during loading/unloading transitions
+        (tool changes + purges) to avoid charging the wrong spool for purge
+        material. With spoolman_purge_to_new_slot enabled, usage during a
+        "loading" transition is charged to the newly-loading slot instead of
+        discarded, since purge material is pushed through while the new
+        color is being fed in - "unloading" is still always skipped, as
+        that's the old spool retracting, not extruding."""
         if not self._spoolman or not self._spoolman_slot_spools:
             return
         if self._state.get("print_state") != "printing":
@@ -50,8 +55,11 @@ class SpoolmanMixin:
         loaded = self._ams_loaded_slot
         if loaded < 0:
             return
-        if activity_map.get(loaded):
-            return
+        activity = activity_map.get(loaded)
+        if activity:
+            purge_to_new = bool(getattr(self._args, "spoolman_purge_to_new_slot", 0))
+            if not purge_to_new or activity != "loading":
+                return
         self._spoolman_slot_usage[loaded] = self._spoolman_slot_usage.get(loaded, 0.0) + delta
 
     def _spoolman_unreported(self) -> dict[int, float]:

@@ -2034,6 +2034,7 @@ class EndpointsMixin:
             "ace_dry_presets":  self._ace_dry_presets,
             "spoolman_server":  getattr(self._args, "spoolman_server", "") or "",
             "spoolman_sync_rate": getattr(self._args, "spoolman_sync_rate", 0),
+            "spoolman_purge_to_new_slot": int(bool(getattr(self._args, "spoolman_purge_to_new_slot", 0))),
             "kxgauge_url":        getattr(self._args, "kxgauge_url", "") or "",
             "kxgauge_enabled":    int(bool(getattr(self._args, "kxgauge_enabled", 0))),
             "kxgauge_heat_peak":  getattr(self._args, "kxgauge_heat_peak", 250),
@@ -2104,6 +2105,8 @@ class EndpointsMixin:
             except (TypeError, ValueError):
                 sr = 30
             cfg.set("spoolman", "sync_rate", str(sr))
+        if "spoolman_purge_to_new_slot" in data:
+            cfg.set("spoolman", "purge_to_new_slot", str(int(bool(data["spoolman_purge_to_new_slot"]))))
 
         # KXGauge
         if "kxgauge_url" in data:

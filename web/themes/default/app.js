@@ -530,6 +530,7 @@ function applyLang(){
   setText('modal-sec-spoolman',T.modal_sec_spoolman||'Spoolman');
   setText('lbl-spoolman-url',T.lbl_spoolman_url||'Server-URL');
   setText('lbl-spoolman-sync-rate',T.lbl_spoolman_sync_rate||'Sync-Rate (s, 0=aus)');
+  setText('lbl-spoolman-purge-to-new-slot',T.settings_spoolman_purge_to_new_slot||'Purge-Material der neuen Spule zurechnen');
   setText('modal-sec-kxgauge',T.modal_sec_kxgauge||'KXGauge');
   setText('lbl-kxgauge-enabled',T.settings_kxgauge_enabled||'Aktiviert');
   setText('lbl-kxgauge-url',T.settings_kxgauge_url||'Geräte-URL');
@@ -1282,6 +1283,7 @@ function openSettings(){
     // Spoolman
     var su=document.getElementById('s-spoolman-url');if(su)su.value=d.spoolman_server||'';
     var sr=document.getElementById('s-spoolman-sync-rate');if(sr)sr.value=(d.spoolman_sync_rate!==undefined?d.spoolman_sync_rate:30);
+    var spn=document.getElementById('s-spoolman-purge-to-new-slot');if(spn)spn.checked=!!d.spoolman_purge_to_new_slot;
     _updateSpoolmanStatusDot();
     // KXGauge
     var kge=document.getElementById('s-kxgauge-enabled');if(kge)kge.checked=!!d.kxgauge_enabled;
@@ -2054,6 +2056,7 @@ function saveSettings(){
     verbose_http_log: (document.getElementById('s-verbose-http-log')||{}).checked?1:0,
     spoolman_server:  (document.getElementById('s-spoolman-url')||{}).value||'',
     spoolman_sync_rate: Math.max(0,parseInt((document.getElementById('s-spoolman-sync-rate')||{}).value||'30',10)),
+    spoolman_purge_to_new_slot: (document.getElementById('s-spoolman-purge-to-new-slot')||{}).checked?1:0,
     kxgauge_enabled:   (document.getElementById('s-kxgauge-enabled')||{}).checked?1:0,
     kxgauge_url:       (document.getElementById('s-kxgauge-url')||{}).value||'',
     kxgauge_heat_peak: Math.max(0,Math.min(400,parseFloat((document.getElementById('s-kxgauge-heat-peak')||{}).value)||250)),
