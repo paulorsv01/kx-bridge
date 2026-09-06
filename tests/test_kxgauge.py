@@ -130,20 +130,20 @@ def _fake_get_response(status=200, json_body=None):
 @pytest.mark.asyncio
 async def test_bridge_creates_kxgauge_client_when_enabled():
     bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1)
-    assert bridge._kxgauge is not None
-    assert bridge._kxgauge.base_url == "http://192.168.1.77"
+    assert bridge._kxgauge_plugin.client is not None
+    assert bridge._kxgauge_plugin.client.base_url == "http://192.168.1.77"
 
 
 @pytest.mark.asyncio
 async def test_bridge_no_kxgauge_client_when_disabled():
     bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=0)
-    assert bridge._kxgauge is None
+    assert bridge._kxgauge_plugin.client is None
 
 
 @pytest.mark.asyncio
 async def test_bridge_no_kxgauge_client_when_no_url():
     bridge = _make_bridge(kxgauge_enabled=1, kxgauge_url="")
-    assert bridge._kxgauge is None
+    assert bridge._kxgauge_plugin.client is None
 
 
 @pytest.mark.asyncio
@@ -161,8 +161,8 @@ async def test_settings_roundtrip_persists_kxgauge_fields(kxgauge_client):
 @pytest.mark.asyncio
 async def test_kxgauge_mapping_default_when_no_config_section():
     bridge = _make_bridge()
-    assert bridge._kxgauge_mapping["free"] == "neutral"
-    assert bridge._kxgauge_mapping["error"] == "scared"
+    assert bridge._kxgauge_plugin.mapping["free"] == "neutral"
+    assert bridge._kxgauge_plugin.mapping["error"] == "scared"
 
 
 @pytest.mark.asyncio
@@ -216,21 +216,21 @@ async def test_settings_post_saves_custom_mapping(kxgauge_client):
         "kxgauge_mapping": {"printing": "love", "error": "furious"},
     })
     assert resp.status == 200
-    assert bridge._kxgauge_mapping["printing"] == "love"
-    assert bridge._kxgauge_mapping["error"] == "furious"
+    assert bridge._kxgauge_plugin.mapping["printing"] == "love"
+    assert bridge._kxgauge_plugin.mapping["error"] == "furious"
 
 
 @pytest.mark.asyncio
 async def test_settings_post_rejects_invalid_emotion(kxgauge_client):
     c, bridge = kxgauge_client
-    before = dict(bridge._kxgauge_mapping)
+    before = dict(bridge._kxgauge_plugin.mapping)
     resp = await c.post("/api/settings", json={
         "printer_ip": "192.168.1.50", "mqtt_port": 9883,
         "kxgauge_mapping": {"printing": "not_a_real_emotion"},
     })
     assert resp.status == 200
     # invalid value must be rejected, mapping keeps its previous value
-    assert bridge._kxgauge_mapping["printing"] == before["printing"]
+    assert bridge._kxgauge_plugin.mapping["printing"] == before["printing"]
 
 
 # ── MQTT callback hooks fire the mapped emotion / heat value ───────────────
@@ -238,33 +238,33 @@ async def test_settings_post_rejects_invalid_emotion(kxgauge_client):
 @pytest.mark.asyncio
 async def test_on_temp_pushes_heat_to_kxgauge(kxgauge_client):
     c, bridge = kxgauge_client
-    bridge._kxgauge.set_heat_celsius = MagicMock()
+    bridge._kxgauge_plugin.client.set_heat_celsius = MagicMock()
     bridge._on_temp({"data": {"curr_nozzle_temp": 205, "target_nozzle_temp": 210,
                                "curr_hotbed_temp": 60, "target_hotbed_temp": 60}})
-    bridge._kxgauge.set_heat_celsius.assert_called_once_with(205.0)
+    bridge._kxgauge_plugin.client.set_heat_celsius.assert_called_once_with(205.0)
 
 
 @pytest.mark.asyncio
 async def test_on_print_pushes_mapped_emotion_to_kxgauge(kxgauge_client):
     c, bridge = kxgauge_client
-    bridge._kxgauge.set_emotion = MagicMock()
+    bridge._kxgauge_plugin.client.set_emotion = MagicMock()
     bridge._on_print({"state": "printing", "data": {}})
-    bridge._kxgauge.set_emotion.assert_called_once_with("happy")
+    bridge._kxgauge_plugin.client.set_emotion.assert_called_once_with("happy")
 
 
 @pytest.mark.asyncio
 async def test_on_print_unmapped_state_does_not_call_kxgauge(kxgauge_client):
     c, bridge = kxgauge_client
-    bridge._kxgauge_mapping = {}  # no entries at all
-    bridge._kxgauge.set_emotion = MagicMock()
+    bridge._kxgauge_plugin.mapping = {}  # no entries at all
+    bridge._kxgauge_plugin.client.set_emotion = MagicMock()
     bridge._on_print({"state": "printing", "data": {}})
-    bridge._kxgauge.set_emotion.assert_not_called()
+    bridge._kxgauge_plugin.client.set_emotion.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_no_kxgauge_configured_callbacks_are_noop():
     bridge = _make_bridge()  # kxgauge disabled
-    assert bridge._kxgauge is None
+    assert bridge._kxgauge_plugin.client is None
     # must not raise even though _kxgauge is None
     bridge._on_temp({"data": {"curr_nozzle_temp": 200, "target_nozzle_temp": 200,
                                "curr_hotbed_temp": 60, "target_hotbed_temp": 60}})

@@ -1,10 +1,11 @@
 """
-bridge_spoolman.py - SpoolmanMixin for KobraXBridge.
+bridge_spoolman.py - SpoolmanPlugin for KobraXBridge.
 
 Filament-usage attribution + reporting to a Spoolman server, and the
-/kx/spoolman/* endpoints. Mixed into KobraXBridge; relies on the shared bridge
-state (self._state, self._store, self._spoolman*, self._json_cors) provided by
-the core class.
+/kx/spoolman/* endpoints. Owns its own state (client, slot maps, usage
+counters) - constructed by KobraXBridge.__init__ and driven via the
+ServicePlugin hooks (on_poll_tick, on_mqtt_event) from the poll loop /
+MQTT callbacks.
 
 ────────────────────────────────────────────────────────────────────────────
 Copyright (C) 2026 viewit (KX-Bridge contributors)
@@ -15,25 +16,119 @@ Licensed under GPLv3 — see LICENSE in the project root. See NOTICE.md.
 import asyncio
 import logging
 import threading
+import time
+
+from bridge_plugins import ServicePlugin
+from spoolman_client import SpoolmanClient
 
 log = logging.getLogger("bridge")
 
 
-class SpoolmanMixin:
-    # ── Spoolman helpers ──────────────────────────────────────────────────────
+class SpoolmanPlugin(ServicePlugin):
+    name = "spoolman"
 
-    def _spoolman_filament_mm(self) -> float:
+    def __init__(self, args, printer_id: str = "1"):
+        self._args = args
+        self._printer_id = printer_id
+
+        sm_url = (getattr(args, "spoolman_server", "") or "").strip()
+        self.client: SpoolmanClient | None = (
+            SpoolmanClient(sm_url, getattr(args, "spoolman_sync_rate", 0))
+            if sm_url else None
+        )
+
+        try:
+            import config_loader as _cl
+            self.slot_spools: dict[int, int] = _cl.list_spool_map(printer_id)
+        except Exception as _e:
+            log.warning("Spoolman: failed to load slot map: %s", _e)
+            self.slot_spools = {}  # {ams_slot_idx: spoolman_spool_id}
+
+        self.slot_usage: dict[int, float] = {}      # per-slot accumulated mm this print
+        self.slot_reported: dict[int, float] = {}   # per-slot mm already sent to Spoolman
+        self.last_usage: float = 0.0                # supplies_usage at last attribution tick
+        self.last_sync: float = 0.0
+
+        self.reachable: bool = False
+        self.last_health_check: float = 0.0
+
+    def is_configured(self) -> bool:
+        return bool(self.client)
+
+    def health_check(self) -> bool:
+        return self.reachable
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+
+    def on_boot(self, bridge) -> None:
+        if not self.client:
+            return
+        def _check():
+            ok = self.client.health_check()
+            self.reachable = ok
+            self.last_health_check = time.time()
+            log.info(f"Spoolman: {'OK' if ok else 'unreachable'} at {self.client.server_url}")
+        threading.Thread(target=_check, daemon=True, name="spoolman-health").start()
+
+    def on_poll_tick(self, bridge, box_data, activity_map: dict) -> None:
+        if not self.client:
+            return
+        # Mid-print sync
+        if (self.client.sync_rate > 0 and self.slot_spools
+                and bridge._state.get("print_state") == "printing"):
+            now = time.time()
+            if now - self.last_sync >= self.client.sync_rate:
+                self.sync_midprint(bridge)
+                self.last_sync = now
+        # Attribution tick (activity_map is {} when there was no multiColorBox
+        # data this poll cycle - no transitions to skip, attribute normally).
+        self.attribute_tick(bridge, activity_map)
+        # Recheck reachability periodically so the UI status dot reflects the
+        # current state, not just the boot-time result.
+        if time.time() - self.last_health_check >= 30.0:
+            self.reachable = self.client.health_check()
+            self.last_health_check = time.time()
+
+    def on_mqtt_event(self, bridge, topic: str, payload: dict) -> None:
+        if topic != "print/report":
+            return
+        kobra_state = payload.get("state", "")
+
+        if kobra_state == "printing" and not bridge._current_job_id:
+            self.slot_usage = {}
+            self.slot_reported = {}
+            self.last_usage = 0.0
+            # Must be "now", not 0.0/epoch: sync_midprint() checks
+            # time.time() - last_sync >= sync_rate in on_poll_tick, and runs
+            # BEFORE attribute_tick() in the same call. With last_sync=0.0
+            # that condition is true on the very first tick after print
+            # start, before any per-slot usage has been attributed yet -
+            # unreported() then falls back to splitting the printer's full
+            # (possibly already nonzero/carried-over) supplies_usage equally
+            # across every mapped spool, silently deducting filament from
+            # spools not even used in this print.
+            self.last_sync = time.time()
+
+        if kobra_state in ("finished", "stoped", "canceled") and bridge._current_job_id:
+            # Only while _current_job_id is still set (i.e. once per job end) -
+            # bridge._on_print clears it right after, same as the old inline
+            # call site guarded on `and self._current_job_id`.
+            self.notify_end(bridge)
+
+    # ── attribution ──────────────────────────────────────────────────────────
+
+    def filament_mm(self, bridge) -> float:
         """Total filament_used_mm for the current print file from the GCode DB."""
-        filename = self._state.get("filename", "")
+        filename = bridge._state.get("filename", "")
         if not filename:
             return 0.0
         try:
-            gf = self._store.get_file_by_name(filename)
+            gf = bridge._store.get_file_by_name(filename)
             return float(gf.get("filament_used_mm") or 0.0) if gf else 0.0
         except Exception:
             return 0.0
 
-    def _spoolman_attribute_tick(self, activity_map: dict) -> None:
+    def attribute_tick(self, bridge, activity_map: dict) -> None:
         """Attribute the supplies_usage delta since last tick to the active slot.
 
         By default, skips attribution during loading/unloading transitions
@@ -43,16 +138,16 @@ class SpoolmanMixin:
         discarded, since purge material is pushed through while the new
         color is being fed in - "unloading" is still always skipped, as
         that's the old spool retracting, not extruding."""
-        if not self._spoolman or not self._spoolman_slot_spools:
+        if not self.client or not self.slot_spools:
             return
-        if self._state.get("print_state") != "printing":
+        if bridge._state.get("print_state") != "printing":
             return
-        current = self._state.get("supplies_usage", 0)
-        delta = current - self._spoolman_last_usage
-        self._spoolman_last_usage = current
+        current = bridge._state.get("supplies_usage", 0)
+        delta = current - self.last_usage
+        self.last_usage = current
         if delta <= 0:
             return
-        loaded = self._ams_loaded_slot
+        loaded = bridge._ams_loaded_slot
         if loaded < 0:
             return
         activity = activity_map.get(loaded)
@@ -60,9 +155,9 @@ class SpoolmanMixin:
             purge_to_new = bool(getattr(self._args, "spoolman_purge_to_new_slot", 0))
             if not purge_to_new or activity != "loading":
                 return
-        self._spoolman_slot_usage[loaded] = self._spoolman_slot_usage.get(loaded, 0.0) + delta
+        self.slot_usage[loaded] = self.slot_usage.get(loaded, 0.0) + delta
 
-    def _spoolman_unreported(self) -> dict[int, float]:
+    def unreported(self, bridge) -> dict[int, float]:
         """Return {slot_idx: mm} of usage not yet reported to Spoolman.
 
         Falls back to crediting the single mapped slot with the full
@@ -70,100 +165,124 @@ class SpoolmanMixin:
         extruder setup with no AMS - there's only ever one spool it could be).
         With more than one mapped slot, splitting unattributed usage equally
         across all of them would silently deduct filament from spools not
-        even used in the current print (Issue: filament removed from spools
-        not part of the print) - safer to report nothing for those slots and
-        wait for real attribution data than to guess wrong."""
-        total_used = self._state.get("supplies_usage", 0)
-        if self._spoolman_slot_usage:
+        even used in the current print - safer to report nothing for those
+        slots and wait for real attribution data than to guess wrong."""
+        total_used = bridge._state.get("supplies_usage", 0)
+        if self.slot_usage:
             return {
-                slot: self._spoolman_slot_usage.get(slot, 0.0)
-                       - self._spoolman_slot_reported.get(slot, 0.0)
-                for slot in self._spoolman_slot_spools
+                slot: self.slot_usage.get(slot, 0.0) - self.slot_reported.get(slot, 0.0)
+                for slot in self.slot_spools
             }
-        if len(self._spoolman_slot_spools) == 1:
-            slot = next(iter(self._spoolman_slot_spools))
-            already = self._spoolman_slot_reported.get(slot, 0.0)
+        if len(self.slot_spools) == 1:
+            slot = next(iter(self.slot_spools))
+            already = self.slot_reported.get(slot, 0.0)
             return {slot: total_used - already}
         return {}
 
-    def _spoolman_report(self, unreported: dict[int, float], min_mm: float = 0.1) -> None:
+    def report(self, unreported: dict[int, float], min_mm: float = 0.1) -> None:
         """Fire-and-forget report of unreported mm to each mapped spool."""
-        sm = self._spoolman
+        client = self.client
         for slot_idx, mm in unreported.items():
             if mm < min_mm:
                 continue
-            spool_id = self._spoolman_slot_spools.get(slot_idx)
+            spool_id = self.slot_spools.get(slot_idx)
             if not spool_id:
                 continue
-            self._spoolman_slot_reported[slot_idx] = (
-                self._spoolman_slot_reported.get(slot_idx, 0.0) + mm
-            )
+            self.slot_reported[slot_idx] = self.slot_reported.get(slot_idx, 0.0) + mm
             def _send(sid=spool_id, length=mm):
                 try:
-                    sm.use_filament(sid, length)
+                    client.use_filament(sid, length)
                     log.info(f"Spoolman: {length:.1f} mm → spool {sid}")
                 except Exception as e:
                     log.warning(f"Spoolman: report failed (spool {sid}): {e}")
             threading.Thread(target=_send, daemon=True, name="spoolman-report").start()
 
-    def _spoolman_notify_end(self):
+    def notify_end(self, bridge):
         """Report remaining filament on print end."""
-        if not self._spoolman or not self._spoolman_slot_spools:
+        if not self.client or not self.slot_spools:
             return
-        self._spoolman_report(self._spoolman_unreported())
+        self.report(self.unreported(bridge))
 
-    def _spoolman_sync_midprint(self):
+    def sync_midprint(self, bridge):
         """Report incremental filament usage during a print (sync_rate interval)."""
-        if not self._spoolman or not self._spoolman_slot_spools:
+        if not self.client or not self.slot_spools:
             return
-        self._spoolman_report(self._spoolman_unreported(), min_mm=10.0)
+        self.report(self.unreported(bridge), min_mm=10.0)
 
-    # ── Spoolman API handlers ─────────────────────────────────────────────────
+    # ── settings integration ─────────────────────────────────────────────────
 
-    async def handle_kx_spoolman_status(self, request):
+    def settings_schema(self) -> dict:
+        return {
+            "spoolman_server": getattr(self._args, "spoolman_server", "") or "",
+            "spoolman_sync_rate": getattr(self._args, "spoolman_sync_rate", 0),
+            "spoolman_purge_to_new_slot": int(bool(getattr(self._args, "spoolman_purge_to_new_slot", 0))),
+        }
+
+    def config_sections(self) -> list[str]:
+        return ["spoolman"]
+
+    def apply_settings(self, bridge, data: dict, cfg) -> None:
+        if "spoolman_server" in data:
+            cfg.set("spoolman", "server", str(data["spoolman_server"]).strip())
+        if "spoolman_sync_rate" in data:
+            try:
+                sr = max(0, int(data["spoolman_sync_rate"]))
+            except (TypeError, ValueError):
+                sr = 30
+            cfg.set("spoolman", "sync_rate", str(sr))
+        if "spoolman_purge_to_new_slot" in data:
+            cfg.set("spoolman", "purge_to_new_slot", str(int(bool(data["spoolman_purge_to_new_slot"]))))
+
+    # ── routes ───────────────────────────────────────────────────────────────
+
+    def register_routes(self, router, bridge) -> None:
+        router.add_get("/kx/spoolman/status", lambda req: self.handle_status(bridge, req))
+        router.add_get("/kx/spoolman/spools", lambda req: self.handle_spools(bridge, req))
+        router.add_post("/kx/spoolman/active-spool", lambda req: self.handle_set_active(bridge, req))
+
+    async def handle_status(self, bridge, request):
         """GET /kx/spoolman/status"""
-        return self._json_cors({
-            "configured":   bool(self._spoolman),
-            "reachable":    self._spoolman_reachable if self._spoolman else False,
-            "server":       self._spoolman.server_url if self._spoolman else "",
-            "sync_rate":    self._spoolman.sync_rate if self._spoolman else 0,
-            "slot_spools":  {str(k): v for k, v in self._spoolman_slot_spools.items()},
+        return bridge._json_cors({
+            "configured":   bool(self.client),
+            "reachable":    self.reachable if self.client else False,
+            "server":       self.client.server_url if self.client else "",
+            "sync_rate":    self.client.sync_rate if self.client else 0,
+            "slot_spools":  {str(k): v for k, v in self.slot_spools.items()},
         })
 
-    async def handle_kx_spoolman_spools(self, request):
+    async def handle_spools(self, bridge, request):
         """GET /kx/spoolman/spools — proxied from Spoolman."""
-        if not self._spoolman:
-            return self._json_cors({"error": "Spoolman not configured"}, status=503)
+        if not self.client:
+            return bridge._json_cors({"error": "Spoolman not configured"}, status=503)
         try:
             spools = await asyncio.get_event_loop().run_in_executor(
-                None, self._spoolman.list_spools
+                None, self.client.list_spools
             )
-            return self._json_cors({"spools": spools})
+            return bridge._json_cors({"spools": spools})
         except Exception as e:
             log.warning(f"Spoolman: list_spools failed: {e}")
-            return self._json_cors({"error": str(e)}, status=502)
+            return bridge._json_cors({"error": str(e)}, status=502)
 
-    async def handle_kx_spoolman_set_active(self, request):
+    async def handle_set_active(self, bridge, request):
         """POST /kx/spoolman/active-spool
         Body: {"slot_map": {"0": 42, "2": 17}}  — AMS slot index → Spoolman spool ID."""
         try:
             data = await request.json()
         except Exception:
-            return self._json_cors({"error": "invalid JSON"}, status=400)
+            return bridge._json_cors({"error": "invalid JSON"}, status=400)
         slot_map = data.get("slot_map") or data.get("slot_spools") or {}
-        self._spoolman_slot_spools = {
+        self.slot_spools = {
             int(k): int(v) for k, v in slot_map.items()
             if str(v).isdigit() and int(v) > 0
         }
         # Persist per printer (own [spoolman_<id>] section) so the
         # assignment survives bridge restarts and two AMS units don't overwrite each other.
-        # (Previously: NameError on `config_loader` -> nothing was ever saved.)
         try:
             import config_loader as _cl
-            _cl.save_spool_map(self._spoolman_slot_spools, self._printer_id)
+            _cl.save_spool_map(self.slot_spools, self._printer_id)
         except Exception as _e:
             log.warning("Spoolman: failed to save slot map: %s", _e)
-        self._spoolman_slot_usage = {}
-        self._spoolman_slot_reported = {}
-        self._spoolman_last_usage = 0.0
-        return self._json_cors({"slot_spools": {str(k): v for k, v in self._spoolman_slot_spools.items()}})
+        self.slot_usage = {}
+        self.slot_reported = {}
+        self.last_usage = 0.0
+        return bridge._json_cors({"slot_spools": {str(k): v for k, v in self.slot_spools.items()}})

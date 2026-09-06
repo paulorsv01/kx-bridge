@@ -1,0 +1,85 @@
+"""
+bridge_plugins.py - internal plugin base interfaces for KX-Bridge integrations.
+
+Two categories:
+  - ServicePlugin: owns a client, a config.ini section, settings-UI fields,
+    and lifecycle hooks into the bridge (poll loop, MQTT events, state
+    transitions). Spoolman and KXGauge implement this.
+  - ProtocolShimPlugin: no client, no config, no state - just registers
+    routes/behavior that make the bridge compatible with a third-party
+    consumer. Obico implements this.
+
+This is an internal interface only - there is no dynamic loading/scanning of
+third-party plugin files (yet). Plugin instances are constructed directly in
+KobraXBridge.__init__ and held in bridge._service_plugins / bridge._shim_plugins.
+
+────────────────────────────────────────────────────────────────────────────
+Copyright (C) 2026 viewit (KX-Bridge contributors)
+
+Licensed under GPLv3 — see LICENSE in the project root. See NOTICE.md.
+"""
+
+from abc import ABC, abstractmethod
+
+
+class RouteRegistrar(ABC):
+    """Something that wants to add HTTP routes to the aiohttp app."""
+
+    @abstractmethod
+    def register_routes(self, router, bridge) -> None:
+        ...
+
+
+class ProtocolShimPlugin(RouteRegistrar):
+    """No client, no config section, no lifecycle, no settings UI - just
+    compatibility routes/behavior for a specific external consumer."""
+    name: str = "shim"
+
+
+class ServicePlugin(RouteRegistrar):
+    """Has an HTTP client, config.ini section(s), lifecycle hooks, and a
+    settings-UI contribution.
+
+    The hook methods below are intentionally non-abstract (default no-op):
+    Spoolman needs on_poll_tick/on_mqtt_event but not on_state_change;
+    KXGauge needs on_state_change/on_mqtt_event but not on_poll_tick. Forcing
+    every plugin to override every hook would just add boilerplate.
+    """
+    name: str = "service"
+
+    def on_boot(self, bridge) -> None:
+        """Called once from KobraXBridge.__init__ after all plugins are built."""
+
+    def on_shutdown(self, bridge) -> None:
+        """Called when the bridge is going offline/shutting down."""
+
+    def on_poll_tick(self, bridge, box_data: dict | None, activity_map: dict) -> None:
+        """Called once per successful poll-loop iteration."""
+
+    def on_state_change(self, bridge, kobra_state: str) -> None:
+        """Called whenever kobra_state changes outside of an MQTT print/report
+        event (e.g. offline/reconnect transitions in the poll loop)."""
+
+    def on_mqtt_event(self, bridge, topic: str, payload: dict) -> None:
+        """Called from the MQTT callback dispatch after the bridge's own
+        handler for that topic has already updated bridge state."""
+
+    def health_check(self) -> bool:
+        return False
+
+    def is_configured(self) -> bool:
+        return False
+
+    def settings_schema(self) -> dict:
+        """Flat {key: value} entries to merge into the /api/settings GET response."""
+        return {}
+
+    def apply_settings(self, bridge, data: dict, cfg) -> None:
+        """Apply the incoming POST body to this plugin's config.ini section(s)
+        on the given (already section-ensured) ConfigParser. Must not write
+        the file itself - the bridge does that once for all plugins."""
+
+    def config_sections(self) -> list[str]:
+        """Section names this plugin owns, so the bridge can pre-ensure them
+        with cfg.add_section() before calling apply_settings()."""
+        return []

@@ -75,11 +75,13 @@ from gcode_meta import (
 )
 from camera import CameraCache, _find_ffmpeg
 from credentials import _kx_fetch_credentials, _kx_generate_signature, _kx_decrypt_info
-from bridge_spoolman import SpoolmanMixin
 from bridge_mqtt import MqttCallbacksMixin
 from bridge_ams import AmsFilamentMixin
 from bridge_moonraker import MoonrakerCompatMixin
 from bridge_endpoints import EndpointsMixin
+from bridge_spoolman import SpoolmanPlugin
+from bridge_kxgauge import KXGaugePlugin
+from bridge_obico import ObicoPlugin
 
 
 try:
@@ -111,37 +113,15 @@ from bridge_constants import (
 )
 
 
-class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
+class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
                    MoonrakerCompatMixin, EndpointsMixin):
-    def _kxgauge_notify_state(self, kobra_state: str) -> None:
-        """Fires the mapped KXGauge emotion for a state set outside of
+    def _notify_state_change(self, kobra_state: str) -> None:
+        """Notifies all service plugins of a kobra_state set outside of
         _on_print (offline transitions in _poll_loop/run_bridge, which set
         self._state["kobra_state"] directly rather than through the MQTT
         print/report callback)."""
-        if not self._kxgauge:
-            return
-        emotion = self._kxgauge_mapping.get(kobra_state)
-        if emotion:
-            self._kxgauge.set_emotion(emotion)
-
-    def _load_kxgauge_mapping_config(self) -> dict[str, str]:
-        """Reads [kxgauge_mapping] (kobra_state -> KXGauge emotion name) from
-        config.ini. Falls back to DEFAULT_KXGAUGE_MAPPING for any state not
-        present in the file, or entirely if the section is missing."""
-        import configparser
-        cfg_path = self._find_config_path()
-        if not cfg_path.is_file():
-            return dict(DEFAULT_KXGAUGE_MAPPING)
-        cfg = configparser.ConfigParser(interpolation=None)
-        cfg.read(cfg_path, encoding="utf-8")
-        sec = "kxgauge_mapping"
-        if not cfg.has_section(sec):
-            return dict(DEFAULT_KXGAUGE_MAPPING)
-        out = dict(DEFAULT_KXGAUGE_MAPPING)
-        for key, value in cfg.items(sec):
-            if value.strip():
-                out[key] = value.strip().lower()
-        return out
+        for plugin in self._service_plugins:
+            plugin.on_state_change(self, kobra_state)
 
     def __init__(self, client: KobraXClient, args=None, store=None, printer_id: str = "1", all_bridges=None):
         self.client = client
@@ -257,38 +237,14 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
         self._pending_preprint_skip: list[str] = []
         self._pending_preprint_skip_deadline: float = 0.0
 
-        # Spoolman filament tracking
-        _sm_url = (getattr(args, "spoolman_server", "") or "").strip()
-        self._spoolman: SpoolmanClient | None = (
-            SpoolmanClient(_sm_url, getattr(args, "spoolman_sync_rate", 0))
-            if _sm_url else None
-        )
-        # Persistierte Spool-Zuordnung (AMS-Slot → Spoolman-Spool) je Drucker laden.
-        # Fix: this used to reference `config_loader`, but the module alias is
-        # `env_loader` (line 32) -> NameError swallowed by the bare `except`,
-        # so persistence never loaded. Now via the local import + per printer.
-        try:
-            import config_loader as _cl
-            self._spoolman_slot_spools: dict[int, int] = _cl.list_spool_map(self._printer_id)
-        except Exception as _e:
-            log.warning("Spoolman: failed to load slot map: %s", _e)
-            self._spoolman_slot_spools = {}  # {ams_slot_idx: spoolman_spool_id}
-        self._spoolman_slot_usage: dict[int, float] = {}   # per-slot accumulated mm this print
-        self._spoolman_slot_reported: dict[int, float] = {}  # per-slot mm already sent to Spoolman
-        self._spoolman_last_usage: float = 0.0   # supplies_usage at last attribution tick
-        self._spoolman_last_sync: float = 0.0
-
-        # KXGauge display (https://gitea.it-drui.de/viewit/kxgauge)
-        _kg_url = (getattr(args, "kxgauge_url", "") or "").strip()
-        _kg_enabled = bool(int(getattr(args, "kxgauge_enabled", 0) or 0))
-        try:
-            _kg_heat_peak = float(getattr(args, "kxgauge_heat_peak", 250) or 250)
-        except (TypeError, ValueError):
-            _kg_heat_peak = 250.0
-        self._kxgauge: KXGaugeClient | None = (
-            KXGaugeClient(_kg_url, _kg_heat_peak) if (_kg_enabled and _kg_url) else None
-        )
-        self._kxgauge_mapping: dict[str, str] = self._load_kxgauge_mapping_config()
+        # Service plugins (Spoolman, KXGauge) + protocol shims (Obico) - see
+        # bridge_plugins.py for the interface. Each ServicePlugin owns its own
+        # client/state; the bridge just drives their lifecycle hooks.
+        self._spoolman_plugin = SpoolmanPlugin(args, printer_id)
+        self._kxgauge_plugin = KXGaugePlugin(args, printer_id)
+        self._service_plugins = [self._spoolman_plugin, self._kxgauge_plugin]
+        self._shim_plugins = [ObicoPlugin()]
+        self._obico_plugin = self._shim_plugins[0]
 
         # Validate theme name (no special characters or umlauts)
         raw_theme = (getattr(args, "ui_theme", None) or "default").strip()
@@ -309,18 +265,8 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
         client.callbacks["light/report"]          = self._on_light
         client.callbacks["skip/report"]           = self._on_skip
 
-        # Reachability is rechecked periodically (not just once at boot) so the
-        # UI status dot reflects the printer's/Spoolman's actual current state
-        # instead of freezing on the boot-time result.
-        self._spoolman_reachable: bool = False
-        self._spoolman_last_health_check: float = 0.0
-        if self._spoolman:
-            def _check():
-                ok = self._spoolman.health_check()
-                self._spoolman_reachable = ok
-                self._spoolman_last_health_check = time.time()
-                log.info(f"Spoolman: {'OK' if ok else 'unreachable'} at {self._spoolman.server_url}")
-            threading.Thread(target=_check, daemon=True, name="spoolman-health").start()
+        for plugin in self._service_plugins:
+            plugin.on_boot(self)
 
     @staticmethod
     def _layer_height_from_filename(fname: str) -> float:
@@ -458,7 +404,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
           gate_filament_name.append("")
         # Spoolman spool ID per gate from the (printer-specific) slot map so
         # Happy Hare/OrcaSlicer can show the bound spool (-1 = none).
-        gate_spool_id.append(self._spoolman_slot_spools.get(_global_index, -1) if occupied else -1)
+        gate_spool_id.append(self._spoolman_plugin.slot_spools.get(_global_index, -1) if occupied else -1)
 
       loaded_index_map = {global_index: idx for idx, (global_index, _) in enumerate(slots)}
       active_gate = loaded_index_map.get(int(self._ams_loaded_slot), -1)
@@ -925,7 +871,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                         _offline = False
                         self._state["print_state"] = "standby"
                         self._state["kobra_state"] = "free"
-                        self._kxgauge_notify_state("free")
+                        self._notify_state_change("free")
                         self._state["connection_error"] = ""
                         log.info("MQTT connection re-established")
                     except Exception as e:
@@ -954,7 +900,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                     log.warning("MQTT connection lost (query returned no response) - switching to offline mode")
                     self._state["print_state"] = "error"
                     self._state["kobra_state"] = "offline"
-                    self._kxgauge_notify_state("offline")
+                    self._notify_state_change("offline")
                     self._state["connection_error"] = f"MQTT connection lost ({self._args.printer_ip})"
                     try:
                         self.client.disconnect()
@@ -969,15 +915,8 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                     print_r = self.client.publish("print", "query", timeout=3.0)
                     if print_r:
                         self._on_print(print_r)
-                    # Spoolman mid-print sync
-                    if (self._spoolman and self._spoolman.sync_rate > 0
-                            and self._spoolman_slot_spools
-                            and self._state.get("print_state") == "printing"):
-                        now = time.time()
-                        if now - self._spoolman_last_sync >= self._spoolman.sync_rate:
-                            self._spoolman_sync_midprint()
-                            self._spoolman_last_sync = now
                 box = self.client.query_multicolor_box()
+                activity_map = {}
                 if box:
                     data = box.get("data") or {}
                     self._head_tools_model = int(data.get("head_tools_model", self._head_tools_model))
@@ -993,15 +932,8 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                         if global_slots:
                             self._ams_slots = global_slots
                         self._ams_loaded_slot = global_loaded
-                        self._spoolman_attribute_tick(activity_map)
-                    else:
-                        # No multiColorBox data — still attribute (no transitions to skip)
-                        self._spoolman_attribute_tick({})
-                # Recheck Spoolman reachability periodically so the UI status
-                # dot reflects the current state, not just the boot-time result.
-                if self._spoolman and time.time() - self._spoolman_last_health_check >= 30.0:
-                    self._spoolman_reachable = self._spoolman.health_check()
-                    self._spoolman_last_health_check = time.time()
+                for plugin in self._service_plugins:
+                    plugin.on_poll_tick(self, box, activity_map)
             except Exception as e:
                 log.warning(f"Poll error: {e}")
                 # Check whether the printer is really gone
@@ -1009,7 +941,7 @@ class KobraXBridge(SpoolmanMixin, MqttCallbacksMixin, AmsFilamentMixin,
                     log.info("Printer unreachable - switching to offline mode")
                     self._state["print_state"] = "error"
                     self._state["kobra_state"] = "offline"
-                    self._kxgauge_notify_state("offline")
+                    self._notify_state_change("offline")
                     self._state["connection_error"] = f"Printer unreachable ({self._args.printer_ip})"
                     try:
                         self.client.disconnect()
@@ -1089,7 +1021,6 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_post("/api/connect",             bridge.handle_api_connect)
     r.add_post("/api/disconnect",          bridge.handle_api_disconnect)
     r.add_post("/api/restart",             bridge.handle_api_restart)
-    r.add_post("/api/kxgauge/test",        bridge.handle_kx_kxgauge_test)
     r.add_post("/api/speed",               bridge.handle_api_speed)
     r.add_post("/api/ams/feed",            bridge.handle_api_ams_feed)
     r.add_post("/api/ams/set_slot",        bridge.handle_api_ams_set_slot)
@@ -1144,10 +1075,11 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_post("/kx/skip",                 bridge.handle_kx_skip)
     r.add_post("/kx/skip/query",           bridge.handle_kx_skip_query)
     r.add_get("/kx/skip/state",            bridge.handle_kx_skip_state)
-    r.add_get("/kx/spoolman/status",       bridge.handle_kx_spoolman_status)
-    r.add_get("/kx/spoolman/spools",       bridge.handle_kx_spoolman_spools)
-    r.add_post("/kx/spoolman/active-spool", bridge.handle_kx_spoolman_set_active)
     r.add_route("OPTIONS", "/kx/{path:.*}", bridge.handle_kx_options)
+
+    # Plugin-owned routes (Spoolman /kx/spoolman/*, KXGauge /api/kxgauge/test).
+    for plugin in bridge._service_plugins + bridge._shim_plugins:
+        plugin.register_routes(r, bridge)
 
     # Root + Printer-Routen (Single-Page, JS liest Pathname)
     r.add_get("/",                           bridge.handle_index)
@@ -1245,7 +1177,7 @@ async def run_bridge(args):
             log.warning(f"[Printer {pid}] Connection failed: {err} - offline mode")
             bridge._state["print_state"] = "error"
             bridge._state["kobra_state"] = "offline"
-            bridge._kxgauge_notify_state("offline")
+            bridge._notify_state_change("offline")
             bridge._state["connection_error"] = err
 
         threading.Thread(

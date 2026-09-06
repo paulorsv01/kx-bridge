@@ -5,7 +5,7 @@ The MQTT reader-thread callbacks (_on_temp/_on_print/_on_info/_on_skip/
 _on_buried/_on_file) and their helpers (_wait_for_file_action,
 _delete_printer_file_fire_and_forget, _apply_preprint_skip_after_start).
 Mixed into KobraXBridge; relies on shared bridge state (self._state,
-self.client, self._store, self._current_job_*, self._spoolman*, etc.).
+self.client, self._store, self._current_job_*, self._service_plugins, etc.).
 
 ────────────────────────────────────────────────────────────────────────────
 Copyright (C) 2026 viewit (KX-Bridge contributors)
@@ -40,8 +40,8 @@ class MqttCallbacksMixin:
         self._state["nozzle_target"] = float(d.get("target_nozzle_temp", 0))
         self._state["bed_temp"]      = float(d.get("curr_hotbed_temp", 0))
         self._state["bed_target"]    = float(d.get("target_hotbed_temp", 0))
-        if self._kxgauge:
-            self._kxgauge.set_heat_celsius(self._state["nozzle_temp"])
+        for plugin in self._service_plugins:
+            plugin.on_mqtt_event(self, "tempature/report", payload)
         self._push_status_update()
 
     def _on_print(self, payload: dict):
@@ -50,10 +50,8 @@ class MqttCallbacksMixin:
         self._state["print_state"]    = KOBRA_TO_KLIPPER_STATE.get(kobra_state, "printing")
         if kobra_state:
             self._state["kobra_state"] = kobra_state
-            if self._kxgauge:
-                emotion = self._kxgauge_mapping.get(kobra_state)
-                if emotion:
-                    self._kxgauge.set_emotion(emotion)
+            for plugin in self._service_plugins:
+                plugin.on_mqtt_event(self, "print/report", payload)
 
         # Automatically switch on the camera at print start (settings option).
         # Centralized here so it covers all print start paths (OrcaSlicer + UI).
@@ -95,27 +93,11 @@ class MqttCallbacksMixin:
                     )
                     self._current_job_filename = filename
                     log.info(f"Job started: {self._current_job_id} for {filename}")
-            self._spoolman_slot_usage = {}
-            self._spoolman_slot_reported = {}
-            self._spoolman_last_usage = 0.0
-            # Must be "now", not 0.0/epoch: _spoolman_sync_midprint() checks
-            # time.time() - _spoolman_last_sync >= sync_rate in the poll loop,
-            # and runs BEFORE _spoolman_attribute_tick() in the same iteration
-            # (see run_bridge's poll loop). With last_sync=0.0 that condition
-            # is true on the very first tick after print start, before any
-            # per-slot usage has been attributed yet - _spoolman_unreported()
-            # then falls back to splitting the printer's full (possibly
-            # already nonzero/carried-over) supplies_usage equally across
-            # every mapped spool, silently deducting filament from spools not
-            # even used in this print (reported live, several grams per spool
-            # per print).
-            self._spoolman_last_sync = time.time()
 
         # Job-History: Druckende erkennen
         if kobra_state in ("finished",) and self._current_job_id:
             self._store.finish_job(self._current_job_id, status="completed")
             log.info(f"Job abgeschlossen: {self._current_job_id}")
-            self._spoolman_notify_end()
             self._current_job_id = ""
             # Optional cleanup (Settings -> Print): only for files that are
             # also backed by the bridge's own GCode store - never for prints
@@ -129,7 +111,6 @@ class MqttCallbacksMixin:
         elif kobra_state in ("stoped", "canceled") and self._current_job_id:
             self._store.finish_job(self._current_job_id, status="cancelled")
             log.info(f"Job abgebrochen: {self._current_job_id}")
-            self._spoolman_notify_end()
             self._current_job_id = ""
             self._current_job_filename = ""
 
