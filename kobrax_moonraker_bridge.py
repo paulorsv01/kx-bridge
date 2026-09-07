@@ -82,6 +82,7 @@ from bridge_endpoints import EndpointsMixin
 from bridge_spoolman import SpoolmanPlugin
 from bridge_kxgauge import KXGaugePlugin
 from bridge_obico import ObicoPlugin
+from bridge_plugin_loader import PluginRegistry
 
 
 try:
@@ -120,8 +121,7 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         _on_print (offline transitions in _poll_loop/run_bridge, which set
         self._state["kobra_state"] directly rather than through the MQTT
         print/report callback)."""
-        for plugin in self._service_plugins:
-            plugin.on_state_change(self, kobra_state)
+        self._plugins.dispatch("on_state_change", self, kobra_state)
 
     def __init__(self, client: KobraXClient, args=None, store=None, printer_id: str = "1", all_bridges=None):
         self.client = client
@@ -239,12 +239,21 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
 
         # Service plugins (Spoolman, KXGauge) + protocol shims (Obico) - see
         # bridge_plugins.py for the interface. Each ServicePlugin owns its own
-        # client/state; the bridge just drives their lifecycle hooks.
+        # client/state; the bridge just drives their lifecycle hooks through
+        # self._plugins (bridge_plugin_loader.PluginRegistry), which isolates
+        # a raising plugin from crashing the poll loop / an MQTT callback.
+        # Still constructed directly here for now - filesystem-based discovery
+        # comes in a later phase, but call sites already go through the
+        # registry so that phase won't need to touch them again.
         self._spoolman_plugin = SpoolmanPlugin(args, printer_id)
         self._kxgauge_plugin = KXGaugePlugin(args, printer_id)
-        self._service_plugins = [self._spoolman_plugin, self._kxgauge_plugin]
-        self._shim_plugins = [ObicoPlugin()]
-        self._obico_plugin = self._shim_plugins[0]
+        self._obico_plugin = ObicoPlugin()
+        self._plugins = PluginRegistry.from_instances(
+            service_plugins={"spoolman": self._spoolman_plugin, "kxgauge": self._kxgauge_plugin},
+            shim_plugins={"obico": self._obico_plugin},
+        )
+        self._service_plugins = self._plugins.active_services()
+        self._shim_plugins = self._plugins.active_shims()
 
         # Validate theme name (no special characters or umlauts)
         raw_theme = (getattr(args, "ui_theme", None) or "default").strip()
@@ -265,8 +274,7 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         client.callbacks["light/report"]          = self._on_light
         client.callbacks["skip/report"]           = self._on_skip
 
-        for plugin in self._service_plugins:
-            plugin.on_boot(self)
+        self._plugins.dispatch("on_boot", self)
 
     @staticmethod
     def _layer_height_from_filename(fname: str) -> float:
@@ -932,8 +940,7 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
                         if global_slots:
                             self._ams_slots = global_slots
                         self._ams_loaded_slot = global_loaded
-                for plugin in self._service_plugins:
-                    plugin.on_poll_tick(self, box, activity_map)
+                self._plugins.dispatch("on_poll_tick", self, box, activity_map)
             except Exception as e:
                 log.warning(f"Poll error: {e}")
                 # Check whether the printer is really gone
@@ -1078,8 +1085,8 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_route("OPTIONS", "/kx/{path:.*}", bridge.handle_kx_options)
 
     # Plugin-owned routes (Spoolman /kx/spoolman/*, KXGauge /api/kxgauge/test).
-    for plugin in bridge._service_plugins + bridge._shim_plugins:
-        plugin.register_routes(r, bridge)
+    # A plugin raising here must not abort building the rest of the app.
+    bridge._plugins.register_all_routes(r, bridge)
 
     # Root + Printer-Routen (Single-Page, JS liest Pathname)
     r.add_get("/",                           bridge.handle_index)

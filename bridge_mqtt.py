@@ -5,7 +5,7 @@ The MQTT reader-thread callbacks (_on_temp/_on_print/_on_info/_on_skip/
 _on_buried/_on_file) and their helpers (_wait_for_file_action,
 _delete_printer_file_fire_and_forget, _apply_preprint_skip_after_start).
 Mixed into KobraXBridge; relies on shared bridge state (self._state,
-self.client, self._store, self._current_job_*, self._service_plugins, etc.).
+self.client, self._store, self._current_job_*, self._plugins, etc.).
 
 ────────────────────────────────────────────────────────────────────────────
 Copyright (C) 2026 viewit (KX-Bridge contributors)
@@ -40,8 +40,7 @@ class MqttCallbacksMixin:
         self._state["nozzle_target"] = float(d.get("target_nozzle_temp", 0))
         self._state["bed_temp"]      = float(d.get("curr_hotbed_temp", 0))
         self._state["bed_target"]    = float(d.get("target_hotbed_temp", 0))
-        for plugin in self._service_plugins:
-            plugin.on_mqtt_event(self, "tempature/report", payload)
+        self._plugins.dispatch("on_mqtt_event", self, "tempature/report", payload)
         self._push_status_update()
 
     def _on_print(self, payload: dict):
@@ -50,8 +49,7 @@ class MqttCallbacksMixin:
         self._state["print_state"]    = KOBRA_TO_KLIPPER_STATE.get(kobra_state, "printing")
         if kobra_state:
             self._state["kobra_state"] = kobra_state
-            for plugin in self._service_plugins:
-                plugin.on_mqtt_event(self, "print/report", payload)
+            self._plugins.dispatch("on_mqtt_event", self, "print/report", payload)
 
         # Automatically switch on the camera at print start (settings option).
         # Centralized here so it covers all print start paths (OrcaSlicer + UI).
