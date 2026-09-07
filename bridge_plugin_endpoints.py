@@ -72,7 +72,10 @@ class PluginEndpointsMixin:
                 resolved.append({**w, "error": f"unknown widget id {wid!r}"})
                 continue
             resolved.append({**w, "title": asset["title"], "html": asset["html"],
-                              "js": asset["js"], "error": asset["error"]})
+                              "js": asset["js"], "error": asset["error"],
+                              "slot": asset.get("slot") or w.get("slot") or "settings",
+                              "dashboard": asset.get("dashboard"),
+                              "order": asset.get("order", 0)})
         return resolved
 
     async def handle_kx_plugins_list(self, request):

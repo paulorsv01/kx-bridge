@@ -169,6 +169,235 @@ function _renderPluginField(card, pluginId, field, value){
   _pluginFields.push({pluginId:pluginId,key:field.key,type:field.type,domId:domId});
 }
 
+// ══ KX plugin runtime ══════════════════════════════════════════════════════
+// The public JS API a plugin's widget script talks to. A plugin registers
+// render functions for named UI slots and handlers for lifecycle events;
+// the bridge calls them later, possibly many times. Everything a plugin
+// hands us is invoked through _kxSafeCall, so a throwing plugin can never
+// stall the dashboard poll loop or block a print - it just gets dropped
+// after repeated failures, mirroring PluginRegistry.dispatch() on the
+// Python side (bridge_plugin_loader.py).
+//
+// Deliberately ES5: this runs in OrcaSlicer's embedded webview, whose JS
+// engine is old enough that the rest of app.js avoids arrow functions,
+// const/let, template literals and async/await. Keep it that way here.
+
+// Slots the bridge implements. A widget declaring an unknown slot is a
+// no-op with one warning, never an error - so a plugin written against a
+// newer bridge still loads on an older one.
+var KX_SLOTS=['settings','dashboard','ams-slot','print-dialog','header'];
+// Reserved names, not implemented yet - documented so third parties don't
+// squat them and then break when we do implement them.
+var KX_SLOTS_RESERVED=['sidebar-nav','file-row','print-controls'];
+
+var _kxPluginHandles={};   // pluginId -> handle (memoised; scripts re-run)
+var _kxSlotRegs={};        // slot -> [{pluginId,widgetId,fn}]
+var _kxEventRegs={};       // event -> [{pluginId,widgetId,fn}]
+var _kxUnloadRegs={};      // pluginId -> [fn]
+var _kxTimers={};          // pluginId -> [intervalId]
+var _kxFailures={};        // "pluginId:what" -> consecutive failure count
+var _kxPluginErrors={};    // pluginId -> last error message (shown in Settings)
+var _kxCurrentScript=null; // "pluginId:widgetId" while a plugin script runs
+var KX_MAX_FAILURES=10;    // matches _MAX_CONSECUTIVE_HOOK_FAILURES
+
+// Every call into plugin code goes through here. Returns `fallback` when the
+// plugin throws, and retires the registration after KX_MAX_FAILURES in a row
+// so one broken plugin doesn't log once per poll forever.
+function _kxSafeCall(pluginId, what, fn, args, fallback){
+  var key=pluginId+':'+what;
+  if(_kxFailures[key]>=KX_MAX_FAILURES)return fallback;
+  try{
+    var out=fn.apply(null,args||[]);
+    _kxFailures[key]=0;
+    return out;
+  }catch(e){
+    _kxFailures[key]=(_kxFailures[key]||0)+1;
+    _kxPluginErrors[pluginId]=what+': '+(e&&e.message?e.message:e);
+    if(_kxFailures[key]>=KX_MAX_FAILURES){
+      console.error('[KX] plugin "'+pluginId+'" disabled after '+KX_MAX_FAILURES+' consecutive failures in '+what,e);
+    }else{
+      console.warn('[KX] plugin "'+pluginId+'" failed in '+what,e);
+    }
+    return fallback;
+  }
+}
+
+function _kxDropRegs(pluginId, widgetId){
+  function strip(map){
+    for(var k in map){
+      if(!map.hasOwnProperty(k))continue;
+      map[k]=map[k].filter(function(r){
+        return !(r.pluginId===pluginId&&(widgetId==null||r.widgetId===widgetId));
+      });
+    }
+  }
+  strip(_kxSlotRegs);
+  strip(_kxEventRegs);
+}
+
+var KX={
+  version:1,
+  slots:KX_SLOTS,
+  escHtml:function(s){return escHtml(String(s==null?'':s));},
+  apiUrl:function(p){return _apiUrl(p);},
+  fetchJSON:function(path,opts){
+    return fetch(_apiUrl(path),opts).then(function(r){return r.json();});
+  },
+  post:function(path,body){return post(path,body);},
+  t:function(key,fallback){return (window.T&&T[key])||fallback;},
+
+  // Memoised per-plugin handle. Widget scripts may run more than once
+  // (a card re-render re-executes them), so this must return the same
+  // object each time - plugin state hangs off it.
+  plugin:function(pluginId){
+    if(_kxPluginHandles[pluginId])return _kxPluginHandles[pluginId];
+    var h={
+      id:pluginId,
+      values:{},
+      state:{},   // free-form, for the plugin's own cross-widget state
+      escHtml:KX.escHtml,
+      apiUrl:KX.apiUrl,
+      fetchJSON:KX.fetchJSON,
+      post:KX.post,
+      t:KX.t,
+      log:function(){
+        var a=Array.prototype.slice.call(arguments);
+        a.unshift('[KX:'+pluginId+']');
+        console.log.apply(console,a);
+      },
+      warn:function(){
+        var a=Array.prototype.slice.call(arguments);
+        a.unshift('[KX:'+pluginId+']');
+        console.warn.apply(console,a);
+      },
+      registerSlot:function(slot,widgetId,fn){
+        if(KX_SLOTS.indexOf(slot)<0){
+          console.warn('[KX] plugin "'+pluginId+'" registered unknown slot "'+slot+'"'+
+            (KX_SLOTS_RESERVED.indexOf(slot)>=0?' (reserved, not implemented yet)':''));
+          return;
+        }
+        if(!_kxSlotRegs[slot])_kxSlotRegs[slot]=[];
+        // Replace any prior registration for the same (plugin,widget,slot) -
+        // scripts re-run, and we must not accumulate duplicates.
+        _kxSlotRegs[slot]=_kxSlotRegs[slot].filter(function(r){
+          return !(r.pluginId===pluginId&&r.widgetId===widgetId);
+        });
+        _kxSlotRegs[slot].push({pluginId:pluginId,widgetId:widgetId,fn:fn});
+      },
+      on:function(evt,fn){
+        if(!_kxEventRegs[evt])_kxEventRegs[evt]=[];
+        _kxEventRegs[evt].push({pluginId:pluginId,widgetId:_kxCurrentScript,fn:fn});
+        return function(){ h.off(evt,fn); };
+      },
+      off:function(evt,fn){
+        if(!_kxEventRegs[evt])return;
+        _kxEventRegs[evt]=_kxEventRegs[evt].filter(function(r){return r.fn!==fn;});
+      },
+      // setInterval bound to the plugin: cleared automatically when the
+      // plugin is unloaded, so a disabled plugin can't leave a timer running.
+      setInterval:function(fn,ms){
+        var id=setInterval(function(){_kxSafeCall(pluginId,'interval',fn,[]);},ms);
+        if(!_kxTimers[pluginId])_kxTimers[pluginId]=[];
+        _kxTimers[pluginId].push(id);
+        return id;
+      },
+      onUnload:function(fn){
+        if(!_kxUnloadRegs[pluginId])_kxUnloadRegs[pluginId]=[];
+        _kxUnloadRegs[pluginId].push(fn);
+      },
+      saveField:function(key,value){
+        var body={};body[key]=value;
+        return post('/api/settings',body);
+      },
+    };
+    _kxPluginHandles[pluginId]=h;
+    return h;
+  },
+
+  // ── bridge-internal (underscore-prefixed; not part of the plugin API) ──
+
+  // Region slots: bridge owns a container per plugin, plugin fills it.
+  _renderRegionSlot:function(slot,host,ctx){
+    var regs=_kxSlotRegs[slot]||[];
+    regs.forEach(function(r){
+      var box=document.createElement('div');
+      box.className='kx-plugin-slot';
+      box.setAttribute('data-plugin',r.pluginId);
+      box.setAttribute('data-widget',r.widgetId);
+      host.appendChild(box);
+      var c={};
+      for(var k in ctx){if(ctx.hasOwnProperty(k))c[k]=ctx[k];}
+      c.container=box;
+      c.pluginId=r.pluginId;
+      _kxSafeCall(r.pluginId,'slot:'+slot,r.fn,[c]);
+    });
+  },
+
+  // Fragment slots: plugin returns an HTML string spliced into a larger
+  // string the bridge is already building. Must be pure and synchronous -
+  // this runs once per AMS slot per poll.
+  _renderFragmentSlot:function(slot,ctx){
+    var regs=_kxSlotRegs[slot]||[];
+    var out='';
+    regs.forEach(function(r){
+      var frag=_kxSafeCall(r.pluginId,'slot:'+slot,r.fn,[ctx],'');
+      if(frag)out+=frag;
+    });
+    return out;
+  },
+
+  _emit:function(evt,payload){
+    var regs=_kxEventRegs[evt]||[];
+    var results=[];
+    regs.forEach(function(r){
+      var out=_kxSafeCall(r.pluginId,'on:'+evt,r.fn,[payload]);
+      if(out&&typeof out.then==='function')results.push(out);
+    });
+    return results;   // promises, for events that await (print:before-start)
+  },
+
+  _hasRegistrations:function(slot){
+    return !!(_kxSlotRegs[slot]&&_kxSlotRegs[slot].length);
+  },
+
+  _pluginError:function(pluginId,widgetId,e){
+    _kxPluginErrors[pluginId]='load: '+(e&&e.message?e.message:e);
+    console.error('[KX] plugin "'+pluginId+'" widget "'+widgetId+'" failed to load',e);
+  },
+
+  _errorFor:function(pluginId){return _kxPluginErrors[pluginId]||null;},
+
+  _unloadPlugin:function(pluginId){
+    (_kxUnloadRegs[pluginId]||[]).forEach(function(fn){
+      _kxSafeCall(pluginId,'onUnload',fn,[]);
+    });
+    delete _kxUnloadRegs[pluginId];
+    (_kxTimers[pluginId]||[]).forEach(function(id){clearInterval(id);});
+    delete _kxTimers[pluginId];
+    _kxDropRegs(pluginId,null);
+    delete _kxPluginHandles[pluginId];
+  },
+};
+window.KX=KX;
+
+// Executes one plugin widget's JS exactly once per (re)load. new Function
+// gives a clean scope and lets us catch load-time errors - an injected
+// <script> element rethrows globally instead, so we could not isolate it.
+// (No external <script src>: OrcaSlicer's webview ignores those, which is
+// why handle_index inlines everything - see bridge_endpoints.py.)
+function _kxRunPluginScript(pluginId,widgetId,js){
+  _kxCurrentScript=pluginId+':'+widgetId;
+  _kxDropRegs(pluginId,widgetId);   // re-run replaces prior registrations
+  try{
+    var fn=new Function('KX','plugin','KXWidget',js);
+    var handle=KX.plugin(pluginId);
+    fn(KX,handle,window.KXWidget||null);
+  }catch(e){
+    KX._pluginError(pluginId,widgetId,e);
+  }
+  _kxCurrentScript=null;
+}
+
 // Bridge-shipped custom widgets, dispatched by id declared in a plugin's
 // settings_widgets(). Never third-party code - an unknown widget id just
 // renders a small unsupported-note instead of breaking the card.
@@ -272,6 +501,13 @@ function _renderPluginCard(plugin){
   });
   (plugin.widgets||[]).forEach(function(w){
     if(w.type==='custom'){
+      // Widgets targeting a different region (ams-slot/print-dialog/header)
+      // don't get a card here. A handler-only widget (registers a lifecycle
+      // event, no UI) has neither html nor a non-settings slot - skip it too,
+      // so it doesn't leave an empty card.
+      var slot=w.slot||'settings';
+      if(slot!=='settings')return;
+      if(!w.html)return;   // handler-only widget (event/hook, no UI) - nothing to show here
       _renderCustomPluginWidget(card, plugin, w, 'settings');
       return;
     }
@@ -392,8 +628,50 @@ function collectPluginFields(body){
 }
 
 // ── Settings -> Plugins management page ─────────────────────────────────────
+// Loads every enabled plugin's slot-based widget JS once, at page start -
+// independent of whether any card is rendered. A plugin contributing an
+// ams-slot fragment or a print:before-start handler has to be live even if
+// the user never opens Settings. Legacy widgets (no "slot" in widget.json)
+// keep the old execute-on-render path in _renderCustomPluginWidget.
+var _kxRuntimeLoaded=false;
+function _kxLoadPluginRuntimes(plugins){
+  var seen={};
+  (plugins||[]).forEach(function(p){
+    if(p.state!=='ok')return;
+    seen[p.id]=true;
+    var handle=KX.plugin(p.id);
+    handle.values=p.values||{};
+    (p.widgets||[]).forEach(function(w){
+      if(w.type!=='custom'||w.error||!w.js||!w.slot)return;
+      _kxRunPluginScript(p.id,w.id,w.js);
+    });
+  });
+  // Drop plugins that vanished or stopped being ok (disabled/errored), so
+  // their slots empty out and their timers stop without a page reload.
+  for(var pid in _kxPluginHandles){
+    if(_kxPluginHandles.hasOwnProperty(pid)&&!seen[pid])KX._unloadPlugin(pid);
+  }
+  _kxRuntimeLoaded=true;
+  // Header slot is mounted once per runtime load; its content is then kept
+  // current by the plugin itself via status:updated.
+  var headerHost=document.getElementById('kx-header-slots');
+  if(headerHost){
+    headerHost.innerHTML='';
+    KX._renderRegionSlot('header',headerHost,{});
+  }
+  KX._emit('plugins:reloaded',{plugins:plugins||[]});
+}
+
+function _kxRefreshPlugins(){
+  return fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    _kxLoadPluginRuntimes(d.plugins||[]);
+    return d.plugins||[];
+  }).catch(function(){return [];});
+}
+
 function loadPluginsPage(){
   fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    _kxLoadPluginRuntimes(d.plugins||[]);
     renderPluginsPage(d.plugins||[]);
   }).catch(function(){});
 }
@@ -1533,6 +1811,16 @@ function applyState(){
 
   // AMS
   if(s.ams_slots&&s.ams_slots.length){
+    // ams:changed fires only when the slot set actually changed, so plugins
+    // can refresh cached data there instead of on every poll. Cheap
+    // signature over the fields a plugin would care about.
+    var _amsSig=s.ams_slots.map(function(sl){
+      return [sl.slot_index,sl.status,sl.type,(sl.color||[]).join(',')].join('|');
+    }).join(';');
+    if(_amsSig!==window._kxLastAmsSig){
+      window._kxLastAmsSig=_amsSig;
+      KX._emit('ams:changed',{slots:s.ams_slots});
+    }
     window._amsSlots=s.ams_slots;
     // Group by box_id (-1=Toolhead, 0=ACE 1, 1=ACE 2, ...)
     var boxMap={};
@@ -1591,6 +1879,15 @@ function applyState(){
             +'style="width:100%;padding:3px 5px;font-size:10px;border-radius:5px;border:1px solid var(--border);background:var(--card);color:var(--txt);cursor:pointer">'+spoolOpts+'</select>'
             +'</div>';
         }
+        // Plugin fragments for this slot (see KX._renderFragmentSlot).
+        // Called once per slot per poll, so plugin fns must be pure+fast;
+        // a throwing plugin yields '' and is retired after repeated errors.
+        var pluginFrag=KX._renderFragmentSlot('ams-slot',{
+          globalIndex:globalIdx, arrayIndex:i, boxId:bid,
+          empty:empty, material:genericType, materialLabel:materialLabel,
+          colorHex:col, active:active, loaded:loaded, percent:pct,
+          profile:profile, slot:slot, state:s,
+        });
         html+='<div class="ams-slot'+(active?' active':'')+(loaded?' loaded':'')+(activity?' '+activity:'')+(empty?' empty':'')
           +'" style="--slot-color:'+col+';opacity:'+(empty?0.4:1)+';cursor:pointer" onclick="openSlotEdit('+i+')">'
           +'<div class="slot-circle" style="background:'+col+'"></div>'
@@ -1599,6 +1896,7 @@ function applyState(){
           +'<div class="slot-label">'+slotLabel+'</div>'
           +'<div class="slot-label" style="font-size:10px;color:var(--txt2)">'+pct+'</div>'
           +spoolSel
+          +pluginFrag
           +'<div style="font-size:9px;color:var(--txt2);margin-top:2px">✏</div>'
           +'</div>';
       });
@@ -1609,10 +1907,14 @@ function applyState(){
       }
       html+='</div></div>';
     });
-  // Nicht rendern wenn ein Spool-Dropdown gerade offen ist (verhindert Schließen beim Poll)
+  // Nicht rendern solange der Fokus irgendwo in #ams-slots liegt - sonst
+  // klappt ein offenes Dropdown beim Poll zu. Früher nur auf Spoolmans
+  // [data-spool-slot] geprüft; jetzt generisch, damit auch Plugin-UI in
+  // den Slot-Karten (ams-slot-Fragmente) bedienbar bleibt.
+  var amsHost=document.getElementById('ams-slots');
   var activeEl=document.activeElement;
-  var spoolOpen=activeEl&&activeEl.tagName==='SELECT'&&activeEl.dataset.spoolSlot!=null;
-  if(!spoolOpen) document.getElementById('ams-slots').innerHTML=html;
+  var focusInside=activeEl&&amsHost&&amsHost.contains(activeEl)&&activeEl!==amsHost;
+  if(!focusInside&&amsHost) amsHost.innerHTML=html;
   }
 
   // camera overlay
@@ -1629,6 +1931,7 @@ function applyState(){
   }
 
   updateConnBtn();
+  KX._emit('status:updated',{state:s});
 }
 
 function updateConnBtn(){
@@ -2551,6 +2854,9 @@ var pollTimer;
   poll();pollTimer=setInterval(poll,ms);
   setInterval(_loadSpoolmanStatus,30000);
   setInterval(_refreshHeaderPower,30000);
+  // Plugin runtimes load once here, not on first Settings visit - slot
+  // fragments and lifecycle handlers must be live from page start.
+  _kxRefreshPlugins();
   // initDashGrid() is called at the very end of the file, after all the
   // DASH_* var declarations below have executed (they are hoisted but not yet
   // assigned at this point in the IIFE).
@@ -4222,11 +4528,32 @@ function openFilamentDialog(slots){
   if(dlg)dlg.classList.add('open');
   // Spoolman-Section nach Slot-Render aufbauen (braucht die selects im DOM)
   setTimeout(_buildSpoolmanSection, 0);
+  // Plugin-Sektionen (slot: print-dialog) - ebenfalls verzögert, damit die
+  // Kanal-Selects in #fd-slots schon im DOM sind und ein Plugin sie lesen kann.
+  setTimeout(function(){
+    var host=document.getElementById('fd-plugin-slots');
+    if(host){
+      host.innerHTML='';
+      KX._renderRegionSlot('print-dialog',host,{
+        amsSlots:_amsSlots, channels:_gcodeFilaments,
+        storeFileId:_storeFileId, storeFilename:_storeFilename,
+        mode:_filamentDialogMode,
+      });
+    }
+    KX._emit('dialog:opened',{
+      dialog:'filament', amsSlots:_amsSlots, channels:_gcodeFilaments,
+      storeFileId:_storeFileId, storeFilename:_storeFilename,
+      mode:_filamentDialogMode,
+    });
+  },0);
 }
 
 function closeFilamentDialog(){
   var dlg=document.getElementById('filament-dialog');
   if(dlg)dlg.classList.remove('open');
+  var pluginHost=document.getElementById('fd-plugin-slots');
+  if(pluginHost)pluginHost.innerHTML='';
+  KX._emit('dialog:closed',{dialog:'filament'});
   _showMismatchWarn(null);
   _fdDialogOpen=false;
   if(_fdAutoOpenedFile){
@@ -4286,6 +4613,52 @@ function confirmFilamentPrint(){
     _slotSpoolMap=slotMap;
     post('/kx/spoolman/active-spool',{slot_map:slotMap}).catch(function(){});
   }
+
+  // print:before-start - plugins may contribute data (extra) or abort
+  // (ctx.cancel). Runs while the dialog DOM is still intact, since a plugin
+  // reads its own selects from it. Handlers may return a promise; we wait,
+  // but never longer than the timeout below - a hung or unreachable plugin
+  // must not be able to block starting a print.
+  var printCancelled=null;
+  var printCtx={
+    assignments:assignments, excludedObjects:excludedObjects,
+    autoLeveling:fdAutoLeveling, amsSlots:_amsSlots,
+    storeFileId:_storeFileId, storeFilename:_storeFilename,
+    mode:_filamentDialogMode, extra:{},
+    cancel:function(reason){printCancelled=reason||'cancelled by plugin';},
+  };
+  var pending=KX._emit('print:before-start',printCtx);
+  var gate;
+  if(pending.length){
+    var settled=pending.map(function(p){
+      return p.then(null,function(e){
+        console.warn('[KX] print:before-start handler failed',e);
+      });
+    });
+    gate=Promise.race([
+      Promise.all(settled),
+      new Promise(function(res){setTimeout(res,3000);}),
+    ]);
+  }else{
+    gate=Promise.resolve();
+  }
+
+  gate.then(function(){
+    if(printCancelled){
+      clog('Druckstart abgebrochen: '+printCancelled,'msg-err');
+      return;
+    }
+    _startPrintAfterHooks(assignments,excludedObjects,fdAutoLeveling,printCtx.extra);
+  });
+}
+
+// Everything after the print:before-start gate - split out so the hook can
+// run (and optionally await) before the print request goes out.
+function _startPrintAfterHooks(assignments,excludedObjects,fdAutoLeveling,extra){
+  function withExtra(body){
+    if(extra){for(var k in extra){if(extra.hasOwnProperty(k))body[k]=extra[k];}}
+    return body;
+  }
   closeFilamentDialog();
   if(_filamentDialogMode==='banner'){
     // Banner-Modus: /kx/print bevorzugen wenn _storeFileId bekannt (gleicher Pfad wie File-Browser).
@@ -4296,20 +4669,20 @@ function confirmFilamentPrint(){
       startPromise=fetch(_apiUrl('/kx/print'),{
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
+        body:JSON.stringify(withExtra({
           file_id:_storeFileId,
           filament_assignments:assignments,
           excluded_objects:excludedObjects,
           auto_leveling:fdAutoLeveling
-        })
+        }))
       });
     }else{
-      startPromise=post('/printer/print/start',{
+      startPromise=post('/printer/print/start',withExtra({
         filename:S.file_ready||_storeFilename,
         filament_assignments:assignments,
         excluded_objects:excludedObjects,
         auto_leveling:fdAutoLeveling
-      });
+      }));
     }
     startPromise.then(function(r){
       if(!r.ok){return r.text().then(function(t){throw new Error(t||('HTTP '+r.status));});}
@@ -4328,7 +4701,7 @@ function confirmFilamentPrint(){
     fetch(_apiUrl('/kx/print'),{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({file_id:_storeFileId,filament_assignments:assignments,excluded_objects:excludedObjects,auto_leveling:fdAutoLeveling})
+      body:JSON.stringify(withExtra({file_id:_storeFileId,filament_assignments:assignments,excluded_objects:excludedObjects,auto_leveling:fdAutoLeveling}))
     }).then(function(r){return r.json()}).then(function(d){
       if(d.result==='ok'){clog('Druckstart: '+_storeFilename,'msg-ok');showPanel('dashboard');}
       else{clog('Druckfehler: '+(d.error||'?'),'msg-err');}

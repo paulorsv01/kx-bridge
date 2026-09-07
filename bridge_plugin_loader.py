@@ -298,11 +298,20 @@ def _load_widget_assets(entry: Path) -> dict:
                 "title": wmanifest.get("title", wid),
                 "html": html,
                 "js": js,
+                # Which named UI slot this widget targets ("settings",
+                # "dashboard", "ams-slot", "print-dialog", "header"). None =
+                # legacy widget: rendered only on the settings card, with its
+                # JS executed per render, as before slots existed.
+                "slot": wmanifest.get("slot"),
+                # Optional GridStack sizing for slot="dashboard".
+                "dashboard": wmanifest.get("dashboard"),
+                "order": wmanifest.get("order", 0),
                 "error": None,
             }
         except Exception as e:
             log.warning("Plugin widget %s/%s failed to load: %s", entry.name, wid, e)
-            assets[wid] = {"id": wid, "title": wid, "html": "", "js": "", "error": str(e)}
+            assets[wid] = {"id": wid, "title": wid, "html": "", "js": "",
+                           "slot": None, "dashboard": None, "order": 0, "error": str(e)}
     return assets
 
 

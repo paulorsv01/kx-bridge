@@ -39,6 +39,8 @@
     🔌 <span id="h-power-lbl">An</span>
   </button>
   <div class="hbadge" id="h-badge"><span class="dot"></span><span id="h-state">Standby</span></div>
+  <!-- Plugin-Statusanzeigen im Header (slot: header) -->
+  <div id="kx-header-slots" style="display:flex;gap:8px;align-items:center"></div>
   <button class="theme-btn" onclick="toggleTheme()">☀ / ☾</button>
   <button class="theme-btn" onclick="showPanel('settings')" id="settings-btn" title="Einstellungen">⚙</button>
   <button class="conn-btn disconnected" id="conn-btn" onclick="toggleConnection()">⚡ Verbinden</button>
@@ -786,6 +788,8 @@
       </p>
       <div id="fd-spoolman-rows" style="display:flex;flex-direction:column;gap:6px"></div>
     </div>
+    <!-- Plugin-Sektionen im Druckdialog (slot: print-dialog) -->
+    <div id="fd-plugin-slots"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button id="fd-cancel" onclick="closeFilamentDialog()" style="padding:8px 16px;background:var(--raised);border:1px solid var(--border);border-radius:8px;color:var(--txt);cursor:pointer">Abbrechen</button>
       <button id="fd-print" onclick="confirmFilamentPrint()" style="padding:8px 18px;background:var(--accent);color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600">▶ Drucken</button>

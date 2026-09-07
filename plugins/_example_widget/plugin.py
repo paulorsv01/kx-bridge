@@ -22,4 +22,8 @@ class ExampleWidgetPlugin(ProtocolShimPlugin):
         pass
 
     def settings_widgets(self) -> list[dict]:
-        return [{"type": "custom", "id": "temp_display"}]
+        return [
+            {"type": "custom", "id": "temp_display"},
+            {"type": "custom", "id": "slot_badge"},
+            {"type": "custom", "id": "print_guard"},
+        ]
