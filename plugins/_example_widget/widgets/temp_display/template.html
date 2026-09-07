@@ -1,3 +1,10 @@
-<div style="font-size:13px;color:var(--txt2)">
-  Nozzle: <span id="ex-temp-value">–</span>°C
+<div style="display:flex;align-items:center;gap:16px;height:100%">
+  <div style="font-size:40px;line-height:1">🌡️</div>
+  <div>
+    <div style="font-size:32px;font-weight:700;color:var(--txt);line-height:1">
+      <span id="ex-temp-value">–</span><span style="font-size:18px;color:var(--txt2)">°C</span>
+    </div>
+    <div style="font-size:11px;color:var(--txt2);text-transform:uppercase;letter-spacing:.06em;margin-top:4px">Nozzle</div>
+  </div>
 </div>
+<div id="ex-temp-error" style="display:none;font-size:11px;color:var(--err);margin-top:8px"></div>

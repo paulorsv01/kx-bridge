@@ -108,19 +108,27 @@ main{flex:1;overflow-y:auto;padding:20px}
    GridStack's resize-handle hit area and drag listeners. */
 /* Doc pattern: the card fills its cell; content scrolls if the user resizes
    the cell smaller than the content needs. */
-.grid-stack-item-content>.card{width:100%;height:100%;margin:0;overflow-y:auto;overflow-x:hidden;box-sizing:border-box}
+/* The plugins grid wraps each card in an extra <div> (so a plugin's
+   enable/disable row and its settings card stack as two siblings inside
+   one grid item) - the ">.card" selectors below only match a single
+   direct child, so they're written to reach through that wrapper too. */
+.grid-stack-item-content>.card,.grid-stack-item-content>div{width:100%;height:100%;margin:0;overflow-y:auto;overflow-x:hidden;box-sizing:border-box}
+.grid-stack-item-content>div>.card{margin:0 0 10px 0}
+.grid-stack-item-content>div>.card:last-child{margin-bottom:0}
 /* .card:hover{transform:translateY(-1px)} creates a new containing block right
    as the user starts dragging, throwing off GridStack's position math. Kill
    the hover transform for dashboard cards specifically. */
-.grid-stack-item-content>.card:hover{transform:none}
+.grid-stack-item-content>.card:hover,.grid-stack-item-content>div .card:hover{transform:none}
 /* Edit mode: dashed outline + grab cursor on each item */
-#dash-grid.editing .grid-stack-item-content>.card{cursor:grab;
+#dash-grid.editing .grid-stack-item-content>.card,
+#plugins-grid.editing .grid-stack-item-content>div{cursor:grab;
   outline:1px dashed var(--accent);outline-offset:-1px;user-select:none}
 /* GridStack placeholder styled to theme */
 .grid-stack>.grid-stack-placeholder>.placeholder-content{
   background:rgba(120,150,255,.12);border:1px dashed var(--accent);border-radius:12px}
 /* Resize handles only visible in edit mode */
-#dash-grid:not(.editing) .ui-resizable-handle{display:none!important}
+#dash-grid:not(.editing) .ui-resizable-handle,
+#plugins-grid:not(.editing) .ui-resizable-handle{display:none!important}
 /* Per-card controls (hide button) */
 .dash-card-controls{display:none;position:absolute;top:8px;right:8px;gap:4px;z-index:6}
 #dash-grid.editing .dash-card-controls{display:flex}

@@ -272,7 +272,7 @@ function _renderPluginCard(plugin){
   });
   (plugin.widgets||[]).forEach(function(w){
     if(w.type==='custom'){
-      _renderCustomPluginWidget(card, plugin, w);
+      _renderCustomPluginWidget(card, plugin, w, 'settings');
       return;
     }
     var fn=PLUGIN_WIDGETS[w.type];
@@ -294,7 +294,23 @@ function _renderPluginCard(plugin){
 // gets a small, documented runtime object (window.KXWidget) instead of
 // reaching into internal app.js state directly, purely for convenience -
 // this is not a security boundary.
-function _renderCustomPluginWidget(card, plugin, w){
+// Which plugin widgets the user opted into showing on the main dashboard,
+// in addition to their normal spot on the Settings -> Plugins page - a
+// simple {"pluginId:widgetId": true} map, browser-local like the dashboard
+// layout itself (no backend persistence, no restart needed to toggle).
+var DASH_PLUGIN_WIDGETS_KEY='dashPluginWidgets';
+function _dashPluginWidgetKey(pluginId, widgetId){return pluginId+':'+widgetId;}
+function _dashPluginWidgetsEnabled(){
+  try{return JSON.parse(localStorage.getItem(DASH_PLUGIN_WIDGETS_KEY)||'{}')||{};}catch(e){return {};}
+}
+function _dashSetPluginWidgetEnabled(pluginId, widgetId, enabled){
+  var m=_dashPluginWidgetsEnabled();
+  var key=_dashPluginWidgetKey(pluginId, widgetId);
+  if(enabled)m[key]=true; else delete m[key];
+  localStorage.setItem(DASH_PLUGIN_WIDGETS_KEY,JSON.stringify(m));
+}
+
+function _renderCustomPluginWidget(card, plugin, w, context){
   if(w.error){
     var errNote=document.createElement('div');
     errNote.style.fontSize='11px';errNote.style.color='var(--err)';
@@ -302,6 +318,25 @@ function _renderCustomPluginWidget(card, plugin, w){
     card.appendChild(errNote);
     return;
   }
+  // The "show on dashboard" toggle is a settings-page concern - a widget on
+  // the dashboard itself should look exactly like any other dashboard card
+  // (icon + content, nothing else), not carry its own settings control.
+  if(context==='settings'){
+    var dashRow=document.createElement('div');
+    dashRow.style.display='flex';dashRow.style.alignItems='center';dashRow.style.gap='6px';
+    dashRow.style.fontSize='11px';dashRow.style.color='var(--txt2)';dashRow.style.marginBottom='6px';
+    var dashCb=document.createElement('input');
+    dashCb.type='checkbox';
+    dashCb.checked=!!_dashPluginWidgetsEnabled()[_dashPluginWidgetKey(plugin.id,w.id)];
+    dashCb.onchange=function(){
+      _dashSetPluginWidgetEnabled(plugin.id, w.id, dashCb.checked);
+    };
+    var dashLbl=document.createElement('label');
+    dashLbl.textContent=(window.T&&T.plugins_widget_show_on_dashboard)||'Auf Dashboard anzeigen';
+    dashRow.appendChild(dashCb);dashRow.appendChild(dashLbl);
+    card.appendChild(dashRow);
+  }
+
   var container=document.createElement('div');
   container.className='kx-plugin-widget';
   container.dataset.widgetId=w.id||'';
@@ -417,22 +452,56 @@ function _renderPluginManageCard(p){
   return outer;
 }
 
+var PLUGINS_CELL_HEIGHT=60;
+var PLUGINS_CELL_MARGIN=8;
+
 function renderPluginsPage(plugins){
   var grid=document.getElementById('plugins-grid');
   if(!grid)return;
   grid.innerHTML='';
   _pluginFields=[];
+  var state=_pluginsLoadState();
+  var savedById={};
+  if(state){(state.layout||[]).forEach(function(n){savedById[n.id]=n;});}
+
+  // First pass: render every card off-grid (still attached to the document,
+  // so scrollHeight is real) to measure how tall its actual content is -
+  // a fixed height-per-card guess left far too much empty space under
+  // short cards (e.g. Obico's single info line) and too little under long
+  // ones. Rounding up to whole grid cells is what GridStack itself expects.
+  var measured=[];
   plugins.forEach(function(p){
+    var content=document.createElement('div');
+    content.className='grid-stack-item-content';
+    content.style.position='absolute';content.style.visibility='hidden';content.style.width='800px';content.style.height='auto';
+    content.appendChild(_renderPluginManageCard(p));
+    grid.appendChild(content);
+    var px=content.scrollHeight;
+    grid.removeChild(content);
+    var h=Math.max(3,Math.ceil((px+PLUGINS_CELL_MARGIN)/(PLUGINS_CELL_HEIGHT+PLUGINS_CELL_MARGIN)));
+    measured.push(h);
+  });
+
+  var y=0;
+  plugins.forEach(function(p,i){
     var item=document.createElement('div');
     item.className='grid-stack-item';
     item.setAttribute('gs-id',p.id);
+    // gs-x/y/w/h MUST be set before GridStack.init() reads the DOM below -
+    // otherwise GridStack assigns its own default (1x1) size to every item,
+    // which is why the cards first rendered as tiny empty boxes.
+    var saved=savedById[p.id];
+    var pos=saved||{x:0,y:y,w:12,h:measured[i]};
+    if(!saved)y+=measured[i];
+    item.setAttribute('gs-x',pos.x);item.setAttribute('gs-y',pos.y);
+    item.setAttribute('gs-w',pos.w);item.setAttribute('gs-h',pos.h);
     var content=document.createElement('div');
     content.className='grid-stack-item-content';
     content.appendChild(_renderPluginManageCard(p));
     item.appendChild(content);
     grid.appendChild(item);
   });
-  initPluginsGrid(plugins.length);
+  initPluginsGrid();
 }
 
 function togglePlugin(id, enable){
@@ -452,14 +521,6 @@ var PLUGINS_LAYOUT_STORAGE_KEY='pluginsLayout';
 var _pluginsGrid=null;
 var _pluginsEditing=false;
 
-function _pluginsDefaultLayout(count){
-  // One full-width row per plugin card, stacked top to bottom in the order
-  // GET /kx/plugins already returns them in (bundled first, then alphabetical).
-  var layout=[];
-  for(var i=0;i<count;i++){layout.push({x:0,y:i*8,w:12,h:8});}
-  return layout;
-}
-
 function _pluginsLoadState(){
   try{
     var raw=localStorage.getItem(PLUGINS_LAYOUT_STORAGE_KEY);
@@ -473,10 +534,14 @@ function _pluginsSaveState(){
   localStorage.setItem(PLUGINS_LAYOUT_STORAGE_KEY,JSON.stringify({layout:_pluginsGrid.save(false)}));
 }
 
-function initPluginsGrid(cardCount){
+function initPluginsGrid(){
   var el=document.getElementById('plugins-grid');
   if(!el||typeof GridStack==='undefined')return;
   if(_pluginsGrid){_pluginsGrid.destroy(false);_pluginsGrid=null;}
+  // Items already carry correct gs-x/y/w/h attributes (set in
+  // renderPluginsPage before this runs) - GridStack.init() picks those up
+  // directly from the DOM, same as the dashboard's initDashGrid does for
+  // its static HTML cards.
   _pluginsGrid=GridStack.init({
     cellHeight:60,
     margin:8,
@@ -484,20 +549,6 @@ function initPluginsGrid(cardCount){
     columnOpts:{breakpoints:[{w:700,c:1}]},
     draggable:{cancel:'input,textarea,button,select,option,img,.slider'},
   },el);
-  var state=_pluginsLoadState();
-  var items=el.querySelectorAll('.grid-stack-item');
-  if(state&&state.layout.length===items.length){
-    _pluginsGrid.load(state.layout,false);
-  }else{
-    var layout=_pluginsDefaultLayout(cardCount);
-    Array.prototype.forEach.call(items,function(item,i){
-      if(layout[i]){
-        item.setAttribute('gs-x',layout[i].x);item.setAttribute('gs-y',layout[i].y);
-        item.setAttribute('gs-w',layout[i].w);item.setAttribute('gs-h',layout[i].h);
-      }
-    });
-    _pluginsGrid.load(_pluginsGrid.save(false),false); // re-read the gs-* attrs just set
-  }
   _pluginsGrid.on('change',function(){if(_pluginsEditing)_pluginsSaveState();});
 }
 
@@ -2516,7 +2567,15 @@ var pollTimer;
 //   - columnOpts.breakpoints -> 1-column below 700px GRID width (sidebar-aware)
 var DASH_STORAGE_KEY='dashLayout';
 var DASH_LAYOUT_VERSION=3;   // v1/v2 = older editors; discard those states
-var DASH_CARD_KEYS=['camera','progress','temps','motion','speed','fan','ams'];
+var DASH_CORE_CARD_KEYS=['camera','progress','temps','motion','speed','fan','ams'];
+// Plugin widgets opted into the dashboard (Settings -> Plugins, per-widget
+// toggle) are added here at runtime with a "plugin:<pluginId>:<widgetId>"
+// key, alongside the 7 fixed core cards - namespaced so they can never
+// collide with a core key or with each other across plugins. Everywhere
+// that used to iterate the old DASH_CARD_KEYS constant now calls
+// DASH_CARD_KEYS() so it always sees the current full set.
+var _dashPluginCardKeys=[];
+function DASH_CARD_KEYS(){return DASH_CORE_CARD_KEYS.concat(_dashPluginCardKeys);}
 // Layout arrays in GridStack save()/load() format. cellHeight=60px.
 var DASH_DEFAULT_LAYOUT=[
   {id:'camera',  x:0,y:0, w:12,h:7},
@@ -2548,7 +2607,7 @@ var _dashHidden=[];   // [{id,x,y,w,h}] cards currently hidden (position kept fo
 function _dashWrapCards(){
   var grid=document.getElementById('dash-grid');
   if(!grid)return;
-  DASH_CARD_KEYS.forEach(function(key){
+  DASH_CARD_KEYS().forEach(function(key){
     var card=grid.querySelector('[data-card="'+key+'"]');
     if(!card||card.parentNode.classList.contains('grid-stack-item-content'))return;
     var item=document.createElement('div');
@@ -2582,6 +2641,78 @@ function _dashSaveState(){
     layout:_dashGrid.save(false),   // [{id,x,y,w,h},…] — visible widgets only
     hidden:_dashHidden.slice(),
   }));
+}
+
+// Builds one .card[data-card="plugin:<id>:<widgetId>"] per plugin widget the
+// user opted into (via the checkbox in _renderCustomPluginWidget), and
+// registers its key in _dashPluginCardKeys - all BEFORE _dashWrapCards()/
+// GridStack.init() runs, same requirement as the plugins-page fix (GridStack
+// grabs default 1x1 sizing for anything not already gs-x/y/w/h-tagged when
+// it scans the DOM). Existing plugin-widget dashboard cards are removed and
+// rebuilt each call so re-toggling a checkbox or reloading data is simple,
+// rather than trying to diff and patch them in place.
+function _dashRemovePluginWidgetCards(){
+  var grid=document.getElementById('dash-grid');
+  if(!grid)return;
+  _dashPluginCardKeys.forEach(function(key){
+    var item=grid.querySelector('.grid-stack-item[gs-id="'+key+'"]');
+    if(item)item.parentNode.removeChild(item);
+  });
+  _dashPluginCardKeys=[];
+}
+
+function _dashBuildPluginWidgetCards(plugins){
+  var grid=document.getElementById('dash-grid');
+  if(!grid)return;
+  var enabled=_dashPluginWidgetsEnabled();
+
+  // Without an explicit gs-y, a new item defaults to y:0 and simply
+  // overlaps whatever core card already occupies that slot (float:false
+  // compaction only closes gaps within a card's own column - it does not
+  // hunt for free space for a card that never declared a position). Start
+  // below the bottom-most row already in use, so new plugin cards stack
+  // under everything else instead of landing on top of the camera.
+  var state=_dashLoadState();
+  var existingLayout=(state&&state.layout)||DASH_DEFAULT_LAYOUT;
+  var nextY=existingLayout.reduce(function(max,n){return Math.max(max,(n.y||0)+(n.h||0));},0);
+
+  plugins.forEach(function(p){
+    if(p.state!=='ok')return;
+    (p.widgets||[]).forEach(function(w){
+      if(w.type!=='custom'||w.error)return;
+      var key=_dashPluginWidgetKey(p.id,w.id);
+      if(!enabled[key])return;
+      var card=document.createElement('div');
+      card.className='card';
+      card.setAttribute('data-card',key);
+      // Match the static core cards' pattern in index.html - gs-x/y/w/h
+      // live on the .card element itself, picked up when _dashWrapCards()
+      // below wraps it into a .grid-stack-item (GridStack reads them off
+      // the item it creates from this card's position in the DOM at
+      // init() time).
+      card.setAttribute('gs-x','0');card.setAttribute('gs-y',String(nextY));
+      card.setAttribute('gs-w','6');card.setAttribute('gs-h','5');
+      nextY+=5;
+      var title=document.createElement('div');
+      title.className='card-title';
+      title.innerHTML='<span>'+(p.icon||'🧩')+'</span> <span></span>';
+      title.querySelector('span:last-child').textContent=w.title||p.name||p.id;
+      card.appendChild(title);
+      _renderCustomPluginWidget(card,p,w,'dashboard');
+      grid.appendChild(card);
+      _dashPluginCardKeys.push(key);
+    });
+  });
+}
+
+function _dashReloadPluginWidgets(){
+  fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    var wasEditing=_dashEditing;
+    _dashRemovePluginWidgetCards();
+    _dashBuildPluginWidgetCards(d.plugins||[]);
+    initDashGrid();
+    if(wasEditing){_dashEditing=false;toggleDashEdit();}
+  }).catch(function(){});
 }
 
 function initDashGrid(){
@@ -2694,7 +2825,7 @@ function deleteCurrentDashPreset(){
 }
 
 function _dashInjectControls(){
-  DASH_CARD_KEYS.forEach(function(key){
+  DASH_CARD_KEYS().forEach(function(key){
     if(_dashHidden.some(function(n){return n.id===key;}))return;
     var content=document.querySelector('#dash-grid .grid-stack-item[gs-id="'+key+'"] .grid-stack-item-content');
     if(!content||content.querySelector('.dash-card-controls'))return;
@@ -2805,8 +2936,16 @@ function applyDashPreset(name){
 }
 
 // Init now — all DASH_* declarations above have run, and app.js loads at
-// </body>, so the DOM is ready.
-initDashGrid();
+// </body>, so the DOM is ready. Plugin-widget dashboard cards (if any are
+// opted in via localStorage) must be built before initDashGrid() runs, so
+// GridStack sees their gs-w/gs-h at scan time instead of defaulting to 1x1.
+if(Object.keys(_dashPluginWidgetsEnabled()).length){
+  fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    _dashBuildPluginWidgetCards(d.plugins||[]);
+  }).catch(function(){}).then(initDashGrid);
+}else{
+  initDashGrid();
+}
 // ── Print actions ──
 function printAction(a){
   post('/printer/print/'+a,{}).then(function(){clog('Druck: '+a,'msg-ok');poll()})
