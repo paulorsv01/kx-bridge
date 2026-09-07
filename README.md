@@ -255,6 +255,7 @@ Migration runs automatically on first start after the upgrade — no action requ
 - The bridge is reachable on the local network at `http://<host-IP>:7125` — **do not** expose it to the internet
 - `config/config.ini` contains printer credentials — do not share publicly
 - The credentials do **not** grant access to Anycubic cloud services
+- **Plugins run with full trust.** A plugin dropped into the `plugins/` directory (bundled) or your configured `--plugins-dir` (user-installed) executes as regular Python code with no sandboxing, and any UI widget it ships runs as regular JavaScript in the same browser page as the rest of the bridge — same DOM/`fetch` access, same session. There is no upload path for plugins (filesystem access only), so installing a plugin is exactly as trusted as installing any other software on the machine running the bridge: only install plugins from sources you trust.
 
 ---
 
