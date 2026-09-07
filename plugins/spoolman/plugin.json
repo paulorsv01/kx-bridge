@@ -1,0 +1,13 @@
+{
+  "id": "spoolman",
+  "api_version": 1,
+  "name": "Spoolman",
+  "version": "1.0.0",
+  "author": "KX-Bridge contributors",
+  "description": "Filament spool usage tracking against a Spoolman server",
+  "icon": "🧵",
+  "kind": "service",
+  "entry": "plugin:SpoolmanPlugin",
+  "bundled": true,
+  "config_sections": ["spoolman"]
+}

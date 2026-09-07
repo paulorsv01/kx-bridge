@@ -1,0 +1,13 @@
+{
+  "id": "kxgauge",
+  "api_version": 1,
+  "name": "KXGauge",
+  "version": "1.0.0",
+  "author": "KX-Bridge contributors",
+  "description": "Emotion display device showing printer state and nozzle temperature",
+  "icon": "🙂",
+  "kind": "service",
+  "entry": "plugin:KXGaugePlugin",
+  "bundled": true,
+  "config_sections": ["kxgauge", "kxgauge_mapping"]
+}

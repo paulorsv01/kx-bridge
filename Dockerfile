@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 COPY kobrax_moonraker_bridge.py .
 COPY bridge_*.py .
 COPY web/ ./web/
+COPY plugins/ ./plugins/
 # Statische Daten (orca_filaments.json etc.) liegen in /app/static/, NICHT in
 # /app/data/ — letzteres wird vom User als Volume gemountet (Runtime-State).
 COPY data/ ./static/
@@ -30,8 +31,9 @@ COPY anycubic_slicer.key .
 COPY config/config.ini.example /app/config/config.ini.example
 
 # config/ ist ein Volume-Mountpoint – beim Start wird config.ini aus .env migriert
-# falls noch keine config.ini vorhanden ist.
-RUN mkdir -p /app/config && mkdir -p /app/data
+# falls noch keine config.ini vorhanden ist. config/plugins/ ist der optionale
+# Mountpoint für zusätzliche, vom User installierte Plugins (siehe --plugins-dir).
+RUN mkdir -p /app/config/plugins && mkdir -p /app/data
 
 # Daten-Verzeichnis fest auf /app/data (sonst würde der Binary-Default <exe-dir>/data greifen)
 # und Container-Erkennung für den Bridge-Restart (Supervisor startet neu statt subprocess).

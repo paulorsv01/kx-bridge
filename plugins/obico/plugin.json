@@ -1,0 +1,12 @@
+{
+  "id": "obico",
+  "api_version": 1,
+  "name": "Obico",
+  "version": "1.0.0",
+  "author": "KX-Bridge contributors",
+  "description": "Moonraker-protocol compatibility for the moonraker-obico print-monitoring plugin",
+  "icon": "👁",
+  "kind": "shim",
+  "entry": "plugin:ObicoPlugin",
+  "bundled": true
+}

@@ -79,9 +79,6 @@ from bridge_mqtt import MqttCallbacksMixin
 from bridge_ams import AmsFilamentMixin
 from bridge_moonraker import MoonrakerCompatMixin
 from bridge_endpoints import EndpointsMixin
-from bridge_spoolman import SpoolmanPlugin
-from bridge_kxgauge import KXGaugePlugin
-from bridge_obico import ObicoPlugin
 from bridge_plugin_loader import PluginRegistry
 
 
@@ -237,23 +234,26 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         self._pending_preprint_skip: list[str] = []
         self._pending_preprint_skip_deadline: float = 0.0
 
-        # Service plugins (Spoolman, KXGauge) + protocol shims (Obico) - see
-        # bridge_plugins.py for the interface. Each ServicePlugin owns its own
-        # client/state; the bridge just drives their lifecycle hooks through
-        # self._plugins (bridge_plugin_loader.PluginRegistry), which isolates
-        # a raising plugin from crashing the poll loop / an MQTT callback.
-        # Still constructed directly here for now - filesystem-based discovery
-        # comes in a later phase, but call sites already go through the
-        # registry so that phase won't need to touch them again.
-        self._spoolman_plugin = SpoolmanPlugin(args, printer_id)
-        self._kxgauge_plugin = KXGaugePlugin(args, printer_id)
-        self._obico_plugin = ObicoPlugin()
-        self._plugins = PluginRegistry.from_instances(
-            service_plugins={"spoolman": self._spoolman_plugin, "kxgauge": self._kxgauge_plugin},
-            shim_plugins={"obico": self._obico_plugin},
+        # Plugins (Spoolman, KXGauge, Obico ship bundled in plugins/; a user
+        # can drop additional ones into --plugins-dir) - see bridge_plugins.py
+        # for the interface. Each ServicePlugin owns its own client/state; the
+        # bridge just drives their lifecycle hooks through self._plugins
+        # (bridge_plugin_loader.PluginRegistry), which isolates a raising
+        # plugin from crashing the poll loop / an MQTT callback, and a
+        # broken/incompatible plugin from preventing boot entirely.
+        self._plugins = PluginRegistry.discover(
+            _plugin_search_roots(args),
+            disabled_ids=_disabled_plugin_ids(),
+            args=args, printer_id=printer_id,
         )
         self._service_plugins = self._plugins.active_services()
         self._shim_plugins = self._plugins.active_shims()
+        # Back-compat accessors for the three bundled plugins - None when
+        # disabled or failed to load; call sites using these directly (not
+        # via _service_plugins/_shim_plugins) must handle that.
+        self._spoolman_plugin = self._plugins.get_instance("spoolman")
+        self._kxgauge_plugin = self._plugins.get_instance("kxgauge")
+        self._obico_plugin = self._plugins.get_instance("obico")
 
         # Validate theme name (no special characters or umlauts)
         raw_theme = (getattr(args, "ui_theme", None) or "default").strip()
@@ -411,8 +411,10 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         else:
           gate_filament_name.append("")
         # Spoolman spool ID per gate from the (printer-specific) slot map so
-        # Happy Hare/OrcaSlicer can show the bound spool (-1 = none).
-        gate_spool_id.append(self._spoolman_plugin.slot_spools.get(_global_index, -1) if occupied else -1)
+        # Happy Hare/OrcaSlicer can show the bound spool (-1 = none). None
+        # when the Spoolman plugin is disabled/failed to load.
+        _slot_spools = self._spoolman_plugin.slot_spools if self._spoolman_plugin else {}
+        gate_spool_id.append(_slot_spools.get(_global_index, -1) if occupied else -1)
 
       loaded_index_map = {global_index: idx for idx, (global_index, _) in enumerate(slots)}
       active_gate = loaded_index_map.get(int(self._ams_loaded_slot), -1)
@@ -1277,6 +1279,37 @@ def _plugin_search_roots(args) -> list[tuple[str, "pathlib.Path"]]:
         except Exception:
             user = pathlib.Path(_BASE) / "config" / "plugins"
     return [("bundled", bundled), ("user", user)]
+
+
+def _disabled_plugin_ids() -> set[str]:
+    """Reads the [plugins] config.ini section (one boolean option per plugin
+    id, e.g. `spoolman = 0`) - a plugin id absent from the section, or with
+    a truthy value, is enabled (bundled plugins default enabled; a user
+    dropping a folder into --plugins-dir did so deliberately, so a second
+    opt-in step would just be friction)."""
+    import configparser
+    try:
+        import config_loader as _cl
+        cfg_path = _cl.find_config_path()
+    except Exception:
+        return set()
+    if not cfg_path.is_file():
+        return set()
+    cfg = configparser.ConfigParser(interpolation=None)
+    try:
+        cfg.read(cfg_path, encoding="utf-8")
+    except Exception:
+        return set()
+    if not cfg.has_section("plugins"):
+        return set()
+    disabled = set()
+    for key, value in cfg.items("plugins"):
+        try:
+            if not bool(int(value)):
+                disabled.add(key)
+        except (TypeError, ValueError):
+            pass
+    return disabled
 
 
 def main():

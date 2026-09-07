@@ -1899,6 +1899,13 @@ class EndpointsMixin:
 
         # obico namespace: in-memory KV store for plugin settings (key=printer_id etc.)
         if namespace == "obico":
+            if self._obico_plugin is None:
+                # Plugin disabled/failed to load - the honest equivalent of
+                # "no obico data" rather than a hard 404, so moonraker-obico
+                # doesn't error out just because the plugin was turned off.
+                return web.json_response({
+                    "result": {"namespace": "obico", "key": key, "value": None}
+                })
             return self._obico_plugin.handle_database_item(self, key)
 
         return web.json_response(
