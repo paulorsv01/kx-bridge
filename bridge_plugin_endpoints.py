@@ -47,11 +47,33 @@ class PluginEndpointsMixin:
         if instance is not None and lp.state == "ok":
             try:
                 summary["fields"] = instance.settings_fields()
-                summary["widgets"] = instance.settings_widgets()
+                summary["widgets"] = self._resolve_widgets(lp, instance.settings_widgets())
                 summary["values"] = instance.settings_schema()
             except Exception as e:
                 log.warning("Plugin %s: failed to read settings schema: %s", lp.id, e)
         return summary
+
+    def _resolve_widgets(self, lp, widgets: list) -> list:
+        """Enriches {"type": "custom", "id": <widget_id>} entries with the
+        plugin-provided html/js loaded by the discovery pipeline
+        (lp.widget_assets), so the frontend gets everything it needs to
+        render the widget in a single /kx/plugins response - no separate
+        asset request. Built-in widget types (spoolman_slots, kxgauge_test,
+        obico_info) pass through unchanged; they're rendered by fixed,
+        bridge-shipped JS, not plugin-provided code."""
+        resolved = []
+        for w in widgets:
+            if not isinstance(w, dict) or w.get("type") != "custom":
+                resolved.append(w)
+                continue
+            wid = w.get("id", "")
+            asset = lp.widget_assets.get(wid)
+            if asset is None:
+                resolved.append({**w, "error": f"unknown widget id {wid!r}"})
+                continue
+            resolved.append({**w, "title": asset["title"], "html": asset["html"],
+                              "js": asset["js"], "error": asset["error"]})
+        return resolved
 
     async def handle_kx_plugins_list(self, request):
         """GET /kx/plugins"""

@@ -64,6 +64,7 @@ class LoadedPlugin:
     manifest: dict = field(default_factory=dict)
     path: str = ""
     consecutive_failures: dict = field(default_factory=dict)  # {hook_name: count}
+    widget_assets: dict = field(default_factory=dict)  # {widget_id: {"title","html","js","error"}}
 
 
 class PluginRegistry:
@@ -250,15 +251,59 @@ def _load_plugin_dir(entry: Path, source: str, disabled_ids: set[str],
         return LoadedPlugin(id=pid, instance=None, kind=manifest["kind"], source=source,
                              state="disabled", manifest=manifest, path=str(entry))
 
+    widget_assets = _load_widget_assets(entry)
+
     try:
         instance = _import_and_instantiate(entry, manifest, args, printer_id)
     except Exception as e:
         log.error("Plugin %s failed to load: %s", pid, e)
         return LoadedPlugin(id=pid, instance=None, kind=manifest["kind"], source=source,
-                             state="error", manifest=manifest, path=str(entry), error=str(e))
+                             state="error", manifest=manifest, path=str(entry), error=str(e),
+                             widget_assets=widget_assets)
 
     return LoadedPlugin(id=pid, instance=instance, kind=manifest["kind"], source=source,
-                         state="ok", manifest=manifest, path=str(entry))
+                         state="ok", manifest=manifest, path=str(entry),
+                         widget_assets=widget_assets)
+
+
+def _load_widget_assets(entry: Path) -> dict:
+    """Reads plugins/<id>/widgets/<widget_id>/{widget.json,template.html,script.js}
+    for every widget subdirectory found. A missing widgets/ directory is not
+    an error (custom widgets are optional). A malformed individual widget
+    (bad JSON, missing referenced file) is isolated to that one widget entry
+    (result[widget_id]["error"] set, html/js left empty) rather than failing
+    the whole plugin - the plugin's declarative fields/lifecycle hooks must
+    keep working even if one widget definition is broken."""
+    widgets_dir = entry / "widgets"
+    if not widgets_dir.is_dir():
+        return {}
+    assets = {}
+    for wdir in sorted(widgets_dir.iterdir()):
+        if not wdir.is_dir():
+            continue
+        wid = wdir.name
+        manifest_path = wdir / "widget.json"
+        if not manifest_path.is_file():
+            continue
+        try:
+            wmanifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if not isinstance(wmanifest, dict):
+                raise ValueError("widget.json must contain a JSON object")
+            html_file = wmanifest.get("html", "template.html")
+            js_file = wmanifest.get("js", "script.js")
+            html = (wdir / html_file).read_text(encoding="utf-8") if (wdir / html_file).is_file() else ""
+            js = (wdir / js_file).read_text(encoding="utf-8") if (wdir / js_file).is_file() else ""
+            assets[wid] = {
+                "id": wid,
+                "title": wmanifest.get("title", wid),
+                "html": html,
+                "js": js,
+                "error": None,
+            }
+        except Exception as e:
+            log.warning("Plugin widget %s/%s failed to load: %s", entry.name, wid, e)
+            assets[wid] = {"id": wid, "title": wid, "html": "", "js": "", "error": str(e)}
+    return assets
 
 
 def _validate_manifest(manifest: dict, dirname: str) -> str | None:
