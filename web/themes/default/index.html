@@ -688,12 +688,18 @@
                dritte - keine hardcodierten Karten mehr im Hauptprogramm. -->
           <div class="set-group" id="setgrp-plugins">
             <div class="card">
-              <div class="card-title"><span>🧩</span> <span id="modal-sec-plugins">Plugins</span></div>
+              <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
+                <span><span>🧩</span> <span id="modal-sec-plugins">Plugins</span></span>
+                <span style="display:flex;gap:6px;align-items:center">
+                  <button type="button" class="btn btn-sm" id="plugins-reset-btn" onclick="resetPluginsLayout()" style="display:none">Zurücksetzen</button>
+                  <button type="button" class="btn btn-sm" id="plugins-edit-btn" onclick="togglePluginsEdit()"><span id="plugins-lbl-edit">Anordnen</span></button>
+                </span>
+              </div>
               <div style="font-size:12px;color:var(--txt2);margin-bottom:10px" id="plugins-hint">
                 Änderungen erfordern einen Bridge-Neustart.
               </div>
             </div>
-            <div id="plugins-list"></div>
+            <div class="grid-stack" id="plugins-grid"></div>
           </div>
 
           <!-- System -->

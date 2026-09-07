@@ -363,61 +363,76 @@ function loadPluginsPage(){
   }).catch(function(){});
 }
 
-function renderPluginsPage(plugins){
-  var wrap=document.getElementById('plugins-list');
-  if(!wrap)return;
-  wrap.innerHTML='';
-  _pluginFields=[];
+// One GridStack item per plugin - the enable/disable row and (when active)
+// the plugin's own settings card are stacked inside a single card so the
+// whole plugin can be dragged/resized as one unit in edit mode.
+function _renderPluginManageCard(p){
   var stateColor={ok:'var(--ok)',disabled:'var(--txt2)',error:'var(--err)',incompatible:'var(--warn, orange)'};
+  var outer=document.createElement('div');
+
+  var row=document.createElement('div');
+  row.className='card';
+  var title=document.createElement('div');
+  title.className='card-title';
+  title.style.display='flex';title.style.justifyContent='space-between';title.style.alignItems='center';
+
+  var left=document.createElement('span');
+  left.innerHTML='<span>'+(p.icon||'🧩')+'</span> <b></b> <span style="font-size:11px;color:var(--txt2)"></span>';
+  left.querySelector('b').textContent=p.name||p.id;
+  left.querySelectorAll('span')[1].textContent='v'+(p.version||'?')+(p.source==='bundled'?' · bundled':' · user');
+
+  var right=document.createElement('span');
+  right.style.display='flex';right.style.alignItems='center';right.style.gap='8px';
+  var dot=document.createElement('span');
+  dot.textContent='●';
+  dot.style.color=stateColor[p.state]||'var(--txt2)';
+  dot.title=p.state;
+  var btn=document.createElement('button');
+  btn.className='btn btn-sm';
+  var isDisabled=(p.state==='disabled');
+  btn.textContent=isDisabled?'Aktivieren':'Deaktivieren';
+  btn.onclick=function(){togglePlugin(p.id, isDisabled);};
+  right.appendChild(dot);right.appendChild(btn);
+
+  title.appendChild(left);title.appendChild(right);
+  row.appendChild(title);
+
+  if(p.description){
+    var desc=document.createElement('div');
+    desc.style.fontSize='12px';desc.style.color='var(--txt2)';desc.style.marginTop='4px';
+    desc.textContent=p.description;
+    row.appendChild(desc);
+  }
+  if(p.error){
+    var err=document.createElement('div');
+    err.style.fontSize='11px';err.style.color='var(--err)';err.style.marginTop='4px';
+    err.textContent=p.error;
+    row.appendChild(err);
+  }
+  outer.appendChild(row);
+
+  if(p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length))){
+    outer.appendChild(_renderPluginCard(p));
+  }
+  return outer;
+}
+
+function renderPluginsPage(plugins){
+  var grid=document.getElementById('plugins-grid');
+  if(!grid)return;
+  grid.innerHTML='';
+  _pluginFields=[];
   plugins.forEach(function(p){
-    var row=document.createElement('div');
-    row.className='card';
-    row.style.marginTop='8px';
-    var title=document.createElement('div');
-    title.className='card-title';
-    title.style.display='flex';title.style.justifyContent='space-between';title.style.alignItems='center';
-
-    var left=document.createElement('span');
-    left.innerHTML='<span>'+(p.icon||'🧩')+'</span> <b></b> <span style="font-size:11px;color:var(--txt2)"></span>';
-    left.querySelector('b').textContent=p.name||p.id;
-    left.querySelectorAll('span')[1].textContent='v'+(p.version||'?')+(p.source==='bundled'?' · bundled':' · user');
-
-    var right=document.createElement('span');
-    right.style.display='flex';right.style.alignItems='center';right.style.gap='8px';
-    var dot=document.createElement('span');
-    dot.textContent='●';
-    dot.style.color=stateColor[p.state]||'var(--txt2)';
-    dot.title=p.state;
-    var btn=document.createElement('button');
-    btn.className='btn btn-sm';
-    var isDisabled=(p.state==='disabled');
-    btn.textContent=isDisabled?'Aktivieren':'Deaktivieren';
-    btn.onclick=function(){togglePlugin(p.id, isDisabled);};
-    right.appendChild(dot);right.appendChild(btn);
-
-    title.appendChild(left);title.appendChild(right);
-    row.appendChild(title);
-
-    if(p.description){
-      var desc=document.createElement('div');
-      desc.style.fontSize='12px';desc.style.color='var(--txt2)';desc.style.marginTop='4px';
-      desc.textContent=p.description;
-      row.appendChild(desc);
-    }
-    if(p.error){
-      var err=document.createElement('div');
-      err.style.fontSize='11px';err.style.color='var(--err)';err.style.marginTop='4px';
-      err.textContent=p.error;
-      row.appendChild(err);
-    }
-    wrap.appendChild(row);
-
-    // The plugin's own settings card (fields + widgets), rendered directly
-    // below its enable/disable row when it's active and has something to show.
-    if(p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length))){
-      wrap.appendChild(_renderPluginCard(p));
-    }
+    var item=document.createElement('div');
+    item.className='grid-stack-item';
+    item.setAttribute('gs-id',p.id);
+    var content=document.createElement('div');
+    content.className='grid-stack-item-content';
+    content.appendChild(_renderPluginManageCard(p));
+    item.appendChild(content);
+    grid.appendChild(item);
   });
+  initPluginsGrid(plugins.length);
 }
 
 function togglePlugin(id, enable){
@@ -426,6 +441,79 @@ function togglePlugin(id, enable){
       setTimeout(loadPluginsPage, 4000); // bridge restarts (execv) - give it a moment
     }
   });
+}
+
+// ── Plugins page: drag/resize layout editor (GridStack, same library/pattern
+// as the main dashboard's initDashGrid - see "Dashboard Free Grid" below -
+// but simpler: one card per discovered plugin, no presets/hide-controls,
+// since the set of cards is dynamic (depends on which plugins are
+// installed) rather than a fixed list of 7 dashboard widgets.
+var PLUGINS_LAYOUT_STORAGE_KEY='pluginsLayout';
+var _pluginsGrid=null;
+var _pluginsEditing=false;
+
+function _pluginsDefaultLayout(count){
+  // One full-width row per plugin card, stacked top to bottom in the order
+  // GET /kx/plugins already returns them in (bundled first, then alphabetical).
+  var layout=[];
+  for(var i=0;i<count;i++){layout.push({x:0,y:i*8,w:12,h:8});}
+  return layout;
+}
+
+function _pluginsLoadState(){
+  try{
+    var raw=localStorage.getItem(PLUGINS_LAYOUT_STORAGE_KEY);
+    if(!raw)return null;
+    var s=JSON.parse(raw);
+    return (s&&Array.isArray(s.layout))?s:null;
+  }catch(e){return null;}
+}
+function _pluginsSaveState(){
+  if(!_pluginsGrid)return;
+  localStorage.setItem(PLUGINS_LAYOUT_STORAGE_KEY,JSON.stringify({layout:_pluginsGrid.save(false)}));
+}
+
+function initPluginsGrid(cardCount){
+  var el=document.getElementById('plugins-grid');
+  if(!el||typeof GridStack==='undefined')return;
+  if(_pluginsGrid){_pluginsGrid.destroy(false);_pluginsGrid=null;}
+  _pluginsGrid=GridStack.init({
+    cellHeight:60,
+    margin:8,
+    staticGrid:!_pluginsEditing,
+    columnOpts:{breakpoints:[{w:700,c:1}]},
+    draggable:{cancel:'input,textarea,button,select,option,img,.slider'},
+  },el);
+  var state=_pluginsLoadState();
+  var items=el.querySelectorAll('.grid-stack-item');
+  if(state&&state.layout.length===items.length){
+    _pluginsGrid.load(state.layout,false);
+  }else{
+    var layout=_pluginsDefaultLayout(cardCount);
+    Array.prototype.forEach.call(items,function(item,i){
+      if(layout[i]){
+        item.setAttribute('gs-x',layout[i].x);item.setAttribute('gs-y',layout[i].y);
+        item.setAttribute('gs-w',layout[i].w);item.setAttribute('gs-h',layout[i].h);
+      }
+    });
+    _pluginsGrid.load(_pluginsGrid.save(false),false); // re-read the gs-* attrs just set
+  }
+  _pluginsGrid.on('change',function(){if(_pluginsEditing)_pluginsSaveState();});
+}
+
+function togglePluginsEdit(){
+  if(!_pluginsGrid)return;
+  _pluginsEditing=!_pluginsEditing;
+  _pluginsGrid.setStatic(!_pluginsEditing);
+  document.getElementById('plugins-grid').classList.toggle('editing',_pluginsEditing);
+  setText('plugins-lbl-edit',_pluginsEditing?(T.plugins_edit_done||'Fertig'):(T.plugins_edit||'Anordnen'));
+  document.getElementById('plugins-reset-btn').style.display=_pluginsEditing?'':'none';
+  if(!_pluginsEditing)_pluginsSaveState();
+}
+
+function resetPluginsLayout(){
+  localStorage.removeItem(PLUGINS_LAYOUT_STORAGE_KEY);
+  loadPluginsPage();
 }
 
 function _buildSpoolmanSection(){
@@ -832,6 +920,8 @@ function applyLang(){
   setText('setcat-lbl-plugins',T.settings_cat_plugins||'Plugins');
   setText('modal-sec-plugins',T.settings_cat_plugins||'Plugins');
   setText('plugins-hint',T.settings_plugins_hint||'Änderungen erfordern einen Bridge-Neustart.');
+  setText('plugins-reset-btn',T.plugins_reset||'Zurücksetzen');
+  if(!_pluginsEditing)setText('plugins-lbl-edit',T.plugins_edit||'Anordnen');
   setText('setcat-lbl-system',T.settings_version||'System');
   setText('lbl-set-lang',T.settings_cat_language||'Sprache');
   setText('lbl-set-theme',T.settings_cat_theme||'Hell / Dunkel umschalten');
