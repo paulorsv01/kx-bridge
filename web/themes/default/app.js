@@ -271,6 +271,10 @@ function _renderPluginCard(plugin){
     _renderPluginField(card, plugin.id, field, (plugin.values||{})[field.key]);
   });
   (plugin.widgets||[]).forEach(function(w){
+    if(w.type==='custom'){
+      _renderCustomPluginWidget(card, plugin, w);
+      return;
+    }
     var fn=PLUGIN_WIDGETS[w.type];
     if(fn){fn(card, plugin);}
     else{
@@ -281,6 +285,57 @@ function _renderPluginCard(plugin){
     }
   });
   return card;
+}
+
+// ── Plugin-provided custom widgets (own HTML/JS, no sandboxing) ────────────
+// The plugin's widget.js runs inline in the main document - full DOM/fetch
+// access, same trust model as the Python plugin code itself (filesystem
+// access = trust; there is no upload path, only local installation). It
+// gets a small, documented runtime object (window.KXWidget) instead of
+// reaching into internal app.js state directly, purely for convenience -
+// this is not a security boundary.
+function _renderCustomPluginWidget(card, plugin, w){
+  if(w.error){
+    var errNote=document.createElement('div');
+    errNote.style.fontSize='11px';errNote.style.color='var(--err)';
+    errNote.textContent='Widget "'+(w.id||'?')+'" konnte nicht geladen werden: '+w.error;
+    card.appendChild(errNote);
+    return;
+  }
+  var container=document.createElement('div');
+  container.className='kx-plugin-widget';
+  container.dataset.widgetId=w.id||'';
+  if(w.html)container.innerHTML=w.html;
+  card.appendChild(container);
+  if(!w.js)return;
+
+  // window.KXWidget is set right before running this widget's script and
+  // read by it synchronously at the top level - fine since script
+  // execution below is synchronous too. A widget needing it later (inside
+  // a callback) should capture it into a local var at the top of its file.
+  window.KXWidget={
+    container:container,
+    pluginId:plugin.id,
+    values:plugin.values||{},
+    apiUrl:_apiUrl,
+    fetchJSON:function(path, opts){
+      return fetch(_apiUrl(path), opts).then(function(r){return r.json();});
+    },
+    saveField:function(key, value){
+      var body={};body[key]=value;
+      return post('/api/settings', body);
+    },
+  };
+  // Note: a <script> injected via appendChild executes synchronously at
+  // that point, but an exception it throws surfaces as an uncaught global
+  // error, not here - try/catch around appendChild only guards DOM
+  // manipulation itself, not the widget script's own runtime errors. A
+  // widget that misbehaves should be visible in the browser console like
+  // any other page script; there is no framework-level error boundary
+  // for it (consistent with "no sandboxing" - see plan).
+  var script=document.createElement('script');
+  script.textContent=w.js;
+  container.appendChild(script);
 }
 
 function collectPluginFields(body){

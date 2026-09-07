@@ -1,0 +1,12 @@
+{
+  "id": "_example_widget",
+  "api_version": 1,
+  "name": "Example Widget",
+  "version": "1.0.0",
+  "author": "KX-Bridge contributors",
+  "description": "Reference plugin showing a plugin-provided custom widget (live nozzle temperature). Safe to remove.",
+  "icon": "🧪",
+  "kind": "shim",
+  "entry": "plugin:ExampleWidgetPlugin",
+  "bundled": true
+}
