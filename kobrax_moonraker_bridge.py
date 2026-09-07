@@ -1254,6 +1254,31 @@ def _default_data_dir() -> str:
     return os.path.normpath(os.path.join(_BASE, "..", "data"))
 
 
+def _plugin_search_roots(args) -> list[tuple[str, "pathlib.Path"]]:
+    """Two roots for PluginRegistry.discover(), user root last so it wins on
+    id collision: the bundled plugins/ dir shipped alongside the bridge
+    (read-only in a PyInstaller build - _WEB_BASE resolves into sys._MEIPASS
+    there), and a writable user directory that survives image updates.
+
+    The user root defaults to <config dir>/plugins rather than under
+    --data-dir: config/ is already the volume Docker mounts for config.ini,
+    and _default_data_dir()'s dev fallback resolves outside the repo
+    (<repo>/../data), which would be a confusing place to tell a developer
+    to drop a plugin folder."""
+    import pathlib
+    bundled = pathlib.Path(_WEB_BASE) / "plugins"
+    user_dir = (getattr(args, "plugins_dir", "") or "").strip()
+    if user_dir:
+        user = pathlib.Path(user_dir)
+    else:
+        try:
+            import config_loader as _cl
+            user = _cl.find_config_path().parent / "plugins"
+        except Exception:
+            user = pathlib.Path(_BASE) / "config" / "plugins"
+    return [("bundled", bundled), ("user", user)]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Moonraker bridge for the Anycubic Kobra X")
     parser.add_argument("--printer-ip",  default=env_loader.PRINTER_IP,
@@ -1305,6 +1330,13 @@ def main():
                         help="HTTP/WS-Port (Moonraker-Standard: 7125)")
     parser.add_argument("--data-dir",    default=_default_data_dir(),
                         help="Persistence directory for the GCode store and DB")
+    parser.add_argument(
+        "--plugins-dir",
+        default=os.environ.get("KX_PLUGINS_DIR", ""),
+        help="Writable directory to scan for user-installed plugins, in addition "
+        "to the bundled plugins/ directory (default: <config dir>/plugins). "
+        "Alternative: environment variable KX_PLUGINS_DIR.",
+    )
     parser.add_argument(
         "--ui-theme",
         default=os.environ.get("KX_UI_THEME", "default"),

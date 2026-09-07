@@ -1,16 +1,18 @@
 """
-bridge_plugin_loader.py - plugin registry with fault-isolated dispatch.
+bridge_plugin_loader.py - plugin discovery + registry with fault-isolated dispatch.
 
 PluginRegistry holds every loaded ServicePlugin/ProtocolShimPlugin instance
 and is the single place that calls into plugin code from the bridge. Every
 hook call is individually guarded: a plugin raising must never crash the
 poll loop, an MQTT callback, or the app's route registration.
 
-Phase 1 (this file, for now): the registry only wraps plugins that are still
-constructed directly by KobraXBridge.__init__ - there is no filesystem
-scanning/importlib loading yet. That comes in a later phase; this file's
-LoadedPlugin/PluginRegistry shapes are designed so adding a discover()
-classmethod later does not require changing any call site in the bridge.
+discover() scans one or more directories for `<id>/plugin.json` + `__init__.py`
+plugin packages and imports them under a synthetic `kx_plugins` namespace
+package, so two plugins can each have a same-named module without colliding
+in sys.modules. Every stage (manifest read, validation, api_version check,
+import, instantiation) is individually try/except'd: a broken third-party
+plugin must never prevent the bridge from booting - it just shows up with
+state="error" and a message, for the Settings -> Plugins page to display.
 
 ────────────────────────────────────────────────────────────────────────────
 Copyright (C) 2026 viewit (KX-Bridge contributors)
@@ -18,20 +20,36 @@ Copyright (C) 2026 viewit (KX-Bridge contributors)
 Licensed under GPLv3 — see LICENSE in the project root. See NOTICE.md.
 """
 
+import importlib
+import json
 import logging
+import re
+import sys
+import types
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from bridge_plugins import ProtocolShimPlugin, ServicePlugin
 
 log = logging.getLogger("bridge")
 
 # Bumped only when the ServicePlugin/ProtocolShimPlugin contract changes in a
-# way that could break an existing plugin. Not enforced yet (no manifests to
-# check it against) - reserved for the discovery phase.
+# way that could break an existing plugin. discover() rejects any plugin.json
+# declaring a different api_version without ever importing its code.
 PLUGIN_API_VERSION = 1
 
 # A plugin whose hook raises this many times in a row is taken out of
 # dispatch rotation - without this, a broken plugin spams the log once per
 # poll interval forever instead of failing once and going quiet.
 _MAX_CONSECUTIVE_HOOK_FAILURES = 10
+
+_ID_RE = re.compile(r"^[a-z0-9_]{2,32}$")
+_ENTRY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*):([A-Za-z_][A-Za-z0-9_]*)$")
+
+# The namespace package every discovered plugin module is imported under
+# (kx_plugins.<id>.<module>), so plugin.py in two different plugin dirs never
+# collide as the same sys.modules key.
+_NAMESPACE_PKG = "kx_plugins"
 
 
 @dataclass
@@ -40,9 +58,11 @@ class LoadedPlugin:
     instance: object | None
     kind: str                     # "service" | "shim"
     enabled: bool = True
-    source: str = "builtin"       # "builtin" | "bundled" | "user" (later phases)
+    source: str = "builtin"       # "builtin" | "bundled" | "user"
     state: str = "ok"             # "ok" | "disabled" | "error" | "incompatible"
     error: str | None = None
+    manifest: dict = field(default_factory=dict)
+    path: str = ""
     consecutive_failures: dict = field(default_factory=dict)  # {hook_name: count}
 
 
@@ -65,6 +85,30 @@ class PluginRegistry:
         for pid, inst in shim_plugins.items():
             plugins.append(LoadedPlugin(id=pid, instance=inst, kind="shim"))
         return cls(plugins)
+
+    @classmethod
+    def discover(cls, roots: list[tuple[str, Path]], disabled_ids: set[str],
+                 args, printer_id: str = "1") -> "PluginRegistry":
+        """Scans each (source_label, directory) root for `<id>/plugin.json` +
+        `__init__.py` plugin packages. Later roots win on id collision (so
+        passing the user root after the bundled root lets a user override a
+        shipped plugin). Every failure is isolated per plugin - one broken
+        directory never stops discovery of the rest, and never prevents the
+        bridge from finishing __init__."""
+        found: dict[str, LoadedPlugin] = {}
+        _ensure_namespace_package()
+
+        for source, root in roots:
+            if not root.is_dir():
+                continue
+            for entry in sorted(root.iterdir()):
+                if not entry.is_dir():
+                    continue
+                lp = _load_plugin_dir(entry, source, disabled_ids, args, printer_id)
+                if lp is not None:
+                    found[lp.id] = lp  # later root overwrites earlier same-id entry
+
+        return cls(list(found.values()))
 
     # ── lookups ──────────────────────────────────────────────────────────────
 
@@ -110,13 +154,162 @@ class PluginRegistry:
     def register_all_routes(self, router, bridge) -> None:
         """register_routes() runs once at app-build time, outside the normal
         dispatch() path (different signature, and a failure here must not
-        abort building the rest of the app's routes)."""
+        abort building the rest of the app's routes).
+
+        Plugins from "builtin"/"bundled" sources register on the router
+        directly (Spoolman keeps /kx/spoolman/*, KXGauge keeps
+        /api/kxgauge/test - existing frontend URLs must not move). Any other
+        source ("user" - a third-party plugin dropped into the plugins dir)
+        gets a namespaced proxy that only allows paths under
+        /kx/plugin/<id>/, so a third-party plugin can't shadow a core route
+        like /printer/objects/query."""
         for lp in self._plugins.values():
             if lp.state != "ok" or lp.instance is None:
                 continue
+            target = router if lp.source in ("builtin", "bundled") else _NamespacedRouter(router, lp.id)
             try:
-                lp.instance.register_routes(router, bridge)
+                lp.instance.register_routes(target, bridge)
             except Exception as e:
                 lp.state = "error"
                 lp.error = f"register_routes: {e}"
                 log.error("Plugin %s failed to register routes: %s", lp.id, e)
+
+
+class _NamespacedRouter:
+    """Restricts a third-party plugin's register_routes() to /kx/plugin/<id>/*
+    so it can't register a path that shadows a core Moonraker/kx route."""
+
+    def __init__(self, router, plugin_id: str):
+        self._router = router
+        self._prefix = f"/kx/plugin/{plugin_id}/"
+
+    def _check(self, path: str) -> str:
+        if not path.startswith(self._prefix):
+            raise ValueError(
+                f"plugin route {path!r} must start with {self._prefix!r}"
+            )
+        return path
+
+    def add_get(self, path, handler, **kw):
+        return self._router.add_get(self._check(path), handler, **kw)
+
+    def add_post(self, path, handler, **kw):
+        return self._router.add_post(self._check(path), handler, **kw)
+
+    def add_delete(self, path, handler, **kw):
+        return self._router.add_delete(self._check(path), handler, **kw)
+
+    def add_route(self, method, path, handler, **kw):
+        return self._router.add_route(method, self._check(path), handler, **kw)
+
+
+def _ensure_namespace_package() -> types.ModuleType:
+    """Creates (once) the synthetic `kx_plugins` namespace package that every
+    discovered plugin is imported under, so plugin.py in two different
+    plugin directories never collide as the same sys.modules key."""
+    pkg = sys.modules.get(_NAMESPACE_PKG)
+    if pkg is None:
+        pkg = types.ModuleType(_NAMESPACE_PKG)
+        pkg.__path__ = []  # extended per-plugin via submodule_search_locations
+        sys.modules[_NAMESPACE_PKG] = pkg
+    return pkg
+
+
+def _load_plugin_dir(entry: Path, source: str, disabled_ids: set[str],
+                      args, printer_id: str) -> LoadedPlugin | None:
+    """Runs one plugin directory through the full discovery pipeline. Every
+    stage is isolated: a failure produces a LoadedPlugin with state="error"/
+    "incompatible" rather than raising, except a missing/unreadable
+    plugin.json, which is silently skipped (not every subdirectory of a
+    plugins root need be a plugin - e.g. stray files, __pycache__)."""
+    manifest_path = entry / "plugin.json"
+    if not manifest_path.is_file():
+        return None
+
+    pid = entry.name
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return LoadedPlugin(id=pid, instance=None, kind="service", source=source,
+                             state="error", path=str(entry),
+                             error=f"invalid plugin.json: {e}")
+
+    err = _validate_manifest(manifest, pid)
+    if err:
+        return LoadedPlugin(id=pid, instance=None, kind=manifest.get("kind", "service"),
+                             source=source, state="error", manifest=manifest,
+                             path=str(entry), error=err)
+
+    if manifest.get("api_version") != PLUGIN_API_VERSION:
+        return LoadedPlugin(id=pid, instance=None, kind=manifest["kind"], source=source,
+                             state="incompatible", manifest=manifest, path=str(entry),
+                             error=(f"plugin api_version {manifest.get('api_version')!r} "
+                                    f"!= bridge api_version {PLUGIN_API_VERSION}"))
+
+    if pid in disabled_ids:
+        return LoadedPlugin(id=pid, instance=None, kind=manifest["kind"], source=source,
+                             state="disabled", manifest=manifest, path=str(entry))
+
+    try:
+        instance = _import_and_instantiate(entry, manifest, args, printer_id)
+    except Exception as e:
+        log.error("Plugin %s failed to load: %s", pid, e)
+        return LoadedPlugin(id=pid, instance=None, kind=manifest["kind"], source=source,
+                             state="error", manifest=manifest, path=str(entry), error=str(e))
+
+    return LoadedPlugin(id=pid, instance=instance, kind=manifest["kind"], source=source,
+                         state="ok", manifest=manifest, path=str(entry))
+
+
+def _validate_manifest(manifest: dict, dirname: str) -> str | None:
+    """Returns an error message, or None if the manifest is well-formed
+    enough to attempt import. Does not check api_version (separate stage, so
+    an incompatible plugin gets its own "incompatible" state, not "error")."""
+    if not isinstance(manifest, dict):
+        return "plugin.json must contain a JSON object"
+    for req in ("id", "api_version", "name", "version", "kind", "entry"):
+        if req not in manifest:
+            return f"plugin.json missing required key {req!r}"
+    pid = manifest["id"]
+    if not _ID_RE.match(pid or ""):
+        return f"invalid plugin id {pid!r} (must match {_ID_RE.pattern})"
+    if pid != dirname:
+        return f"plugin id {pid!r} does not match directory name {dirname!r}"
+    if manifest["kind"] not in ("service", "shim"):
+        return f"invalid kind {manifest['kind']!r} (must be 'service' or 'shim')"
+    if not _ENTRY_RE.match(manifest["entry"]):
+        return f"invalid entry {manifest['entry']!r} (expected 'module:ClassName')"
+    return None
+
+
+def _import_and_instantiate(entry: Path, manifest: dict, args, printer_id: str):
+    """Imports `<module>` from the plugin dir under kx_plugins.<id>, then
+    instantiates the `ClassName` named in entry. Raises on any failure - the
+    caller (_load_plugin_dir) turns that into a LoadedPlugin(state="error")."""
+    pid = manifest["id"]
+    module_name, class_name = _ENTRY_RE.match(manifest["entry"]).groups()
+
+    # Always (re)bind the plugin's namespace-package path to *this* entry
+    # dir and drop any previously-imported module for it - otherwise a
+    # rescan (or two same-id plugins loaded across test runs) would
+    # silently keep serving whatever was imported first, from a directory
+    # that may no longer even be the active source for this id.
+    pkg_name = f"{_NAMESPACE_PKG}.{pid}"
+    full_module_name = f"{pkg_name}.{module_name}"
+    for stale in [k for k in sys.modules if k == pkg_name or k.startswith(pkg_name + ".")]:
+        del sys.modules[stale]
+    pkg = types.ModuleType(pkg_name)
+    pkg.__path__ = [str(entry)]
+    sys.modules[pkg_name] = pkg
+
+    module = importlib.import_module(full_module_name)
+    cls = getattr(module, class_name)
+
+    kind = manifest["kind"]
+    expected_base = ServicePlugin if kind == "service" else ProtocolShimPlugin
+    if not (isinstance(cls, type) and issubclass(cls, expected_base)):
+        raise TypeError(f"{manifest['entry']} is not a subclass of {expected_base.__name__}")
+
+    if kind == "service":
+        return cls(args, printer_id)
+    return cls()

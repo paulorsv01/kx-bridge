@@ -124,6 +124,71 @@ def test_get_instance_returns_none_for_errored_plugin():
     assert reg.get_instance("bad") is None
 
 
+def test_bundled_plugin_registers_routes_without_namespace_restriction():
+    calls = []
+
+    class _Router:
+        def add_get(self, path, handler, **kw):
+            calls.append(path)
+
+    class _CoreLikePlugin:
+        def register_routes(self, router, bridge):
+            router.add_get("/kx/spoolman/status", None)
+
+    reg = PluginRegistry([
+        LoadedPlugin(id="spoolman", instance=_CoreLikePlugin(), kind="service", source="bundled"),
+    ])
+
+    reg.register_all_routes(_Router(), bridge=None)
+
+    assert calls == ["/kx/spoolman/status"]
+    assert reg.get("spoolman").state == "ok"
+
+
+def test_user_plugin_route_outside_namespace_is_rejected():
+    class _Router:
+        def add_get(self, path, handler, **kw):
+            pass
+
+    class _MisbehavingPlugin:
+        def register_routes(self, router, bridge):
+            router.add_get("/printer/objects/query", None)  # tries to shadow a core route
+
+    reg = PluginRegistry([
+        LoadedPlugin(id="thirdparty", instance=_MisbehavingPlugin(), kind="service", source="user"),
+    ])
+
+    reg.register_all_routes(_Router(), bridge=None)
+
+    lp = reg.get("thirdparty")
+    assert lp.state == "error"
+    assert "kx/plugin/thirdparty/" in lp.error
+
+
+def test_user_plugin_route_inside_namespace_is_allowed():
+    calls = []
+
+    class _Router:
+        def add_get(self, path, handler, **kw):
+            calls.append(path)
+        def add_post(self, path, handler, **kw):
+            calls.append(path)
+
+    class _WellBehavedPlugin:
+        def register_routes(self, router, bridge):
+            router.add_get("/kx/plugin/thirdparty/status", None)
+            router.add_post("/kx/plugin/thirdparty/action", None)
+
+    reg = PluginRegistry([
+        LoadedPlugin(id="thirdparty", instance=_WellBehavedPlugin(), kind="service", source="user"),
+    ])
+
+    reg.register_all_routes(_Router(), bridge=None)
+
+    assert calls == ["/kx/plugin/thirdparty/status", "/kx/plugin/thirdparty/action"]
+    assert reg.get("thirdparty").state == "ok"
+
+
 def test_active_services_excludes_none_instances():
     reg = PluginRegistry([
         LoadedPlugin(id="configured", instance=_Recorder(), kind="service"),
