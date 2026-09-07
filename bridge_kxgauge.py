@@ -94,28 +94,30 @@ class KXGaugePlugin(ServicePlugin):
 
     # ── settings integration ─────────────────────────────────────────────────
 
+    def settings_fields(self) -> list[dict]:
+        return [
+            {"key": "kxgauge_url", "option": "url", "type": "url",
+             "label_key": "settings_kxgauge_url", "default": ""},
+            {"key": "kxgauge_enabled", "option": "enabled", "type": "bool",
+             "label_key": "settings_kxgauge_enabled", "default": 0},
+            {"key": "kxgauge_heat_peak", "option": "heat_peak", "type": "float",
+             "label_key": "settings_kxgauge_heat_peak", "default": 250.0, "min": 0, "max": 400},
+        ]
+
     def settings_schema(self) -> dict:
-        return {
-            "kxgauge_url": getattr(self._args, "kxgauge_url", "") or "",
-            "kxgauge_enabled": int(bool(getattr(self._args, "kxgauge_enabled", 0))),
-            "kxgauge_heat_peak": getattr(self._args, "kxgauge_heat_peak", 250),
-            "kxgauge_mapping": self.mapping,
-        }
+        import bridge_plugin_schema as _schema
+        payload = _schema.schema_to_payload(self, self._args)
+        payload["kxgauge_enabled"] = int(bool(payload["kxgauge_enabled"]))
+        payload["kxgauge_mapping"] = self.mapping
+        return payload
 
     def config_sections(self) -> list[str]:
         return ["kxgauge", "kxgauge_mapping"]
 
     def apply_settings(self, bridge, data: dict, cfg) -> None:
-        if "kxgauge_url" in data:
-            cfg.set("kxgauge", "url", str(data["kxgauge_url"]).strip())
-        if "kxgauge_enabled" in data:
-            cfg.set("kxgauge", "enabled", str(int(bool(data["kxgauge_enabled"]))))
-        if "kxgauge_heat_peak" in data:
-            try:
-                hp = max(0, min(400, float(data["kxgauge_heat_peak"])))
-            except (TypeError, ValueError):
-                hp = 250.0
-            cfg.set("kxgauge", "heat_peak", str(hp))
+        import bridge_plugin_schema as _schema
+        _schema.apply_schema(self, data, cfg)
+
         incoming_mapping = data.get("kxgauge_mapping") if isinstance(data, dict) else None
         if isinstance(incoming_mapping, dict):
             mapping = dict(self.mapping)

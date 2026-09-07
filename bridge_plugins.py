@@ -70,14 +70,30 @@ class ServicePlugin(RouteRegistrar):
     def is_configured(self) -> bool:
         return False
 
+    def settings_fields(self) -> list[dict]:
+        """Declarative settings fields (see bridge_plugin_schema.py for the
+        exact dict shape and field types). The default settings_schema()/
+        apply_settings() below derive their behavior from this list, so a
+        plugin with simple flat config.ini options needs to override only
+        this - not settings_schema()/apply_settings() themselves. A plugin
+        with fields the declarative schema can't express (e.g. KXGauge's
+        mapping lives on the instance, not on args) overrides those two
+        methods directly instead, or in addition."""
+        return []
+
     def settings_schema(self) -> dict:
-        """Flat {key: value} entries to merge into the /api/settings GET response."""
-        return {}
+        """Flat {key: value} entries to merge into the /api/settings GET
+        response. Default: derived from settings_fields()."""
+        import bridge_plugin_schema as _schema
+        return _schema.schema_to_payload(self, getattr(self, "_args", None))
 
     def apply_settings(self, bridge, data: dict, cfg) -> None:
         """Apply the incoming POST body to this plugin's config.ini section(s)
         on the given (already section-ensured) ConfigParser. Must not write
-        the file itself - the bridge does that once for all plugins."""
+        the file itself - the bridge does that once for all plugins.
+        Default: derived from settings_fields()."""
+        import bridge_plugin_schema as _schema
+        _schema.apply_schema(self, data, cfg)
 
     def config_sections(self) -> list[str]:
         """Section names this plugin owns, so the bridge can pre-ensure them

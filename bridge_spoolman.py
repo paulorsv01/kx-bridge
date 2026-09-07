@@ -211,27 +211,18 @@ class SpoolmanPlugin(ServicePlugin):
 
     # ── settings integration ─────────────────────────────────────────────────
 
-    def settings_schema(self) -> dict:
-        return {
-            "spoolman_server": getattr(self._args, "spoolman_server", "") or "",
-            "spoolman_sync_rate": getattr(self._args, "spoolman_sync_rate", 0),
-            "spoolman_purge_to_new_slot": int(bool(getattr(self._args, "spoolman_purge_to_new_slot", 0))),
-        }
+    def settings_fields(self) -> list[dict]:
+        return [
+            {"key": "spoolman_server", "option": "server", "type": "url",
+             "label_key": "lbl_spoolman_url", "default": ""},
+            {"key": "spoolman_sync_rate", "option": "sync_rate", "type": "int",
+             "label_key": "lbl_spoolman_sync_rate", "default": 30, "min": 0, "max": 3600},
+            {"key": "spoolman_purge_to_new_slot", "option": "purge_to_new_slot", "type": "bool",
+             "label_key": "settings_spoolman_purge_to_new_slot", "default": 0},
+        ]
 
     def config_sections(self) -> list[str]:
         return ["spoolman"]
-
-    def apply_settings(self, bridge, data: dict, cfg) -> None:
-        if "spoolman_server" in data:
-            cfg.set("spoolman", "server", str(data["spoolman_server"]).strip())
-        if "spoolman_sync_rate" in data:
-            try:
-                sr = max(0, int(data["spoolman_sync_rate"]))
-            except (TypeError, ValueError):
-                sr = 30
-            cfg.set("spoolman", "sync_rate", str(sr))
-        if "spoolman_purge_to_new_slot" in data:
-            cfg.set("spoolman", "purge_to_new_slot", str(int(bool(data["spoolman_purge_to_new_slot"]))))
 
     # ── routes ───────────────────────────────────────────────────────────────
 
