@@ -79,6 +79,7 @@ from bridge_mqtt import MqttCallbacksMixin
 from bridge_ams import AmsFilamentMixin
 from bridge_moonraker import MoonrakerCompatMixin
 from bridge_endpoints import EndpointsMixin
+from bridge_plugin_endpoints import PluginEndpointsMixin
 from bridge_plugin_loader import PluginRegistry
 
 
@@ -112,7 +113,7 @@ from bridge_constants import (
 
 
 class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
-                   MoonrakerCompatMixin, EndpointsMixin):
+                   MoonrakerCompatMixin, EndpointsMixin, PluginEndpointsMixin):
     def _notify_state_change(self, kobra_state: str) -> None:
         """Notifies all service plugins of a kobra_state set outside of
         _on_print (offline transitions in _poll_loop/run_bridge, which set
@@ -1085,6 +1086,11 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_post("/kx/skip/query",           bridge.handle_kx_skip_query)
     r.add_get("/kx/skip/state",            bridge.handle_kx_skip_state)
     r.add_route("OPTIONS", "/kx/{path:.*}", bridge.handle_kx_options)
+
+    # Settings -> Plugins management page
+    r.add_get("/kx/plugins",               bridge.handle_kx_plugins_list)
+    r.add_post("/kx/plugins/{id}/enable",  bridge.handle_kx_plugins_enable)
+    r.add_post("/kx/plugins/{id}/disable", bridge.handle_kx_plugins_disable)
 
     # Plugin-owned routes (Spoolman /kx/spoolman/*, KXGauge /api/kxgauge/test).
     # A plugin raising here must not abort building the rest of the app.

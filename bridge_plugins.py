@@ -31,9 +31,30 @@ class RouteRegistrar(ABC):
 
 
 class ProtocolShimPlugin(RouteRegistrar):
-    """No client, no config section, no lifecycle, no settings UI - just
-    compatibility routes/behavior for a specific external consumer."""
+    """No client, no config section, no lifecycle - just compatibility
+    routes/behavior for a specific external consumer. May still contribute
+    a settings card (e.g. a static info widget explaining how the external
+    consumer is configured, like Obico's), via the same
+    settings_fields()/settings_widgets() shape as ServicePlugin, so the
+    generic renderer can treat both plugin categories uniformly. Config
+    persistence hooks are omitted - a shim plugin with real config.ini
+    fields would need ServicePlugin's apply_settings() machinery instead."""
     name: str = "shim"
+
+    def is_configured(self) -> bool:
+        return True
+
+    def health_check(self) -> bool:
+        return True
+
+    def settings_fields(self) -> list[dict]:
+        return []
+
+    def settings_widgets(self) -> list[dict]:
+        return []
+
+    def settings_schema(self) -> dict:
+        return {}
 
 
 class ServicePlugin(RouteRegistrar):
@@ -98,4 +119,16 @@ class ServicePlugin(RouteRegistrar):
     def config_sections(self) -> list[str]:
         """Section names this plugin owns, so the bridge can pre-ensure them
         with cfg.add_section() before calling apply_settings()."""
+        return []
+
+    def settings_widgets(self) -> list[dict]:
+        """Declares custom, bridge-shipped UI widgets this plugin's settings
+        card needs beyond plain settings_fields() - e.g. Spoolman's AMS
+        slot->spool assignment (driven by live data from the Spoolman
+        server, not a static config value) or KXGauge's state->emotion
+        mapping table. Each entry is {"type": "<known-widget-id>", ...}; the
+        frontend's PLUGIN_WIDGETS dispatch table (app.js) renders it. An
+        unknown widget id renders a small "unsupported" note rather than
+        breaking the card - this only ever lists bridge-shipped widgets by
+        name, never third-party JS/HTML."""
         return []

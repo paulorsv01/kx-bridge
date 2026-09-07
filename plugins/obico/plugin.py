@@ -26,6 +26,9 @@ from bridge_plugins import ProtocolShimPlugin
 class ObicoPlugin(ProtocolShimPlugin):
     name = "obico"
 
+    def settings_widgets(self) -> list[dict]:
+        return [{"type": "obico_info"}]
+
     def register_routes(self, router, bridge) -> None:
         # No routes of its own - handle_database_item is invoked via dispatch
         # from bridge_endpoints.handle_moonraker_database, alongside the

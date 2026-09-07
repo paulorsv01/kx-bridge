@@ -132,6 +132,9 @@ class _FakePlugin:
     def config_sections(self):
         return self._sections
 
+    def settings_schema(self):
+        return schema.schema_to_payload(self, self._args)
+
 
 class _Args:
     def __init__(self, **kw):

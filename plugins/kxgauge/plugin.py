@@ -102,9 +102,18 @@ class KXGaugePlugin(ServicePlugin):
              "label_key": "settings_kxgauge_enabled", "default": 0},
             {"key": "kxgauge_heat_peak", "option": "heat_peak", "type": "float",
              "label_key": "settings_kxgauge_heat_peak", "default": 250.0, "min": 0, "max": 400},
+            {"key": "kxgauge_mapping", "section": "kxgauge_mapping", "type": "mapping",
+             "label_key": "settings_kxgauge_mapping", "keys": list(DEFAULT_KXGAUGE_MAPPING.keys()),
+             "value_options": sorted(KXGAUGE_VALID_EMOTIONS), "default": dict(DEFAULT_KXGAUGE_MAPPING)},
         ]
 
+    def settings_widgets(self) -> list[dict]:
+        return [{"type": "kxgauge_test"}]
+
     def settings_schema(self) -> dict:
+        # kxgauge_mapping lives on the plugin instance, not on args, so this
+        # field alone needs an override - the other three go through the
+        # generic args-backed default via schema_to_payload.
         import bridge_plugin_schema as _schema
         payload = _schema.schema_to_payload(self, self._args)
         payload["kxgauge_enabled"] = int(bool(payload["kxgauge_enabled"]))
@@ -117,18 +126,13 @@ class KXGaugePlugin(ServicePlugin):
     def apply_settings(self, bridge, data: dict, cfg) -> None:
         import bridge_plugin_schema as _schema
         _schema.apply_schema(self, data, cfg)
-
-        incoming_mapping = data.get("kxgauge_mapping") if isinstance(data, dict) else None
-        if isinstance(incoming_mapping, dict):
-            mapping = dict(self.mapping)
-            for state, emotion in incoming_mapping.items():
-                state = str(state).strip().lower()
-                emotion = str(emotion).strip().lower()
-                if state and emotion in KXGAUGE_VALID_EMOTIONS:
-                    mapping[state] = emotion
-            for state, emotion in mapping.items():
-                cfg.set("kxgauge_mapping", state, emotion)
-            self.mapping = mapping
+        if "kxgauge_mapping" in data:
+            # apply_schema already wrote the coerced mapping into cfg
+            # (section kxgauge_mapping); mirror it onto the instance so the
+            # bridge's live state->emotion lookups reflect it immediately,
+            # not only after the restart apply_settings() triggers.
+            for state, emotion in cfg.items("kxgauge_mapping"):
+                self.mapping[state] = emotion
 
     # ── routes ───────────────────────────────────────────────────────────────
 

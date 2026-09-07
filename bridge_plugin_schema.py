@@ -147,14 +147,18 @@ def apply_schema(plugin, data: dict, cfg) -> None:
     field back to a default)."""
     fields = plugin.settings_fields()
     default_section = (plugin.config_sections() or [None])[0]
+    # Read current values via settings_schema() rather than plugin._args
+    # directly: a plugin overriding settings_schema() (e.g. KXGauge's
+    # mapping, which lives on the instance, not on args) still gets the
+    # right fallback-on-invalid-input value this way.
+    current_values = plugin.settings_schema()
     for f in fields:
         key = f["key"]
         if key not in data:
             continue
         section = f.get("section", default_section)
         option = f.get("option", key)
-        current = getattr(plugin, "_args", None) and getattr(plugin._args, key, None)
-        value = coerce(f, data[key], current=current)
+        value = coerce(f, data[key], current=current_values.get(key))
         if f["type"] == "mapping":
             for mk, mv in value.items():
                 cfg.set(section, mk, mv)

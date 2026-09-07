@@ -55,7 +55,6 @@ function _loadSpoolmanStatus(){
     _slotSpoolMap=d.slot_spools||{};
     _updateSpoolmanStatusDot();
     _buildSpoolmanSection();
-    renderSpoolmanSlotCard();
     if(d.configured){
       fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}).then(function(sd){
         _spoolmanSpools=sd.spools||[];
@@ -64,6 +63,9 @@ function _loadSpoolmanStatus(){
   }).catch(function(){});
 }
 function _updateSpoolmanStatusDot(){
+  // Header/print-start-dialog status dot (#spoolman-status-dot/-lbl), if
+  // present on the current panel - unrelated to the Plugins settings card,
+  // which gets its own status dot rendered by the spoolman_slots widget.
   var dot=document.getElementById('spoolman-status-dot');
   var lbl=document.getElementById('spoolman-status-lbl');
   if(!dot||!lbl)return;
@@ -76,58 +78,301 @@ function _updateSpoolmanStatusDot(){
   }
 }
 
-// ── KXGauge ──
-var _kxgaugeMapping={};
+// ── Generic plugin settings cards (Settings -> Plugins page) ───────────────
+// Every plugin - Spoolman/KXGauge/Obico included - is a fully generic
+// plugin here: its card is rendered from its declared settings_fields()/
+// settings_widgets(), there is no hardcoded HTML for any specific plugin in
+// the main program. Custom widgets (a live AMS slot->spool dropdown, a
+// state->emotion mapping table, a "test connection" button, static info
+// text) are still bridge-shipped code - never third-party JS - dispatched
+// by a fixed widget-id table below, exactly like a <select> or checkbox is
+// a fixed field type.
+var _pluginFields=[]; // [{pluginId,key,type,domId}] populated by rendering, read by collectPluginFields
 var KXGAUGE_EMOTIONS=['neutral','happy','angry','tired','surprised','curious','confused',
   'sleepy','love','dizzy','crying','focused','glee','sad','worried','annoyed','skeptic',
   'frustrated','unimpressed','suspicious','squint','furious','scared','awe'];
-var KXGAUGE_STATES=['free','printing','paused','pause','finished','error','offline'];
-function renderKxgaugeMapping(){
-  var wrap=document.getElementById('kxgauge-mapping-list');
-  if(!wrap)return;
-  wrap.innerHTML='';
-  KXGAUGE_STATES.forEach(function(state){
+
+function _pluginFieldLabel(field){
+  if(field.label && typeof field.label==='object'){
+    var lang=(localStorage.getItem('lang')||document.documentElement.lang||'en').toLowerCase();
+    return field.label[lang]||field.label.en||field.key;
+  }
+  if(typeof field.label==='string')return field.label;
+  return (window.TP&&TP[field.label_key])||field.label_key||field.key;
+}
+
+function _renderPluginField(card, pluginId, field, value){
+  var row=document.createElement('div');
+  row.className='set-row';
+  if(field.type==='bool'){row.style.alignItems='center';row.style.gap='10px';}
+  var domId='s-plug-'+pluginId+'-'+field.key;
+  var label=document.createElement('label');
+  label.textContent=_pluginFieldLabel(field);
+  label.setAttribute('for',domId);
+  var input;
+  if(field.type==='bool'){
+    input=document.createElement('input');
+    input.type='checkbox';
+    input.checked=!!value;
+  }else if(field.type==='enum'){
+    input=document.createElement('select');
+    (field.options||[]).forEach(function(opt){
+      var o=document.createElement('option');
+      o.value=opt;o.textContent=opt;
+      if(opt===value)o.selected=true;
+      input.appendChild(o);
+    });
+  }else if(field.type==='mapping'){
+    // Rendered as its own sub-table (fixed left-hand keys, a <select> of
+    // value_options per row) rather than a single input - state stored in
+    // a hidden JSON blob so collectPluginFields can read it back as one value.
+    input=document.createElement('div');
+    input.dataset.mappingValue=JSON.stringify(value||field.default||{});
+    var mapVal=value||field.default||{};
+    (field.keys||[]).forEach(function(k){
+      var mrow=document.createElement('div');
+      mrow.style.display='flex';mrow.style.justifyContent='space-between';mrow.style.gap='8px';mrow.style.marginTop='4px';
+      var mlbl=document.createElement('span');
+      mlbl.style.fontSize='12px';mlbl.style.color='var(--txt2)';
+      mlbl.textContent=k;
+      var msel=document.createElement('select');
+      (field.value_options||[]).forEach(function(opt){
+        var o=document.createElement('option');
+        o.value=opt;o.textContent=opt;
+        if((mapVal[k]||'')===opt)o.selected=true;
+        msel.appendChild(o);
+      });
+      msel.onchange=function(){
+        var cur=JSON.parse(input.dataset.mappingValue||'{}');
+        cur[k]=msel.value;
+        input.dataset.mappingValue=JSON.stringify(cur);
+      };
+      mrow.appendChild(mlbl);mrow.appendChild(msel);
+      input.appendChild(mrow);
+    });
+  }else{
+    input=document.createElement('input');
+    input.type=(field.type==='int'||field.type==='float')?'number':(field.type==='password'?'password':'text');
+    input.value=(value!==undefined&&value!==null)?value:(field.default!==undefined?field.default:'');
+    if(field.min!==undefined)input.min=field.min;
+    if(field.max!==undefined)input.max=field.max;
+  }
+  input.id=domId;
+  if(field.type!=='mapping'){row.appendChild(label);}else{
+    var wrapLbl=document.createElement('div');
+    wrapLbl.style.fontSize='12px';wrapLbl.style.color='var(--txt2)';wrapLbl.style.marginBottom='4px';
+    wrapLbl.textContent=_pluginFieldLabel(field);
+    row.appendChild(wrapLbl);
+  }
+  row.appendChild(input);
+  card.appendChild(row);
+  _pluginFields.push({pluginId:pluginId,key:field.key,type:field.type,domId:domId});
+}
+
+// Bridge-shipped custom widgets, dispatched by id declared in a plugin's
+// settings_widgets(). Never third-party code - an unknown widget id just
+// renders a small unsupported-note instead of breaking the card.
+var PLUGIN_WIDGETS={
+  spoolman_slots:function(card, plugin){
+    var statusRow=document.createElement('div');
+    statusRow.style.marginTop='6px';statusRow.style.fontSize='12px';statusRow.style.color='var(--txt2)';
+    var dot=document.createElement('span');dot.textContent='●';
+    var lbl=document.createElement('span');
+    if(!plugin.configured){dot.style.color='var(--txt2)';lbl.textContent=' nicht konfiguriert';}
+    else if(plugin.healthy){dot.style.color='var(--ok)';lbl.textContent=' '+(plugin.values.spoolman_server||'verbunden');}
+    else{dot.style.color='var(--err)';lbl.textContent=' '+(plugin.values.spoolman_server||'')+' (nicht erreichbar)';}
+    statusRow.appendChild(dot);statusRow.appendChild(lbl);
+    card.appendChild(statusRow);
+
+    if(!plugin.configured)return;
+    var rowsWrap=document.createElement('div');
+    rowsWrap.style.marginTop='10px';
+    rowsWrap.style.display='flex';rowsWrap.style.flexDirection='column';rowsWrap.style.gap='8px';
+    rowsWrap.id='spoolman-slot-rows-plugin';
+    card.appendChild(rowsWrap);
+    var saveBtn=document.createElement('button');
+    saveBtn.className='btn btn-sm';
+    saveBtn.style.background='var(--accent)';saveBtn.style.color='#fff';saveBtn.style.marginTop='10px';
+    saveBtn.textContent=(window.T&&T.lbl_spoolman_slot_save)||'Zuordnung speichern';
+    saveBtn.onclick=saveSpoolmanSlots;
+    card.appendChild(saveBtn);
+
+    Promise.all([
+      fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}),
+      fetch(_apiUrl('/kx/filament/slots')).then(function(r){return r.json();})
+    ]).then(function(res){
+      var spools=res[0].spools||[];
+      var slots=(res[1].result||[]).sort(function(a,b){return a.slot_index-b.slot_index;});
+      _slotSpoolMap=plugin.values.spoolman_slot_spools||_slotSpoolMap||{};
+      if(!slots.length){rowsWrap.innerHTML='<span style="font-size:11px;color:var(--txt2)">Keine AMS-Slots bekannt.</span>';return;}
+      rowsWrap.innerHTML=slots.map(function(slot){
+        var idx=parseInt(slot.slot_index);
+        var col=slot.color_hex||'#888';
+        var mat=slot.material||'';
+        var current=_slotSpoolMap[String(idx)]||'';
+        var opts='<option value="">–</option>'+spools.map(function(sp){
+          var rem=sp.remaining_weight!=null?' ('+sp.remaining_weight.toFixed(0)+'g)':'';
+          var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
+          var name=sp.filament?sp.filament.name:'Spool #'+sp.id;
+          var mat2=sp.filament&&sp.filament.material?' · '+sp.filament.material:'';
+          return '<option value="'+sp.id+'"'+(String(sp.id)==String(current)?' selected':'')+'>'+
+                 escHtml('#'+sp.id+' '+vendor+name+mat2+rem)+'</option>';
+        }).join('');
+        return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'+
+          '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'+
+          '<span style="color:var(--txt2);min-width:60px">Slot '+(idx+1)+' <span style="color:var(--txt2);font-size:10px">'+escHtml(mat)+'</span></span>'+
+          '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+opts+'</select></div>';
+      }).join('');
+    }).catch(function(){rowsWrap.innerHTML='<span style="font-size:11px;color:var(--err)">Spoolman nicht erreichbar</span>';});
+  },
+  kxgauge_test:function(card, plugin){
     var row=document.createElement('div');
     row.className='set-row';
-    var lbl=document.createElement('label');
-    lbl.textContent=state;
-    var sel=document.createElement('select');
-    sel.dataset.state=state;
-    KXGAUGE_EMOTIONS.forEach(function(em){
-      var opt=document.createElement('option');
-      opt.value=em;opt.textContent=em;
-      if((_kxgaugeMapping[state]||'')===em)opt.selected=true;
-      sel.appendChild(opt);
-    });
-    sel.onchange=function(){_kxgaugeMapping[state]=sel.value;};
-    row.appendChild(lbl);row.appendChild(sel);
-    wrap.appendChild(row);
+    var btn=document.createElement('button');
+    btn.type='button';
+    btn.textContent=(window.T&&T.settings_kxgauge_test)||'Verbindung testen';
+    var statusRow=document.createElement('div');
+    statusRow.id='kxgauge-status-row-plugin';
+    statusRow.style.marginTop='6px';statusRow.style.fontSize='12px';statusRow.style.color='var(--txt2)';
+    var dot=document.createElement('span');dot.id='kxgauge-status-dot-plugin';dot.textContent='●';dot.style.color='var(--txt2)';
+    var lbl=document.createElement('span');lbl.id='kxgauge-status-lbl-plugin';
+    statusRow.appendChild(dot);statusRow.appendChild(lbl);
+    btn.onclick=function(){
+      var url=(document.getElementById('s-plug-kxgauge-kxgauge_url')||{}).value||'';
+      lbl.textContent='…';
+      post('/api/kxgauge/test',{url:url}).then(function(r){return r.json()}).then(function(d){
+        if(d.error){dot.style.color='var(--err)';lbl.textContent=d.error;return;}
+        dot.style.color='var(--ok)';lbl.textContent='verbunden'+(d.emotion?' ('+d.emotion+')':'');
+      }).catch(function(){dot.style.color='var(--err)';lbl.textContent='nicht erreichbar';});
+    };
+    row.appendChild(btn);
+    card.appendChild(row);
+    card.appendChild(statusRow);
+  },
+  obico_info:function(card, plugin){
+    var box=document.createElement('div');
+    box.style.fontSize='12px';box.style.color='var(--txt2)';box.style.lineHeight='1.6';
+    box.innerHTML=((window.T&&T.obico_info_text)||'Obico wird über den <code>moonraker-obico</code>-Container konfiguriert.');
+    card.appendChild(box);
+  }
+};
+
+function _renderPluginCard(plugin){
+  var card=document.createElement('div');
+  card.className='card';
+  card.style.marginTop='8px';
+  var title=document.createElement('div');
+  title.className='card-title';
+  title.innerHTML='<span>'+(plugin.icon||'🧩')+'</span> <span></span>';
+  title.querySelector('span:last-child').textContent=plugin.name||plugin.id;
+  card.appendChild(title);
+
+  (plugin.fields||[]).forEach(function(field){
+    _renderPluginField(card, plugin.id, field, (plugin.values||{})[field.key]);
   });
-}
-function _resetKxgaugeStatusDot(){
-  var dot=document.getElementById('kxgauge-status-dot');
-  var lbl=document.getElementById('kxgauge-status-lbl');
-  if(!dot||!lbl)return;
-  dot.style.color='var(--txt2)';lbl.textContent='';
-}
-function testKxgaugeConnection(){
-  var dot=document.getElementById('kxgauge-status-dot');
-  var lbl=document.getElementById('kxgauge-status-lbl');
-  var url=(document.getElementById('s-kxgauge-url')||{}).value||'';
-  if(lbl)lbl.textContent='…';
-  post('/api/kxgauge/test',{url:url}).then(function(r){return r.json()}).then(function(d){
-    if(d.error){
-      if(dot)dot.style.color='var(--err)';
-      if(lbl)lbl.textContent=d.error;
-      return;
+  (plugin.widgets||[]).forEach(function(w){
+    var fn=PLUGIN_WIDGETS[w.type];
+    if(fn){fn(card, plugin);}
+    else{
+      var note=document.createElement('div');
+      note.style.fontSize='11px';note.style.color='var(--txt2)';
+      note.textContent='(unbekanntes Widget: '+w.type+')';
+      card.appendChild(note);
     }
-    if(dot)dot.style.color='var(--ok)';
-    if(lbl)lbl.textContent='verbunden'+(d.emotion?' ('+d.emotion+')':'');
-  }).catch(function(){
-    if(dot)dot.style.color='var(--err)';
-    if(lbl)lbl.textContent='nicht erreichbar';
+  });
+  return card;
+}
+
+function collectPluginFields(body){
+  _pluginFields.forEach(function(f){
+    var el=document.getElementById(f.domId);
+    if(!el)return;
+    if(f.type==='bool'){
+      body[f.key]=el.checked?1:0;
+    }else if(f.type==='int'){
+      body[f.key]=parseInt(el.value||'0',10);
+    }else if(f.type==='float'){
+      body[f.key]=parseFloat(el.value||'0');
+    }else if(f.type==='mapping'){
+      body[f.key]=JSON.parse(el.dataset.mappingValue||'{}');
+    }else{
+      body[f.key]=el.value;
+    }
   });
 }
+
+// ── Settings -> Plugins management page ─────────────────────────────────────
+function loadPluginsPage(){
+  fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    renderPluginsPage(d.plugins||[]);
+  }).catch(function(){});
+}
+
+function renderPluginsPage(plugins){
+  var wrap=document.getElementById('plugins-list');
+  if(!wrap)return;
+  wrap.innerHTML='';
+  _pluginFields=[];
+  var stateColor={ok:'var(--ok)',disabled:'var(--txt2)',error:'var(--err)',incompatible:'var(--warn, orange)'};
+  plugins.forEach(function(p){
+    var row=document.createElement('div');
+    row.className='card';
+    row.style.marginTop='8px';
+    var title=document.createElement('div');
+    title.className='card-title';
+    title.style.display='flex';title.style.justifyContent='space-between';title.style.alignItems='center';
+
+    var left=document.createElement('span');
+    left.innerHTML='<span>'+(p.icon||'🧩')+'</span> <b></b> <span style="font-size:11px;color:var(--txt2)"></span>';
+    left.querySelector('b').textContent=p.name||p.id;
+    left.querySelectorAll('span')[1].textContent='v'+(p.version||'?')+(p.source==='bundled'?' · bundled':' · user');
+
+    var right=document.createElement('span');
+    right.style.display='flex';right.style.alignItems='center';right.style.gap='8px';
+    var dot=document.createElement('span');
+    dot.textContent='●';
+    dot.style.color=stateColor[p.state]||'var(--txt2)';
+    dot.title=p.state;
+    var btn=document.createElement('button');
+    btn.className='btn btn-sm';
+    var isDisabled=(p.state==='disabled');
+    btn.textContent=isDisabled?'Aktivieren':'Deaktivieren';
+    btn.onclick=function(){togglePlugin(p.id, isDisabled);};
+    right.appendChild(dot);right.appendChild(btn);
+
+    title.appendChild(left);title.appendChild(right);
+    row.appendChild(title);
+
+    if(p.description){
+      var desc=document.createElement('div');
+      desc.style.fontSize='12px';desc.style.color='var(--txt2)';desc.style.marginTop='4px';
+      desc.textContent=p.description;
+      row.appendChild(desc);
+    }
+    if(p.error){
+      var err=document.createElement('div');
+      err.style.fontSize='11px';err.style.color='var(--err)';err.style.marginTop='4px';
+      err.textContent=p.error;
+      row.appendChild(err);
+    }
+    wrap.appendChild(row);
+
+    // The plugin's own settings card (fields + widgets), rendered directly
+    // below its enable/disable row when it's active and has something to show.
+    if(p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length))){
+      wrap.appendChild(_renderPluginCard(p));
+    }
+  });
+}
+
+function togglePlugin(id, enable){
+  post('/kx/plugins/'+encodeURIComponent(id)+'/'+(enable?'enable':'disable'),{}).then(function(r){return r.json()}).then(function(d){
+    if(d.restart_required){
+      setTimeout(loadPluginsPage, 4000); // bridge restarts (execv) - give it a moment
+    }
+  });
+}
+
 function _buildSpoolmanSection(){
   var sec=document.getElementById('fd-spoolman-section');
   var rows=document.getElementById('fd-spoolman-rows');
@@ -526,17 +771,12 @@ function applyLang(){
   setText('setcat-lbl-display',T.settings_cat_display||'Darstellung');
   setText('setcat-lbl-display2',T.settings_cat_display||'Darstellung');
   setText('setcat-lbl-filament',T.settings_cat_filament||'Filament');
-  setText('setcat-lbl-integrations',T.settings_integrations||'Integrationen');
-  setText('modal-sec-spoolman',T.modal_sec_spoolman||'Spoolman');
-  setText('lbl-spoolman-url',T.lbl_spoolman_url||'Server-URL');
-  setText('lbl-spoolman-sync-rate',T.lbl_spoolman_sync_rate||'Sync-Rate (s, 0=aus)');
-  setText('lbl-spoolman-purge-to-new-slot',T.settings_spoolman_purge_to_new_slot||'Purge-Material der neuen Spule zurechnen');
-  setText('modal-sec-kxgauge',T.modal_sec_kxgauge||'KXGauge');
-  setText('lbl-kxgauge-enabled',T.settings_kxgauge_enabled||'Aktiviert');
-  setText('lbl-kxgauge-url',T.settings_kxgauge_url||'Geräte-URL');
-  setText('lbl-kxgauge-heat-peak',T.settings_kxgauge_heat_peak||'Ziel-Temperatur (°C)');
-  setText('lbl-kxgauge-test',T.settings_kxgauge_test||'Verbindung testen');
-  setText('modal-sec-obico',T.modal_sec_obico||'Obico');
+  // Spoolman/KXGauge/Obico labels are no longer hardcoded here - their
+  // settings cards are rendered generically from each plugin's schema on
+  // the Settings -> Plugins page (loadPluginsPage/renderPluginsPage).
+  setText('setcat-lbl-plugins',T.settings_cat_plugins||'Plugins');
+  setText('modal-sec-plugins',T.settings_cat_plugins||'Plugins');
+  setText('plugins-hint',T.settings_plugins_hint||'Änderungen erfordern einen Bridge-Neustart.');
   setText('setcat-lbl-system',T.settings_version||'System');
   setText('lbl-set-lang',T.settings_cat_language||'Sprache');
   setText('lbl-set-theme',T.settings_cat_theme||'Hell / Dunkel umschalten');
@@ -1279,20 +1519,8 @@ function openSettings(){
     }
     var vhl=document.getElementById('s-verbose-http-log');if(vhl)vhl.checked=!!d.verbose_http_log;
     renderFilamentMapping(d.filament_profiles||{});
-    renderSpoolmanSlotCard();
-    // Spoolman
-    var su=document.getElementById('s-spoolman-url');if(su)su.value=d.spoolman_server||'';
-    var sr=document.getElementById('s-spoolman-sync-rate');if(sr)sr.value=(d.spoolman_sync_rate!==undefined?d.spoolman_sync_rate:30);
-    var spn=document.getElementById('s-spoolman-purge-to-new-slot');if(spn)spn.checked=!!d.spoolman_purge_to_new_slot;
-    _updateSpoolmanStatusDot();
-    // KXGauge
-    var kge=document.getElementById('s-kxgauge-enabled');if(kge)kge.checked=!!d.kxgauge_enabled;
-    var kgu=document.getElementById('s-kxgauge-url');if(kgu)kgu.value=d.kxgauge_url||'';
-    var kgp=document.getElementById('s-kxgauge-heat-peak');if(kgp)kgp.value=(d.kxgauge_heat_peak!==undefined?d.kxgauge_heat_peak:250);
-    _kxgaugeMapping=d.kxgauge_mapping||{};
-    renderKxgaugeMapping();
-    _resetKxgaugeStatusDot();
   });
+  loadPluginsPage();
   // Sprach-Select im Settings-Panel mit aktueller Sprache spiegeln
   var ls=document.getElementById('s-lang-select');
   if(ls)ls.value=(localStorage.getItem('lang')||document.documentElement.lang||'de');
@@ -1435,40 +1663,6 @@ function _vendorCheck(cb){
   var v=cb.getAttribute('data-vendor');
   if(cb.checked)_vendorChecklistSel[v]=true; else delete _vendorChecklistSel[v];
 }
-function renderSpoolmanSlotCard(){
-  var card=document.getElementById('spoolman-slot-card');
-  var rows=document.getElementById('spoolman-slot-rows');
-  if(!card||!rows)return;
-  if(!_spoolmanStatus.configured){card.style.display='none';return;}
-  card.style.display='';
-  Promise.all([
-    fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}),
-    fetch(_apiUrl('/kx/filament/slots')).then(function(r){return r.json();})
-  ]).then(function(res){
-    var spools=res[0].spools||[];
-    var slots=(res[1].result||[]).sort(function(a,b){return a.slot_index-b.slot_index;});
-    if(!slots.length){rows.innerHTML='<span style="font-size:11px;color:var(--txt2)">Keine AMS-Slots bekannt.</span>';return;}
-    rows.innerHTML=slots.map(function(slot){
-      var idx=parseInt(slot.slot_index);
-      var col=slot.color_hex||'#888';
-      var mat=slot.material||'';
-      var current=_slotSpoolMap[String(idx)]||'';
-      var opts='<option value="">–</option>'+spools.map(function(sp){
-        var rem=sp.remaining_weight!=null?' ('+sp.remaining_weight.toFixed(0)+'g)':'';
-        var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-        var name=sp.filament?sp.filament.name:'Spool #'+sp.id;
-        var mat2=sp.filament&&sp.filament.material?' · '+sp.filament.material:'';
-        return '<option value="'+sp.id+'"'+(String(sp.id)==String(current)?' selected':'')+'>'+
-               escHtml('#'+sp.id+' '+vendor+name+mat2+rem)+'</option>';
-      }).join('');
-      return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'+
-        '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'+
-        '<span style="color:var(--txt2);min-width:60px">Slot '+(idx+1)+' <span style="color:var(--txt2);font-size:10px">'+escHtml(mat)+'</span></span>'+
-        '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+opts+'</select></div>';
-    }).join('');
-  }).catch(function(){rows.innerHTML='<span style="font-size:11px;color:var(--err)">Spoolman nicht erreichbar</span>';});
-}
-
 function onAmsSpoolChange(sel){
   var idx=sel.getAttribute('data-spool-slot');
   var val=sel.value;
@@ -1482,7 +1676,7 @@ function onAmsSpoolChange(sel){
 
 function saveSpoolmanSlots(){
   var mapping={};
-  document.querySelectorAll('#spoolman-slot-rows select[data-spool-slot]').forEach(function(sel){
+  document.querySelectorAll('#spoolman-slot-rows-plugin select[data-spool-slot]').forEach(function(sel){
     var idx=sel.getAttribute('data-spool-slot');
     var val=sel.value;
     if(val)mapping[idx]=parseInt(val);
@@ -2033,7 +2227,7 @@ function saveSettings(){
   _fdUserCancelled=false;_fdAutoOpenedFile=null;
   sessionStorage.removeItem('fdUserCancelled');sessionStorage.removeItem('fdAutoOpenedFile');
   sessionStorage.removeItem('webVerifyCancelledFileId');
-  post('/api/settings',{
+  var _settingsBody={
     printer_name:     document.getElementById('s-printer-name').value,
     printer_ip:       document.getElementById('s-printer-ip').value,
     mqtt_port:        parseInt(document.getElementById('s-mqtt-port').value)||9883,
@@ -2054,20 +2248,14 @@ function saveSettings(){
     delete_printer_file_after_print: (document.getElementById('s-delete-printer-file-after-print')||{}).checked?1:0,
     poll_interval:    Math.min(60,Math.max(1,parseInt((document.getElementById('s-poll-interval')||{}).value,10)||3)),
     verbose_http_log: (document.getElementById('s-verbose-http-log')||{}).checked?1:0,
-    spoolman_server:  (document.getElementById('s-spoolman-url')||{}).value||'',
-    spoolman_sync_rate: Math.max(0,parseInt((document.getElementById('s-spoolman-sync-rate')||{}).value||'30',10)),
-    spoolman_purge_to_new_slot: (document.getElementById('s-spoolman-purge-to-new-slot')||{}).checked?1:0,
-    kxgauge_enabled:   (document.getElementById('s-kxgauge-enabled')||{}).checked?1:0,
-    kxgauge_url:       (document.getElementById('s-kxgauge-url')||{}).value||'',
-    kxgauge_heat_peak: Math.max(0,Math.min(400,parseFloat((document.getElementById('s-kxgauge-heat-peak')||{}).value)||250)),
-    kxgauge_mapping:   _kxgaugeMapping,
-  }).then(function(){
+  };
+  collectPluginFields(_settingsBody);
+  post('/api/settings', _settingsBody).then(function(){
     btn.textContent=T.update_restarting;
     setTimeout(function(){
       btn.disabled=false;
       setText('btn-save-settings',T.settings_save);
       closeSettings();
-      _loadSpoolmanStatus();
       poll();
     },4000);
   }).catch(function(e){

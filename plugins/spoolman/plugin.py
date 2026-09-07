@@ -224,6 +224,12 @@ class SpoolmanPlugin(ServicePlugin):
     def config_sections(self) -> list[str]:
         return ["spoolman"]
 
+    def settings_widgets(self) -> list[dict]:
+        # AMS slot -> Spoolman spool assignment - live data from the
+        # configured Spoolman server (/kx/spoolman/spools), not a static
+        # config value, so it can't be a plain settings_fields() entry.
+        return [{"type": "spoolman_slots"}]
+
     # ── routes ───────────────────────────────────────────────────────────────
 
     def register_routes(self, router, bridge) -> None:
