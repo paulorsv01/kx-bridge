@@ -44,39 +44,7 @@ var ACE_DRY_PRESETS={
   custom_3:{name:'Custom 3',temp:45,duration_sec:4*3600}
 };
 
-// Spoolman state
-var _spoolmanStatus={configured:false,reachable:false,server:'',sync_rate:0,slot_spools:{}};
-var _spoolmanSpools=[];
-var _slotSpoolMap={};  // {String(global_index): spoolman_spool_id} — last committed assignment
-
-function _loadSpoolmanStatus(){
-  fetch(_apiUrl('/kx/spoolman/status')).then(function(r){return r.json();}).then(function(d){
-    _spoolmanStatus=d;
-    _slotSpoolMap=d.slot_spools||{};
-    _updateSpoolmanStatusDot();
-    _buildSpoolmanSection();
-    if(d.configured){
-      fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}).then(function(sd){
-        _spoolmanSpools=sd.spools||[];
-      });
-    }
-  }).catch(function(){});
-}
-function _updateSpoolmanStatusDot(){
-  // Header/print-start-dialog status dot (#spoolman-status-dot/-lbl), if
-  // present on the current panel - unrelated to the Plugins settings card,
-  // which gets its own status dot rendered by the spoolman_slots widget.
-  var dot=document.getElementById('spoolman-status-dot');
-  var lbl=document.getElementById('spoolman-status-lbl');
-  if(!dot||!lbl)return;
-  if(!_spoolmanStatus.configured){
-    dot.style.color='var(--txt2)';lbl.textContent='nicht konfiguriert';
-  } else if(_spoolmanStatus.reachable){
-    dot.style.color='var(--ok)';lbl.textContent=_spoolmanStatus.server||'verbunden';
-  } else {
-    dot.style.color='var(--err)';lbl.textContent=(_spoolmanStatus.server||'')+' (nicht erreichbar)';
-  }
-}
+// Spoolman UI/state now lives entirely in plugins/spoolman/widgets/ - see the KX plugin runtime.
 
 // ── Generic plugin settings cards (Settings -> Plugins page) ───────────────
 // Every plugin - Spoolman/KXGauge/Obico included - is a fully generic
@@ -402,58 +370,6 @@ function _kxRunPluginScript(pluginId,widgetId,js){
 // settings_widgets(). Never third-party code - an unknown widget id just
 // renders a small unsupported-note instead of breaking the card.
 var PLUGIN_WIDGETS={
-  spoolman_slots:function(card, plugin){
-    var statusRow=document.createElement('div');
-    statusRow.style.marginTop='6px';statusRow.style.fontSize='12px';statusRow.style.color='var(--txt2)';
-    var dot=document.createElement('span');dot.textContent='●';
-    var lbl=document.createElement('span');
-    if(!plugin.configured){dot.style.color='var(--txt2)';lbl.textContent=' nicht konfiguriert';}
-    else if(plugin.healthy){dot.style.color='var(--ok)';lbl.textContent=' '+(plugin.values.spoolman_server||'verbunden');}
-    else{dot.style.color='var(--err)';lbl.textContent=' '+(plugin.values.spoolman_server||'')+' (nicht erreichbar)';}
-    statusRow.appendChild(dot);statusRow.appendChild(lbl);
-    card.appendChild(statusRow);
-
-    if(!plugin.configured)return;
-    var rowsWrap=document.createElement('div');
-    rowsWrap.style.marginTop='10px';
-    rowsWrap.style.display='flex';rowsWrap.style.flexDirection='column';rowsWrap.style.gap='8px';
-    rowsWrap.id='spoolman-slot-rows-plugin';
-    card.appendChild(rowsWrap);
-    var saveBtn=document.createElement('button');
-    saveBtn.className='btn btn-sm';
-    saveBtn.style.background='var(--accent)';saveBtn.style.color='#fff';saveBtn.style.marginTop='10px';
-    saveBtn.textContent=(window.T&&T.lbl_spoolman_slot_save)||'Zuordnung speichern';
-    saveBtn.onclick=saveSpoolmanSlots;
-    card.appendChild(saveBtn);
-
-    Promise.all([
-      fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}),
-      fetch(_apiUrl('/kx/filament/slots')).then(function(r){return r.json();})
-    ]).then(function(res){
-      var spools=res[0].spools||[];
-      var slots=(res[1].result||[]).sort(function(a,b){return a.slot_index-b.slot_index;});
-      _slotSpoolMap=plugin.values.spoolman_slot_spools||_slotSpoolMap||{};
-      if(!slots.length){rowsWrap.innerHTML='<span style="font-size:11px;color:var(--txt2)">Keine AMS-Slots bekannt.</span>';return;}
-      rowsWrap.innerHTML=slots.map(function(slot){
-        var idx=parseInt(slot.slot_index);
-        var col=slot.color_hex||'#888';
-        var mat=slot.material||'';
-        var current=_slotSpoolMap[String(idx)]||'';
-        var opts='<option value="">–</option>'+spools.map(function(sp){
-          var rem=sp.remaining_weight!=null?' ('+sp.remaining_weight.toFixed(0)+'g)':'';
-          var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-          var name=sp.filament?sp.filament.name:'Spool #'+sp.id;
-          var mat2=sp.filament&&sp.filament.material?' · '+sp.filament.material:'';
-          return '<option value="'+sp.id+'"'+(String(sp.id)==String(current)?' selected':'')+'>'+
-                 escHtml('#'+sp.id+' '+vendor+name+mat2+rem)+'</option>';
-        }).join('');
-        return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'+
-          '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'+
-          '<span style="color:var(--txt2);min-width:60px">Slot '+(idx+1)+' <span style="color:var(--txt2);font-size:10px">'+escHtml(mat)+'</span></span>'+
-          '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+opts+'</select></div>';
-      }).join('');
-    }).catch(function(){rowsWrap.innerHTML='<span style="font-size:11px;color:var(--err)">Spoolman nicht erreichbar</span>';});
-  },
   kxgauge_test:function(card, plugin){
     var row=document.createElement('div');
     row.className='set-row';
@@ -845,45 +761,6 @@ function resetPluginsLayout(){
   loadPluginsPage();
 }
 
-function _buildSpoolmanSection(){
-  var sec=document.getElementById('fd-spoolman-section');
-  var rows=document.getElementById('fd-spoolman-rows');
-  var loading=document.getElementById('fd-spoolman-loading');
-  if(!sec||!rows)return;
-  if(!_spoolmanStatus.configured){sec.style.display='none';return;}
-  sec.style.display='';
-  rows.innerHTML='';
-  if(loading)loading.style.display='';
-
-  var usedSlots={};
-  (_amsSlots||[]).forEach(function(slot){
-    usedSlots[slot.slot_index]=slot;
-  });
-
-  fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}).then(function(d){
-    if(loading)loading.style.display='none';
-    _spoolmanSpools=d.spools||[];
-    var slotKeys=Object.keys(usedSlots).map(Number).sort(function(a,b){return a-b;});
-    if(!slotKeys.length){rows.innerHTML='<span style="font-size:11px;color:var(--txt2)">–</span>';return;}
-    rows.innerHTML=slotKeys.map(function(idx){
-      var slot=usedSlots[idx];
-      var col=(slot.color_hex||'#888');
-      var currentSpool=_slotSpoolMap[String(idx)]||'';
-      var opts='<option value="">–</option>'+_spoolmanSpools.map(function(sp){
-        var rem=sp.remaining_weight!=null?' ('+sp.remaining_weight.toFixed(0)+'g)':'';
-        var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-        var name=sp.filament&&sp.filament.name?sp.filament.name:'Spool';
-        return '<option value="'+sp.id+'"'+(sp.id==currentSpool?' selected':'')+'>'+
-               escHtml('#'+sp.id+' '+vendor+name+rem)+'</option>';
-      }).join('');
-      return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'+
-        '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'+
-        '<span style="color:var(--txt2);min-width:46px">Slot '+(idx+1)+'</span>'+
-        '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+
-        opts+'</select></div>';
-    }).join('');
-  }).catch(function(){if(loading)loading.style.display='none';});
-}
 
 function _aceAutoRefillGet(aceId){return !!aceAutoRefillPrefs[String(aceId)];}
 function _aceAutoRefillSet(aceId,on){
@@ -1419,7 +1296,6 @@ function ensureAceDryCards(){
   // defer until DOM ready
   window.addEventListener('DOMContentLoaded',function(){
     setLanguage(currentLang).catch(function(){});
-    _loadSpoolmanStatus();
     // Kein Drucker konfiguriert? → direkt in den Drucker-Tab (zeigt "+ Drucker hinzufügen")
     fetch('/kx/printers').then(function(r){return r.json()}).then(function(d){
       if(!d.result||!d.result.length){showPanel('printers');loadPrinterTab();}
@@ -1863,22 +1739,10 @@ function applyState(){
           var tt=(profile.name||'')+(profile.id?' ('+profile.id+')':'');
           vendorBadge='<div class="slot-label" style="font-size:9px;color:var(--accent);font-weight:600;margin-top:1px" title="'+tt+'">'+profile.vendor+'</div>';
         }
+        // Spoolman's slot dropdown used to be hardcoded here - it's now
+        // contributed via the ams-slot plugin fragment slot below, exactly
+        // like any other plugin's.
         var spoolSel='';
-        if(_spoolmanStatus.configured&&!empty&&_spoolmanSpools.length){
-          var curSpool=_slotSpoolMap[String(globalIdx)]||'';
-          var spoolOpts='<option value="">–</option>'+_spoolmanSpools.map(function(sp){
-            var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-            var name=sp.filament?sp.filament.name:'#'+sp.id;
-            var rem=sp.remaining_weight!=null?' '+sp.remaining_weight.toFixed(0)+'g':'';
-            return '<option value="'+sp.id+'"'+(String(sp.id)==String(curSpool)?' selected':'')+'>'+
-                   escHtml(vendor+name+rem)+'</option>';
-          }).join('');
-          spoolSel='<div onclick="event.stopPropagation()" style="margin-top:6px;border-top:1px solid rgba(255,255,255,.07);padding-top:5px">'
-            +'<div style="font-size:8px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px">🧵 Spoolman</div>'
-            +'<select data-spool-slot="'+globalIdx+'" onchange="onAmsSpoolChange(this)" '
-            +'style="width:100%;padding:3px 5px;font-size:10px;border-radius:5px;border:1px solid var(--border);background:var(--card);color:var(--txt);cursor:pointer">'+spoolOpts+'</select>'
-            +'</div>';
-        }
         // Plugin fragments for this slot (see KX._renderFragmentSlot).
         // Called once per slot per poll, so plugin fns must be pure+fast;
         // a throwing plugin yields '' and is retired after repeated errors.
@@ -2162,29 +2026,7 @@ function _vendorCheck(cb){
   var v=cb.getAttribute('data-vendor');
   if(cb.checked)_vendorChecklistSel[v]=true; else delete _vendorChecklistSel[v];
 }
-function onAmsSpoolChange(sel){
-  var idx=sel.getAttribute('data-spool-slot');
-  var val=sel.value;
-  if(val) _slotSpoolMap[String(idx)]=parseInt(val);
-  else delete _slotSpoolMap[String(idx)];
-  var mapping={};
-  Object.keys(_slotSpoolMap).forEach(function(k){mapping[k]=_slotSpoolMap[k];});
-  fetch(_apiUrl('/kx/spoolman/active-spool'),{method:'POST',
-    headers:{'Content-Type':'application/json'},body:JSON.stringify({slot_spools:mapping})});
-}
-
-function saveSpoolmanSlots(){
-  var mapping={};
-  document.querySelectorAll('#spoolman-slot-rows-plugin select[data-spool-slot]').forEach(function(sel){
-    var idx=sel.getAttribute('data-spool-slot');
-    var val=sel.value;
-    if(val)mapping[idx]=parseInt(val);
-  });
-  fetch(_apiUrl('/kx/spoolman/active-spool'),{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({slot_spools:mapping})}).then(function(r){return r.json();}).then(function(d){
-    _slotSpoolMap=d.slot_spools||{};
-  });
-}
+// onAmsSpoolChange/saveSpoolmanSlots moved into plugins/spoolman/widgets/ (ams_slot, settings_slots).
 
 function saveVisibleVendors(){
   var vendors=Object.keys(_vendorChecklistSel);
@@ -2852,7 +2694,6 @@ var pollTimer;
     });
   }).catch(function(){});
   poll();pollTimer=setInterval(poll,ms);
-  setInterval(_loadSpoolmanStatus,30000);
   setInterval(_refreshHeaderPower,30000);
   // Plugin runtimes load once here, not on first Settings visit - slot
   // fragments and lifecycle handlers must be live from page start.
@@ -4396,7 +4237,10 @@ function openFilamentDialog(slots){
   _amsSlots=slots
     .filter(function(s){return s.status==='loaded';})
     .sort(function(a,b){return (a.slot_index||0)-(b.slot_index||0);});
-  _loadSpoolmanStatus();
+  // Force-refresh Spoolman's cache so the dialog shows current spools
+  // instead of waiting for its own 30s interval.
+  var smHandle=_kxPluginHandles['spoolman'];
+  if(smHandle&&smHandle.refresh)smHandle.refresh();
   var dlg=document.getElementById('filament-dialog');
   var title=document.getElementById('fd-title');
   var body=document.getElementById('fd-slots');
@@ -4526,10 +4370,9 @@ function openFilamentDialog(slots){
     }).join('');
   }
   if(dlg)dlg.classList.add('open');
-  // Spoolman-Section nach Slot-Render aufbauen (braucht die selects im DOM)
-  setTimeout(_buildSpoolmanSection, 0);
-  // Plugin-Sektionen (slot: print-dialog) - ebenfalls verzögert, damit die
-  // Kanal-Selects in #fd-slots schon im DOM sind und ein Plugin sie lesen kann.
+  // Plugin-Sektionen (slot: print-dialog, includes Spoolman) - verzögert,
+  // damit die Kanal-Selects in #fd-slots schon im DOM sind und ein Plugin
+  // sie lesen kann.
   setTimeout(function(){
     var host=document.getElementById('fd-plugin-slots');
     if(host){
@@ -4602,17 +4445,10 @@ function confirmFilamentPrint(){
   var excludedObjects=_printObjects.filter(function(o){return o.skip;}).map(function(o){return o.name;});
   var fdAlEl=document.getElementById('fd-auto-leveling');
   var fdAutoLeveling=fdAlEl?( fdAlEl.checked?1:0):(S.auto_leveling===undefined?1:S.auto_leveling?1:0);
-  // Spoolman: Slot→Spool-Mapping aus Dialog sammeln und senden
-  if(_spoolmanStatus.configured){
-    var slotMap={};
-    document.querySelectorAll('[data-spool-slot]').forEach(function(sel){
-      var idx=sel.dataset.spoolSlot;
-      var val=parseInt(sel.value);
-      if(val>0)slotMap[idx]=val;
-    });
-    _slotSpoolMap=slotMap;
-    post('/kx/spoolman/active-spool',{slot_map:slotMap}).catch(function(){});
-  }
+  // Spoolman's slot->spool mapping used to be collected document-wide right
+  // here - it's now the spoolman plugin's own print:before-start handler
+  // (plugins/spoolman/widgets/print_dialog/script.js), scoped to just the
+  // dialog's own selects instead of every [data-spool-slot] on the page.
 
   // print:before-start - plugins may contribute data (extra) or abort
   // (ctx.cancel). Runs while the dialog DOM is still intact, since a plugin

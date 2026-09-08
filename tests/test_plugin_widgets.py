@@ -16,8 +16,14 @@ async def test_spoolman_declares_slots_widget(client):
     data = await (await c.get("/kx/plugins")).json()
 
     spoolman = next(p for p in data["plugins"] if p["id"] == "spoolman")
-    widget_types = [w["type"] for w in spoolman["widgets"]]
-    assert "spoolman_slots" in widget_types
+    widget_ids = [w["id"] for w in spoolman["widgets"]]
+    # Spoolman's slot-assignment UI is now the "settings_slots" custom
+    # widget rendered on the "settings" slot, not the old built-in
+    # "spoolman_slots" widget type.
+    assert "settings_slots" in widget_ids
+    settings_widget = next(w for w in spoolman["widgets"] if w["id"] == "settings_slots")
+    assert settings_widget["type"] == "custom"
+    assert settings_widget.get("slot", "settings") == "settings"
 
 
 @pytest.mark.asyncio

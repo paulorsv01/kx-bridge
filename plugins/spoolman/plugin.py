@@ -225,10 +225,17 @@ class SpoolmanPlugin(ServicePlugin):
         return ["spoolman"]
 
     def settings_widgets(self) -> list[dict]:
-        # AMS slot -> Spoolman spool assignment - live data from the
-        # configured Spoolman server (/kx/spoolman/spools), not a static
-        # config value, so it can't be a plain settings_fields() entry.
-        return [{"type": "spoolman_slots"}]
+        # All UI lives in plugins/spoolman/widgets/ now, dispatched by the
+        # generic KX runtime slot system instead of a bridge-known widget
+        # type. "runtime" carries no template - it only registers the
+        # shared state/timer/lifecycle-event code the other four read.
+        return [
+            {"type": "custom", "id": "runtime"},
+            {"type": "custom", "id": "settings_slots"},
+            {"type": "custom", "id": "ams_slot"},
+            {"type": "custom", "id": "print_dialog"},
+            {"type": "custom", "id": "header_status"},
+        ]
 
     # ── routes ───────────────────────────────────────────────────────────────
 
