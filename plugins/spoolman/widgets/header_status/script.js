@@ -7,7 +7,7 @@
       var st = plugin.state.status;
       if(!st.configured){ wrap.style.display='none'; return; }
       wrap.style.display='inline-flex';
-      wrap.title = st.reachable ? (st.server||'verbunden') : (st.server||'')+' (nicht erreichbar)';
+      wrap.title = st.reachable ? (st.server||plugin.t('lbl_spoolman_connected','connected')) : (st.server||'')+' ('+plugin.t('lbl_spoolman_unreachable_suffix','unreachable')+')';
       dot.style.color = st.reachable ? 'var(--ok)' : 'var(--err)';
     }
 

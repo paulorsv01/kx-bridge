@@ -60,13 +60,17 @@ var KXGAUGE_EMOTIONS=['neutral','happy','angry','tired','surprised','curious','c
   'sleepy','love','dizzy','crying','focused','glee','sad','worried','annoyed','skeptic',
   'frustrated','unimpressed','suspicious','squint','furious','scared','awe'];
 
-function _pluginFieldLabel(field){
+function _pluginFieldLabel(pluginId, field){
   if(field.label && typeof field.label==='object'){
     var lang=(localStorage.getItem('lang')||document.documentElement.lang||'en').toLowerCase();
     return field.label[lang]||field.label.en||field.key;
   }
   if(typeof field.label==='string')return field.label;
-  return (window.TP&&TP[field.label_key])||field.label_key||field.key;
+  if(field.label_key){
+    var handle=_kxPluginHandles[pluginId];
+    if(handle)return handle.t(field.label_key, field.key);
+  }
+  return field.label_key?tr(field.label_key,field.label_key):field.key;
 }
 
 function _renderPluginField(card, pluginId, field, value){
@@ -75,7 +79,7 @@ function _renderPluginField(card, pluginId, field, value){
   if(field.type==='bool'){row.style.alignItems='center';row.style.gap='10px';}
   var domId='s-plug-'+pluginId+'-'+field.key;
   var label=document.createElement('label');
-  label.textContent=_pluginFieldLabel(field);
+  label.textContent=_pluginFieldLabel(pluginId, field);
   label.setAttribute('for',domId);
   var input;
   if(field.type==='bool'){
@@ -129,7 +133,7 @@ function _renderPluginField(card, pluginId, field, value){
   if(field.type!=='mapping'){row.appendChild(label);}else{
     var wrapLbl=document.createElement('div');
     wrapLbl.style.fontSize='12px';wrapLbl.style.color='var(--txt2)';wrapLbl.style.marginBottom='4px';
-    wrapLbl.textContent=_pluginFieldLabel(field);
+    wrapLbl.textContent=_pluginFieldLabel(pluginId, field);
     row.appendChild(wrapLbl);
   }
   row.appendChild(input);
@@ -203,6 +207,37 @@ function _kxDropRegs(pluginId, widgetId){
   strip(_kxEventRegs);
 }
 
+// Plugin-owned translations: plugins/<id>/lang/<code>.json, fetched via
+// GET /kx/plugins/<id>/lang/<code>.json. Cached per (pluginId, lang) so a
+// widget re-render doesn't refetch. Falls back to English, then to the raw
+// key/fallback string - a plugin missing a translation file is never fatal,
+// it's just visibly untranslated (the same "still readable" fallback the
+// core tr() already uses for missing core keys).
+var _kxLangCache={};   // "pluginId:lang" -> {key: string} | Promise
+function _kxLoadPluginLang(pluginId, lang){
+  var key=pluginId+':'+lang;
+  if(_kxLangCache[key])return _kxLangCache[key];
+  var p=fetch(_apiUrl('/kx/plugins/'+encodeURIComponent(pluginId)+'/lang/'+lang+'.json'))
+    .then(function(r){return r.ok?r.json():{};})
+    .catch(function(){return {};});
+  _kxLangCache[key]=p;
+  return p;
+}
+// Loads the active language plus the English fallback for one plugin, once.
+// Called when the plugin's runtime loads and again whenever the language
+// changes (see setLanguage's KX._emit('plugins:reloaded', ...) - no, language
+// change re-emits via KX._onLanguageChanged below).
+function _kxEnsurePluginLangLoaded(pluginId){
+  var lang=currentLang||'en';
+  return Promise.all([
+    _kxLoadPluginLang(pluginId,lang),
+    lang!=='en'?_kxLoadPluginLang(pluginId,'en'):Promise.resolve({}),
+  ]).then(function(res){
+    var handle=_kxPluginHandles[pluginId];
+    if(handle){handle._lang=res[0]||{}; handle._langEn=res[1]||{};}
+  });
+}
+
 var KX={
   version:1,
   slots:KX_SLOTS,
@@ -213,6 +248,16 @@ var KX={
   },
   post:function(path,body){return post(path,body);},
   t:function(key,fallback){return (window.T&&T[key])||fallback;},
+  // Re-fetches every loaded plugin's translations for the now-current
+  // language. Called from setLanguage() so switching language in the core
+  // UI also re-translates plugin widgets already on screen - callers should
+  // re-render after this resolves (or listen for KX._emit('lang:changed')).
+  _reloadPluginLangs:function(){
+    var ids=Object.keys(_kxPluginHandles);
+    return Promise.all(ids.map(_kxEnsurePluginLangLoaded)).then(function(){
+      KX._emit('lang:changed',{lang:currentLang});
+    });
+  },
 
   // Memoised per-plugin handle. Widget scripts may run more than once
   // (a card re-render re-executes them), so this must return the same
@@ -227,7 +272,18 @@ var KX={
       apiUrl:KX.apiUrl,
       fetchJSON:KX.fetchJSON,
       post:KX.post,
-      t:KX.t,
+      _lang:{},     // active-language strings for this plugin, loaded async
+      _langEn:{},   // English fallback strings, loaded async
+      // Plugin-owned translation lookup: active language -> English ->
+      // caller-supplied fallback -> the raw key itself, so a widget never
+      // shows a blank label just because a translation is missing.
+      t:function(key,fallback){
+        var v=h._lang&&h._lang[key];
+        if(typeof v==='string'&&v.length)return v;
+        v=h._langEn&&h._langEn[key];
+        if(typeof v==='string'&&v.length)return v;
+        return fallback!==undefined?fallback:key;
+      },
       log:function(){
         var a=Array.prototype.slice.call(arguments);
         a.unshift('[KX:'+pluginId+']');
@@ -552,15 +608,36 @@ function collectPluginFields(body){
 var _kxRuntimeLoaded=false;
 function _kxLoadPluginRuntimes(plugins){
   var seen={};
+  var langPromises=[];
   (plugins||[]).forEach(function(p){
     if(p.state!=='ok')return;
     seen[p.id]=true;
     var handle=KX.plugin(p.id);
     handle.values=p.values||{};
-    (p.widgets||[]).forEach(function(w){
-      if(w.type!=='custom'||w.error||!w.js||!w.slot)return;
-      _kxRunPluginScript(p.id,w.id,w.js);
+    // Fetch this plugin's translations before running its script - widget
+    // scripts typically call plugin.t() synchronously inside the render
+    // function they register, and that function tends to fire almost
+    // immediately after registration (e.g. Settings is already open).
+    // Waiting here keeps the very first render already translated instead
+    // of showing English/fallback text for one tick.
+    langPromises.push(_kxEnsurePluginLangLoaded(p.id));
+  });
+  var done=Promise.all(langPromises).then(function(){
+    (plugins||[]).forEach(function(p){
+      if(p.state!=='ok')return;
+      (p.widgets||[]).forEach(function(w){
+        if(w.type!=='custom'||w.error||!w.js||!w.slot)return;
+        _kxRunPluginScript(p.id,w.id,w.js);
+      });
     });
+    // Header slot is mounted once per runtime load; its content is then
+    // kept current by the plugin itself via status:updated.
+    var headerHost=document.getElementById('kx-header-slots');
+    if(headerHost){
+      headerHost.innerHTML='';
+      KX._renderRegionSlot('header',headerHost,{});
+    }
+    KX._emit('plugins:reloaded',{plugins:plugins||[]});
   });
   // Drop plugins that vanished or stopped being ok (disabled/errored), so
   // their slots empty out and their timers stop without a page reload.
@@ -568,14 +645,7 @@ function _kxLoadPluginRuntimes(plugins){
     if(_kxPluginHandles.hasOwnProperty(pid)&&!seen[pid])KX._unloadPlugin(pid);
   }
   _kxRuntimeLoaded=true;
-  // Header slot is mounted once per runtime load; its content is then kept
-  // current by the plugin itself via status:updated.
-  var headerHost=document.getElementById('kx-header-slots');
-  if(headerHost){
-    headerHost.innerHTML='';
-    KX._renderRegionSlot('header',headerHost,{});
-  }
-  KX._emit('plugins:reloaded',{plugins:plugins||[]});
+  return done;
 }
 
 function _kxRefreshPlugins(){
@@ -587,8 +657,12 @@ function _kxRefreshPlugins(){
 
 function loadPluginsPage(){
   fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
-    _kxLoadPluginRuntimes(d.plugins||[]);
-    renderPluginsPage(d.plugins||[]);
+    // Wait for plugin translations to load first, so field labels
+    // (settings_fields label_key) render already-translated instead of
+    // flashing the raw key for one tick.
+    Promise.resolve(_kxLoadPluginRuntimes(d.plugins||[])).then(function(){
+      renderPluginsPage(d.plugins||[]);
+    });
   }).catch(function(){});
 }
 
@@ -895,6 +969,16 @@ async function setLanguage(lang){
   if(sLangSel)sLangSel.value=l;
   document.documentElement.setAttribute('lang',l);
   applyLang();
+  // Re-fetch every loaded plugin's translations for the new language, then
+  // re-render whatever plugin UI is currently on screen so it picks up the
+  // new strings without needing a full page reload.
+  if(typeof KX!=='undefined'){
+    KX._reloadPluginLangs().then(function(){
+      if(document.getElementById('setgrp-plugins')&&document.getElementById('setgrp-plugins').classList.contains('active')){
+        loadPluginsPage();
+      }
+    });
+  }
 }
 
 function setLanguageFromSelect(){

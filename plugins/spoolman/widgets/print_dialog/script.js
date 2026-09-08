@@ -21,7 +21,7 @@
       plugin.state.spools = d.spools || [];
       var loadedSlots = (ctx.amsSlots||[]).filter(function(s){return s.status==='loaded';});
       if(!loadedSlots.length){
-        rows.innerHTML = '<span style="font-size:11px;color:var(--txt2)">Keine geladenen Slots.</span>';
+        rows.innerHTML = '<span style="font-size:11px;color:var(--txt2)">'+plugin.escHtml(plugin.t('lbl_spoolman_no_loaded_slots','No loaded slots.'))+'</span>';
         return;
       }
       rows.innerHTML = loadedSlots.map(function(slot){
@@ -31,12 +31,12 @@
         var opts = plugin.buildOptionsHtmlFull(plugin.state.spools, current);
         return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'
           + '<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'
-          + '<span style="color:var(--txt2);min-width:50px">Slot '+(idx+1)+'</span>'
+          + '<span style="color:var(--txt2);min-width:50px">'+plugin.escHtml(plugin.t('lbl_spoolman_slot_n','Slot {n}').replace('{n}', idx+1))+'</span>'
           + '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+opts+'</select></div>';
       }).join('');
     }).catch(function(){
       loading.style.display='none';
-      rows.innerHTML = '<span style="font-size:11px;color:var(--err)">Spoolman nicht erreichbar</span>';
+      rows.innerHTML = '<span style="font-size:11px;color:var(--err)">'+plugin.escHtml(plugin.t('lbl_spoolman_unreachable','Spoolman unreachable'))+'</span>';
     });
   });
 

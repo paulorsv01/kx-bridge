@@ -16,11 +16,18 @@ Licensed under GPLv3 — see LICENSE in the project root. See NOTICE.md.
 
 import asyncio
 import configparser
+import json
 import logging
+import re
+from pathlib import Path
 
 from aiohttp import web
 
 log = logging.getLogger("bridge")
+
+# Only "de", "en", "zh-cn" etc. - same shape the core web/translations/*.json
+# files use. Guards against path traversal via the {code} route param.
+_PLUGIN_LANG_CODE_RE = re.compile(r"^[a-z]{2}(-[a-z]{2})?$")
 
 
 class PluginEndpointsMixin:
@@ -114,3 +121,32 @@ class PluginEndpointsMixin:
     async def handle_kx_plugins_disable(self, request):
         """POST /kx/plugins/{id}/disable"""
         return await self._handle_kx_plugins_set_enabled(request, False)
+
+    async def handle_kx_plugin_lang(self, request):
+        """GET /kx/plugins/{id}/lang/{code}.json
+
+        Plugins ship their own translations under plugins/<id>/lang/<code>.json
+        (same flat {key: string} shape as web/translations/<lang>.json) -
+        each widget brings its own strings instead of relying on the core
+        translation files, which don't know about plugin-specific keys.
+        Missing file or unknown plugin -&gt; {} (empty object), never a 404 -
+        the frontend's plugin.t() falls back to English, then to the raw
+        key, so a missing translation is never fatal."""
+        plugin_id = request.match_info.get("id", "")
+        code = request.match_info.get("code", "")
+        if not _PLUGIN_LANG_CODE_RE.match(code):
+            return self._json_cors({}, status=200)
+        lp = self._plugins.get(plugin_id)
+        if lp is None or not lp.path:
+            return self._json_cors({}, status=200)
+        lang_path = Path(lp.path) / "lang" / f"{code}.json"
+        try:
+            # Path(lp.path) is the plugin's own discovered directory, and
+            # code is regex-validated above - no user-controlled path
+            # segment reaches the filesystem unvalidated.
+            data = json.loads(lang_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except (OSError, ValueError):
+            data = {}
+        return web.json_response(data, headers={"Cache-Control": "no-store"})

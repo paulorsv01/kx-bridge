@@ -1,0 +1,13 @@
+{
+  "lbl_spoolman_slot_save": "Zuordnung speichern",
+  "lbl_spoolman_not_configured": "nicht konfiguriert",
+  "lbl_spoolman_connected": "verbunden",
+  "lbl_spoolman_unreachable": "Spoolman nicht erreichbar",
+  "lbl_spoolman_unreachable_suffix": "nicht erreichbar",
+  "lbl_spoolman_no_slots": "Keine AMS-Slots bekannt.",
+  "lbl_spoolman_no_loaded_slots": "Keine geladenen Slots.",
+  "lbl_spoolman_slot_n": "Slot {n}",
+  "lbl_spoolman_url": "Server-URL",
+  "lbl_spoolman_sync_rate": "Sync-Rate (s, 0=Druckende)",
+  "settings_spoolman_purge_to_new_slot": "Purge-Material der neuen Spule zurechnen"
+}
