@@ -1,0 +1,13 @@
+{
+  "id": "mqtt_debug",
+  "api_version": 1,
+  "name": "MQTT Debug Console",
+  "version": "1.0.0",
+  "author": "KX-Bridge contributors",
+  "description": "Send arbitrary Anycubic MQTT commands to the printer and watch a live packet log — for reverse-engineering unknown commands (e.g. testing extrudeControl support on a given firmware).",
+  "icon": "📡",
+  "kind": "service",
+  "entry": "plugin:MqttDebugPlugin",
+  "bundled": true,
+  "config_sections": []
+}
