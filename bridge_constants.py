@@ -20,6 +20,20 @@ KOBRA_TO_KLIPPER_STATE = {
     "checking":      "printing",
     "updated":       "printing",
     "init":          "printing",
+    # Firmware 2.0.x reports the individual print-preparation phases as their own
+    # states (older firmware lumped them into "preheating"/"auto_leveling"). They
+    # all occur while a print is running, so they map to "printing" - without
+    # them the info/report path falls back to "standby" and the status flickers
+    # mid-print, which also stops Spoolman usage attribution.
+    "nozzle_heating":             "printing",
+    "nozzle_cooling":             "printing",
+    "nozzle_wiping":              "printing",
+    "nozzle_purging":             "printing",
+    "hotbed_heating":             "printing",
+    "z_offset_calibrating":       "printing",
+    "frequency_sweeping":         "printing",
+    "extfilbox_filament_feeding": "printing",
+    "hotbed_cooling_off":         "printing",
     "pausing":       "paused",
     "paused":        "paused",
     "resuming":      "printing",
@@ -30,6 +44,18 @@ KOBRA_TO_KLIPPER_STATE = {
     "failed":        "error",
     "canceled":      "standby",
 }
+
+# Print-preparation phases that report their own "progress" value. Passing that
+# through would make display_status.progress / virtual_sdcard.progress jump
+# non-monotonically once real printing starts and the value resets (Issue #102),
+# so progress updates are ignored while the printer is in one of these states.
+PREPARATION_STATES = (
+    "preheating", "auto_leveling", "checking", "updated", "init",
+    # added for firmware 2.0.x (see KOBRA_TO_KLIPPER_STATE above)
+    "nozzle_heating", "nozzle_cooling", "nozzle_wiping", "nozzle_purging",
+    "hotbed_heating", "z_offset_calibrating", "frequency_sweeping",
+    "extfilbox_filament_feeding", "hotbed_cooling_off",
+)
 
 MOONRAKER_VERSION = "v0.9.3-1"
 KLIPPER_VERSION   = "v0.12.0-1"

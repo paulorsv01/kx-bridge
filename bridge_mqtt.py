@@ -24,7 +24,7 @@ try:
 except ImportError:
     import env_loader
 
-from bridge_constants import KOBRA_TO_KLIPPER_STATE
+from bridge_constants import KOBRA_TO_KLIPPER_STATE, PREPARATION_STATES
 
 log = logging.getLogger("bridge")
 
@@ -140,7 +140,7 @@ class MqttCallbacksMixin:
         # "progress" - passing it through would make display_status.progress/
         # virtual_sdcard.progress jump non-monotonically once real printing
         # starts and the value resets (Issue #102).
-        if "progress" in d and kobra_state not in ("preheating", "auto_leveling", "checking", "updated", "init"):
+        if "progress" in d and kobra_state not in PREPARATION_STATES:
             self._state["progress"]   = float(d["progress"]) / 100.0
         if "print_time" in d:
             self._state["print_duration"] = int(d["print_time"]) * 60
@@ -202,7 +202,7 @@ class MqttCallbacksMixin:
             if "filename" in project:
                 self._state["filename"] = project["filename"]
             # Same non-monotonic-progress guard as _on_print (Issue #102).
-            if "progress" in project and kobra_state not in ("preheating", "auto_leveling", "checking", "updated", "init"):
+            if "progress" in project and kobra_state not in PREPARATION_STATES:
                 self._state["progress"] = float(project["progress"]) / 100.0
             if "print_time" in project:
                 self._state["print_duration"] = int(project["print_time"]) * 60
