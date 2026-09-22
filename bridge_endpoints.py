@@ -1974,6 +1974,9 @@ class EndpointsMixin:
 
     def _find_config_path(self) -> pathlib.Path:
         """Returns the path to config.ini."""
+        override = getattr(self, "_cfg_path_override", None)
+        if override is not None:
+            return override
         if hasattr(env_loader, "find_config_path"):
             return env_loader.find_config_path()
         # Fallback for the old env_loader
@@ -2028,14 +2031,11 @@ class EndpointsMixin:
         if config_path.is_file():
             cfg.read(config_path, encoding="utf-8")
 
-        # Sections sicherstellen
+        # Sections sicherstellen (each plugin's [plugin:<id>] section is
+        # ensured by PluginConfig.apply() itself, further down)
         for section in ("connection", "print", "bridge", "ace_dry_presets"):
             if not cfg.has_section(section):
                 cfg.add_section(section)
-        for plugin in self._service_plugins:
-            for section in plugin.config_sections():
-                if not cfg.has_section(section):
-                    cfg.add_section(section)
 
         printer_ip = str(data.get("printer_ip", self._args.printer_ip or "")).split(":")[0]
         cfg.set("connection", "printer_ip", printer_ip)
@@ -2074,7 +2074,8 @@ class EndpointsMixin:
             cfg.remove_option("bridge", "printer_name")
 
         for plugin in self._service_plugins:
-            plugin.apply_settings(self, data, cfg)
+            if getattr(plugin, "cfg", None) is not None:
+                plugin.cfg.apply(cfg, data)
 
         incoming_presets = data.get("ace_dry_presets") if isinstance(data, dict) else None
         presets = self._sanitize_ace_dry_presets(incoming_presets if isinstance(incoming_presets, dict) else self._ace_dry_presets)
@@ -2089,6 +2090,21 @@ class EndpointsMixin:
             f.write("# KX-Bridge Konfigurationsdatei\n\n")
             cfg.write(f)
         log.info(f"Settings saved to {config_path}")
+        # A full restart follows in 0.3s (below), which rebuilds every plugin
+        # with a fresh PluginConfig anyway - but on_settings_changed() still
+        # runs now so a plugin caching a value on the instance (e.g.
+        # KXGauge's live mapping) reflects the change immediately, not only
+        # once the restart completes. refresh_from(cfg) reads the values just
+        # applied to this in-memory `cfg` object rather than reload()-ing
+        # from self._find_config_path() again - that avoids a moot re-read
+        # racing the write just above, and (unlike reload()) stays correct
+        # even if a plugin's PluginConfig was built against a different path
+        # than config_path (only possible in tests that sandbox
+        # _find_config_path() after the bridge/plugins were constructed).
+        for plugin in self._service_plugins:
+            if getattr(plugin, "cfg", None) is not None:
+                plugin.cfg.refresh_from(cfg)
+        self._plugins.dispatch("on_settings_changed", self)
         # Send the response, then restart
         response = web.json_response({"status": "restarting"})
         asyncio.get_event_loop().call_later(0.3, self._restart_bridge)

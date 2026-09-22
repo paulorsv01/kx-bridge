@@ -46,7 +46,7 @@ async def test_kx_plugins_resolves_custom_widget_html_and_js(client, monkeypatch
 
         from bridge_plugin_loader import PluginRegistry
         bridge._plugins = PluginRegistry.discover(
-            [("user", plugins_root)], disabled_ids=set(), args=bridge._args, printer_id="1",
+            [("user", plugins_root)], disabled_ids=set(), cfg_path=bridge._find_config_path(), printer_id="1",
         )
 
         resp = await c.get("/kx/plugins")
@@ -90,7 +90,7 @@ async def test_kx_plugins_marks_unknown_custom_widget_id(client):
 
         from bridge_plugin_loader import PluginRegistry
         bridge._plugins = PluginRegistry.discover(
-            [("user", plugins_root)], disabled_ids=set(), args=bridge._args, printer_id="1",
+            [("user", plugins_root)], disabled_ids=set(), cfg_path=bridge._find_config_path(), printer_id="1",
         )
 
         resp = await c.get("/kx/plugins")

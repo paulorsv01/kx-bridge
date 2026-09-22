@@ -9,9 +9,12 @@ Two categories:
     routes/behavior that make the bridge compatible with a third-party
     consumer. Obico implements this.
 
-This is an internal interface only - there is no dynamic loading/scanning of
-third-party plugin files (yet). Plugin instances are constructed directly in
-KobraXBridge.__init__ and held in bridge._service_plugins / bridge._shim_plugins.
+Plugins are discovered and loaded dynamically by bridge_plugin_loader.py, both
+bundled ones (shipped under plugins/) and third-party ones (dropped into a
+user plugin directory) - both go through the identical loading and dispatch
+path. A ServicePlugin's settings_fields() must be callable before the plugin
+is instantiated (the loader builds its PluginConfig from that list and passes
+it to the constructor as `cfg`), hence it is a classmethod.
 
 ────────────────────────────────────────────────────────────────────────────
 Copyright (C) 2026 viewit (KX-Bridge contributors)
@@ -36,9 +39,9 @@ class ProtocolShimPlugin(RouteRegistrar):
     a settings card (e.g. a static info widget explaining how the external
     consumer is configured, like Obico's), via the same
     settings_fields()/settings_widgets() shape as ServicePlugin, so the
-    generic renderer can treat both plugin categories uniformly. Config
-    persistence hooks are omitted - a shim plugin with real config.ini
-    fields would need ServicePlugin's apply_settings() machinery instead."""
+    generic renderer can treat both plugin categories uniformly. A shim with
+    an empty settings_fields() (the default) gets no PluginConfig at all -
+    only a shim that actually declares fields needs one."""
     name: str = "shim"
 
     def is_configured(self) -> bool:
@@ -47,14 +50,16 @@ class ProtocolShimPlugin(RouteRegistrar):
     def health_check(self) -> bool:
         return True
 
-    def settings_fields(self) -> list[dict]:
+    @classmethod
+    def settings_fields(cls) -> list[dict]:
         return []
 
     def settings_widgets(self) -> list[dict]:
         return []
 
     def settings_schema(self) -> dict:
-        return {}
+        cfg = getattr(self, "cfg", None)
+        return cfg.as_dict() if cfg is not None else {}
 
 
 class ServicePlugin(RouteRegistrar):
@@ -85,41 +90,37 @@ class ServicePlugin(RouteRegistrar):
         """Called from the MQTT callback dispatch after the bridge's own
         handler for that topic has already updated bridge state."""
 
+    def on_settings_changed(self, bridge) -> None:
+        """Called once, right after a /api/settings POST has written this
+        plugin's fields to config.ini and self.cfg.reload() has already run -
+        self.cfg reflects the new values by the time this fires. Optional:
+        only needed by a plugin that caches a settings value on the instance
+        (e.g. KXGauge's live state->emotion mapping) rather than reading
+        self.cfg fresh every time it's needed."""
+
     def health_check(self) -> bool:
         return False
 
     def is_configured(self) -> bool:
         return False
 
-    def settings_fields(self) -> list[dict]:
+    @classmethod
+    def settings_fields(cls) -> list[dict]:
         """Declarative settings fields (see bridge_plugin_schema.py for the
-        exact dict shape and field types). The default settings_schema()/
-        apply_settings() below derive their behavior from this list, so a
-        plugin with simple flat config.ini options needs to override only
-        this - not settings_schema()/apply_settings() themselves. A plugin
-        with fields the declarative schema can't express (e.g. KXGauge's
-        mapping lives on the instance, not on args) overrides those two
-        methods directly instead, or in addition."""
+        exact dict shape and field types). A classmethod because the loader
+        needs this list BEFORE constructing the plugin - it builds this
+        plugin's PluginConfig from it and passes that to __init__ as `cfg`.
+        A plugin with fields the declarative schema can't express (e.g.
+        KXGauge's mapping) still declares them here for PluginConfig to
+        resolve/persist; only settings_schema() needs a small override for
+        shaping the /api/settings payload beyond a flat dict."""
         return []
 
     def settings_schema(self) -> dict:
         """Flat {key: value} entries to merge into the /api/settings GET
-        response. Default: derived from settings_fields()."""
-        import bridge_plugin_schema as _schema
-        return _schema.schema_to_payload(self, getattr(self, "_args", None))
-
-    def apply_settings(self, bridge, data: dict, cfg) -> None:
-        """Apply the incoming POST body to this plugin's config.ini section(s)
-        on the given (already section-ensured) ConfigParser. Must not write
-        the file itself - the bridge does that once for all plugins.
-        Default: derived from settings_fields()."""
-        import bridge_plugin_schema as _schema
-        _schema.apply_schema(self, data, cfg)
-
-    def config_sections(self) -> list[str]:
-        """Section names this plugin owns, so the bridge can pre-ensure them
-        with cfg.add_section() before calling apply_settings()."""
-        return []
+        response. Default: self.cfg.as_dict() (see PluginConfig)."""
+        cfg = getattr(self, "cfg", None)
+        return cfg.as_dict() if cfg is not None else {}
 
     def settings_widgets(self) -> list[dict]:
         """Declares custom, bridge-shipped UI widgets this plugin's settings

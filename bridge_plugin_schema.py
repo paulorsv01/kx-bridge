@@ -1,19 +1,19 @@
 """
 bridge_plugin_schema.py - declarative settings-field schema for plugins.
 
-A ServicePlugin can declare its settings fields via settings_fields()
-instead of hand-writing settings_schema()/apply_settings(). This module
-provides the field-type catalogue, server-side coercion/validation, and the
-generic settings_schema()/apply_settings() implementations that
-bridge_plugins.ServicePlugin falls back to when a plugin doesn't override
-them.
+A ServicePlugin declares its settings via the settings_fields() classmethod;
+bridge_plugin_config.PluginConfig is what actually resolves/persists values
+using the field-type catalogue and coerce() in this module. This module no
+longer owns settings_schema()/apply_settings() - PluginConfig.as_dict() and
+PluginConfig.apply() replaced them.
 
 Field dict shape (see FIELD_TYPES for the type-specific keys each supports):
     {"key": "spoolman_server",      # flat /api/settings JSON key (unchanged
                                      # contract with the existing frontend)
-     "option": "server",            # config.ini option name within `section`
-     "section": "spoolman",         # config.ini section (defaults to the
-                                     # plugin's config_sections()[0] if omitted)
+     "option": "server",            # config.ini option name within [plugin:<id>]
+     "legacy_section": "spoolman",  # optional: pre-v2 section to read/migrate from
+     "legacy_option": "server",     # optional: option name within legacy_section
+                                     # (defaults to `option` if omitted)
      "type": "string" | "url" | "password" | "int" | "float" | "bool" | "enum" | "mapping",
      "label": "Server URL" | {"de": "...", "en": "..."},  # optional inline label
      "label_key": "spoolman_url",   # optional i18n key (core translation files)
@@ -98,6 +98,12 @@ def coerce(field: dict, raw, current=None):
         return v
 
     if ftype == "bool":
+        # A bare bool(raw) treats any non-empty string as truthy, so a
+        # config.ini value of "0" (or "false") - a real value this field
+        # will see on every read, not just from a POST body - coerced to
+        # True. Recognize the common falsy string spellings explicitly.
+        if isinstance(raw, str):
+            return int(raw.strip().lower() not in ("", "0", "false", "no", "off"))
         return int(bool(raw))
 
     if ftype == "enum":
@@ -124,43 +130,3 @@ def coerce(field: dict, raw, current=None):
     return raw
 
 
-def schema_to_payload(plugin, args) -> dict:
-    """Default settings_schema(): derive the flat /api/settings payload from
-    the plugin's settings_fields(), reading current values off `args` by
-    `key`. A plugin overrides settings_schema() instead when a field's
-    current value isn't an args attribute (e.g. KXGauge's mapping, which
-    lives on the plugin instance, not on args)."""
-    payload = {}
-    for f in plugin.settings_fields():
-        key = f["key"]
-        default = f.get("default")
-        payload[key] = getattr(args, key, default)
-    return payload
-
-
-def apply_schema(plugin, data: dict, cfg) -> None:
-    """Default apply_settings(): for each field present in the incoming POST
-    body, coerce it and write it into its config.ini section/option. Mirrors
-    the hand-written plugins' existing behavior of leaving an option
-    untouched entirely when its key is absent from `data` (so a partial
-    settings POST from an older/simpler client can't wipe an unrelated
-    field back to a default)."""
-    fields = plugin.settings_fields()
-    default_section = (plugin.config_sections() or [None])[0]
-    # Read current values via settings_schema() rather than plugin._args
-    # directly: a plugin overriding settings_schema() (e.g. KXGauge's
-    # mapping, which lives on the instance, not on args) still gets the
-    # right fallback-on-invalid-input value this way.
-    current_values = plugin.settings_schema()
-    for f in fields:
-        key = f["key"]
-        if key not in data:
-            continue
-        section = f.get("section", default_section)
-        option = f.get("option", key)
-        value = coerce(f, data[key], current=current_values.get(key))
-        if f["type"] == "mapping":
-            for mk, mv in value.items():
-                cfg.set(section, mk, mv)
-        else:
-            cfg.set(section, option, str(value))

@@ -32,8 +32,8 @@ _CONSOLE_HTML_PATH = os.path.join(os.path.dirname(__file__), "console.html")
 class MqttDebugPlugin(ServicePlugin):
     name = "mqtt_debug"
 
-    def __init__(self, args, printer_id: str = "1"):
-        self._args = args
+    def __init__(self, cfg, printer_id: str = "1"):
+        self.cfg = cfg
         self._printer_id = printer_id
         # Ring buffer of recent MQTT traffic (both directions) - survives
         # UI reloads/tab switches, unlike an in-page JS-only log.

@@ -29,6 +29,7 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bridge_plugin_config import PluginConfig
 from bridge_plugins import ProtocolShimPlugin, ServicePlugin
 
 log = logging.getLogger("bridge")
@@ -36,7 +37,13 @@ log = logging.getLogger("bridge")
 # Bumped only when the ServicePlugin/ProtocolShimPlugin contract changes in a
 # way that could break an existing plugin. discover() rejects any plugin.json
 # declaring a different api_version without ever importing its code.
-PLUGIN_API_VERSION = 1
+#
+# v2 (this version): settings_fields() became a classmethod; __init__(args, ...)
+# became __init__(cfg, ...) where cfg is a bridge_plugin_config.PluginConfig,
+# not the old argparse Namespace; config_sections()/apply_settings() were
+# removed (PluginConfig owns persistence); a new on_settings_changed(bridge)
+# hook replaced apply_settings()'s "mirror onto the live instance" use case.
+PLUGIN_API_VERSION = 2
 
 # A plugin whose hook raises this many times in a row is taken out of
 # dispatch rotation - without this, a broken plugin spams the log once per
@@ -89,13 +96,20 @@ class PluginRegistry:
 
     @classmethod
     def discover(cls, roots: list[tuple[str, Path]], disabled_ids: set[str],
-                 args, printer_id: str = "1") -> "PluginRegistry":
+                 cfg_path: Path, printer_id: str = "1",
+                 printer_dict: dict | None = None) -> "PluginRegistry":
         """Scans each (source_label, directory) root for `<id>/plugin.json` +
         `__init__.py` plugin packages. Later roots win on id collision (so
         passing the user root after the bundled root lets a user override a
         shipped plugin). Every failure is isolated per plugin - one broken
         directory never stops discovery of the rest, and never prevents the
-        bridge from finishing __init__."""
+        bridge from finishing __init__.
+
+        `cfg_path` is the config.ini every plugin's PluginConfig reads/writes
+        (shared across plugins - each gets its own [plugin:<id>] section).
+        `printer_dict` is this printer's [printer_N] section (or None in
+        single-printer mode); a key in it matching one of a plugin's
+        settings_fields() keys becomes a per-printer override for that field."""
         found: dict[str, LoadedPlugin] = {}
         _ensure_namespace_package()
 
@@ -105,7 +119,8 @@ class PluginRegistry:
             for entry in sorted(root.iterdir()):
                 if not entry.is_dir():
                     continue
-                lp = _load_plugin_dir(entry, source, disabled_ids, args, printer_id)
+                lp = _load_plugin_dir(entry, source, disabled_ids, cfg_path,
+                                       printer_id, printer_dict or {})
                 if lp is not None:
                     found[lp.id] = lp  # later root overwrites earlier same-id entry
 
@@ -217,7 +232,7 @@ def _ensure_namespace_package() -> types.ModuleType:
 
 
 def _load_plugin_dir(entry: Path, source: str, disabled_ids: set[str],
-                      args, printer_id: str) -> LoadedPlugin | None:
+                      cfg_path: Path, printer_id: str, printer_dict: dict) -> LoadedPlugin | None:
     """Runs one plugin directory through the full discovery pipeline. Every
     stage is isolated: a failure produces a LoadedPlugin with state="error"/
     "incompatible" rather than raising, except a missing/unreadable
@@ -254,7 +269,7 @@ def _load_plugin_dir(entry: Path, source: str, disabled_ids: set[str],
     widget_assets = _load_widget_assets(entry)
 
     try:
-        instance = _import_and_instantiate(entry, manifest, args, printer_id)
+        instance = _import_and_instantiate(entry, manifest, cfg_path, printer_id, printer_dict)
     except Exception as e:
         log.error("Plugin %s failed to load: %s", pid, e)
         return LoadedPlugin(id=pid, instance=None, kind=manifest["kind"], source=source,
@@ -336,7 +351,8 @@ def _validate_manifest(manifest: dict, dirname: str) -> str | None:
     return None
 
 
-def _import_and_instantiate(entry: Path, manifest: dict, args, printer_id: str):
+def _import_and_instantiate(entry: Path, manifest: dict, cfg_path: Path,
+                             printer_id: str, printer_dict: dict):
     """Imports `<module>` from the plugin dir under kx_plugins.<id>, then
     instantiates the `ClassName` named in entry. Raises on any failure - the
     caller (_load_plugin_dir) turns that into a LoadedPlugin(state="error")."""
@@ -364,6 +380,16 @@ def _import_and_instantiate(entry: Path, manifest: dict, args, printer_id: str):
     if not (isinstance(cls, type) and issubclass(cls, expected_base)):
         raise TypeError(f"{manifest['entry']} is not a subclass of {expected_base.__name__}")
 
-    if kind == "service":
-        return cls(args, printer_id)
-    return cls()
+    if kind != "service":
+        return cls()
+
+    # settings_fields() is a classmethod precisely so it's callable here,
+    # before the plugin exists - PluginConfig needs the field list to know
+    # what to read/coerce, and the plugin's __init__ needs a ready cfg.
+    fields = cls.settings_fields()
+    field_keys = {f["key"] for f in fields}
+    overrides = {k: v for k, v in printer_dict.items() if k in field_keys}
+    cfg = PluginConfig(pid, fields, cfg_path, overrides=overrides)
+    instance = cls(cfg, printer_id)
+    instance.cfg = cfg
+    return instance

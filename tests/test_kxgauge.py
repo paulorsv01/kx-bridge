@@ -7,6 +7,8 @@ for the new fields, the mapping config loader, and the /api/kxgauge/test
 connectivity check endpoint.
 """
 import argparse
+import configparser
+import pathlib
 import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,6 +18,20 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from kobrax_moonraker_bridge import KobraXBridge, build_app
 from kxgauge_client import KXGaugeClient
+
+
+def _write_kxgauge_config(cfg_path: pathlib.Path, **fields):
+    """Writes [plugin:kxgauge] directly - the shape PluginConfig now reads,
+    replacing the old approach of setting kxgauge_* on argparse args."""
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.add_section("plugin:kxgauge")
+    for key, value in fields.items():
+        option = {"kxgauge_url": "url", "kxgauge_enabled": "enabled",
+                  "kxgauge_heat_peak": "heat_peak"}.get(key, key)
+        cfg.set("plugin:kxgauge", option, str(value))
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        cfg.write(f)
 
 
 # ── KXGaugeClient (sync HTTP client, dedupe logic) ──────────────────────────
@@ -84,7 +100,7 @@ def test_health_check_false_on_error():
 
 # ── Bridge integration: settings GET/POST, test endpoint ───────────────────
 
-def _make_bridge(pid="1", **arg_overrides):
+def _make_bridge(pid="1", cfg_path=None, **kxgauge_fields):
     c = MagicMock()
     c.callbacks = {}
     c.connected = False
@@ -92,12 +108,18 @@ def _make_bridge(pid="1", **arg_overrides):
         printer_ip="192.168.1.50", mqtt_port=9883, username="", password="",
         mode_id="20030", device_id="", host="127.0.0.1", port=7125,
         data_dir=tempfile.mkdtemp(prefix="kxgauge-"),
-        kxgauge_url="", kxgauge_enabled=0, kxgauge_heat_peak=250,
     )
-    for k, v in arg_overrides.items():
-        setattr(args, k, v)
+    # _find_config_path() otherwise resolves to the real repo config/config.ini
+    # - a settings POST (or even just plugin discovery) in a test must never
+    # touch that file. cfg_path is a constructor param precisely because
+    # plugin discovery in __init__ needs it before there's an instance to
+    # monkey-patch _find_config_path() on.
+    if cfg_path is None:
+        cfg_path = pathlib.Path(tempfile.mkdtemp(prefix="kxgauge-cfg-")) / "config.ini"
+    if kxgauge_fields:
+        _write_kxgauge_config(cfg_path, **kxgauge_fields)
     all_bridges = {}
-    bridge = KobraXBridge(c, args=args, printer_id=pid, all_bridges=all_bridges)
+    bridge = KobraXBridge(c, args=args, printer_id=pid, all_bridges=all_bridges, cfg_path=cfg_path)
     all_bridges[pid] = bridge
     return bridge
 
@@ -105,12 +127,6 @@ def _make_bridge(pid="1", **arg_overrides):
 @pytest_asyncio.fixture
 async def kxgauge_client():
     bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1, kxgauge_heat_peak=230)
-    # _find_config_path() otherwise resolves to the real repo config/config.ini
-    # (env_loader.find_config_path() walks from the script location, ignoring
-    # args.data_dir) - a settings POST in a test must never touch that file.
-    import pathlib
-    sandbox_cfg = pathlib.Path(tempfile.mkdtemp(prefix="kxgauge-cfg-")) / "config.ini"
-    bridge._find_config_path = lambda: sandbox_cfg
     bridge._restart_bridge = lambda: None  # a settings POST schedules a restart - don't kill the test process
     app = build_app(bridge)
     async with TestClient(TestServer(app)) as c:

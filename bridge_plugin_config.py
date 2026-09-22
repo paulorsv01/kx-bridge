@@ -61,15 +61,26 @@ class PluginConfig:
     # ── reading ──────────────────────────────────────────────────────────────
 
     def reload(self) -> None:
-        """Re-reads config.ini and recomputes every field's current value.
-        Called once at construction, and again by the loader after a
-        settings POST so a plugin's on_settings_changed(ctx) sees fresh data."""
+        """Re-reads config.ini (from disk, at self._cfg_path) and recomputes
+        every field's current value. Called once at construction; a plugin
+        itself never needs to call this again in the normal request flow -
+        see refresh_from() below for the post-settings-POST case."""
         cfg = configparser.ConfigParser(interpolation=None)
         if self._cfg_path.is_file():
             cfg.read(self._cfg_path, encoding="utf-8")
 
         self._migrate_legacy_values(cfg)
+        self.refresh_from(cfg)
 
+    def refresh_from(self, cfg: configparser.ConfigParser) -> None:
+        """Recomputes every field's current value from an already-in-memory
+        ConfigParser instead of re-reading self._cfg_path from disk. Used
+        right after a settings POST: bridge_endpoints.handle_api_settings_post
+        builds one `cfg`, has every plugin apply() its changes onto it, then
+        calls this with that same object - avoids a re-read racing the
+        write, and (unlike reload()) stays correct even if the caller wrote
+        to a different path than this instance's own self._cfg_path (e.g. a
+        test sandboxing self._find_config_path() after construction)."""
         values = {}
         for key, field in self._fields.items():
             values[key] = self._resolve_field(cfg, key, field)

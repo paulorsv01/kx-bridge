@@ -26,47 +26,26 @@ log = logging.getLogger("bridge")
 class KXGaugePlugin(ServicePlugin):
     name = "kxgauge"
 
-    def __init__(self, args, printer_id: str = "1"):
-        self._args = args
+    def __init__(self, cfg, printer_id: str = "1"):
+        self.cfg = cfg
         self._printer_id = printer_id
 
-        kg_url = (getattr(args, "kxgauge_url", "") or "").strip()
-        kg_enabled = bool(int(getattr(args, "kxgauge_enabled", 0) or 0))
+        kg_url = (cfg.kxgauge_url or "").strip()
+        kg_enabled = bool(cfg.kxgauge_enabled)
         try:
-            kg_heat_peak = float(getattr(args, "kxgauge_heat_peak", 250) or 250)
+            kg_heat_peak = float(cfg.kxgauge_heat_peak or 250)
         except (TypeError, ValueError):
             kg_heat_peak = 250.0
         self.client: KXGaugeClient | None = (
             KXGaugeClient(kg_url, kg_heat_peak) if (kg_enabled and kg_url) else None
         )
-        self.mapping: dict[str, str] = dict(DEFAULT_KXGAUGE_MAPPING)
+        # cfg.kxgauge_mapping already merges [kxgauge_mapping] (legacy) with
+        # [plugin:kxgauge] map_* overrides and DEFAULT_KXGAUGE_MAPPING - see
+        # PluginConfig._resolve_mapping_field(). No separate load step needed.
+        self.mapping: dict[str, str] = dict(cfg.kxgauge_mapping)
 
     def is_configured(self) -> bool:
         return bool(self.client)
-
-    # ── lifecycle ────────────────────────────────────────────────────────────
-
-    def on_boot(self, bridge) -> None:
-        self.mapping = self.load_mapping_config(bridge)
-
-    def load_mapping_config(self, bridge) -> dict[str, str]:
-        """Reads [kxgauge_mapping] (kobra_state -> KXGauge emotion name) from
-        config.ini. Falls back to DEFAULT_KXGAUGE_MAPPING for any state not
-        present in the file, or entirely if the section is missing."""
-        import configparser
-        cfg_path = bridge._find_config_path()
-        if not cfg_path.is_file():
-            return dict(DEFAULT_KXGAUGE_MAPPING)
-        cfg = configparser.ConfigParser(interpolation=None)
-        cfg.read(cfg_path, encoding="utf-8")
-        sec = "kxgauge_mapping"
-        if not cfg.has_section(sec):
-            return dict(DEFAULT_KXGAUGE_MAPPING)
-        out = dict(DEFAULT_KXGAUGE_MAPPING)
-        for key, value in cfg.items(sec):
-            if value.strip():
-                out[key] = value.strip().lower()
-        return out
 
     def on_state_change(self, bridge, kobra_state: str) -> None:
         """Fires the mapped KXGauge emotion for a state set outside of
@@ -94,15 +73,25 @@ class KXGaugePlugin(ServicePlugin):
 
     # ── settings integration ─────────────────────────────────────────────────
 
-    def settings_fields(self) -> list[dict]:
+    @classmethod
+    def settings_fields(cls) -> list[dict]:
+        # legacy_section/legacy_option let PluginConfig keep reading an
+        # existing installation's [kxgauge]/[kxgauge_mapping] sections until
+        # the one-time migration copies the three scalar fields into
+        # [plugin:kxgauge] - the mapping field is always read live from both
+        # sections (see PluginConfig._resolve_mapping_field), never migrated.
         return [
             {"key": "kxgauge_url", "option": "url", "type": "url",
+             "legacy_section": "kxgauge", "legacy_option": "url",
              "label_key": "settings_kxgauge_url", "default": ""},
             {"key": "kxgauge_enabled", "option": "enabled", "type": "bool",
+             "legacy_section": "kxgauge", "legacy_option": "enabled",
              "label_key": "settings_kxgauge_enabled", "default": 0},
             {"key": "kxgauge_heat_peak", "option": "heat_peak", "type": "float",
+             "legacy_section": "kxgauge", "legacy_option": "heat_peak",
              "label_key": "settings_kxgauge_heat_peak", "default": 250.0, "min": 0, "max": 400},
-            {"key": "kxgauge_mapping", "section": "kxgauge_mapping", "type": "mapping",
+            {"key": "kxgauge_mapping", "option": "map", "type": "mapping",
+             "legacy_section": "kxgauge_mapping",
              "label_key": "settings_kxgauge_mapping", "keys": list(DEFAULT_KXGAUGE_MAPPING.keys()),
              "value_options": sorted(KXGAUGE_VALID_EMOTIONS), "default": dict(DEFAULT_KXGAUGE_MAPPING)},
         ]
@@ -110,29 +99,11 @@ class KXGaugePlugin(ServicePlugin):
     def settings_widgets(self) -> list[dict]:
         return [{"type": "kxgauge_test"}]
 
-    def settings_schema(self) -> dict:
-        # kxgauge_mapping lives on the plugin instance, not on args, so this
-        # field alone needs an override - the other three go through the
-        # generic args-backed default via schema_to_payload.
-        import bridge_plugin_schema as _schema
-        payload = _schema.schema_to_payload(self, self._args)
-        payload["kxgauge_enabled"] = int(bool(payload["kxgauge_enabled"]))
-        payload["kxgauge_mapping"] = self.mapping
-        return payload
-
-    def config_sections(self) -> list[str]:
-        return ["kxgauge", "kxgauge_mapping"]
-
-    def apply_settings(self, bridge, data: dict, cfg) -> None:
-        import bridge_plugin_schema as _schema
-        _schema.apply_schema(self, data, cfg)
-        if "kxgauge_mapping" in data:
-            # apply_schema already wrote the coerced mapping into cfg
-            # (section kxgauge_mapping); mirror it onto the instance so the
-            # bridge's live state->emotion lookups reflect it immediately,
-            # not only after the restart apply_settings() triggers.
-            for state, emotion in cfg.items("kxgauge_mapping"):
-                self.mapping[state] = emotion
+    def on_settings_changed(self, bridge) -> None:
+        """Mirrors the freshly-saved mapping onto the live instance, so the
+        bridge's state->emotion lookups reflect it immediately rather than
+        only after the restart a settings save already triggers anyway."""
+        self.mapping = dict(self.cfg.kxgauge_mapping)
 
     # ── routes ───────────────────────────────────────────────────────────────
 
@@ -147,7 +118,7 @@ class KXGaugePlugin(ServicePlugin):
             body = await request.json()
         except Exception:
             body = {}
-        url = str(body.get("url", "")).strip() or (getattr(self._args, "kxgauge_url", "") or "")
+        url = str(body.get("url", "")).strip() or (self.cfg.kxgauge_url or "")
         if not url:
             return bridge._json_cors({"error": "no KXGauge URL configured"}, status=400)
         try:

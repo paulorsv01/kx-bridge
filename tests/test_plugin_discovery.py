@@ -6,7 +6,6 @@ directory never prevents the bridge from booting or the rest of the
 plugins directory from loading. These tests build synthetic plugin
 directories under tmp_path rather than touching the repo's real plugins.
 """
-import argparse
 import json
 import tempfile
 import textwrap
@@ -17,8 +16,8 @@ import pytest
 from bridge_plugin_loader import PluginRegistry, PLUGIN_API_VERSION
 
 
-def _args():
-    return argparse.Namespace(printer_ip="", mqtt_port=9883)
+def _cfg_path(tmp_path):
+    return tmp_path / "config.ini"
 
 
 def _write_plugin(root: Path, plugin_id: str, manifest: dict | None = None,
@@ -57,8 +56,8 @@ _SERVICE_BODY = """
     from bridge_plugins import ServicePlugin
 
     class MyService(ServicePlugin):
-        def __init__(self, args, printer_id):
-            self.args = args
+        def __init__(self, cfg, printer_id):
+            self.cfg = cfg
             self.printer_id = printer_id
         def register_routes(self, router, bridge):
             pass
@@ -68,7 +67,7 @@ _SERVICE_BODY = """
 def test_valid_shim_plugin_loads(tmp_path):
     _write_plugin(tmp_path, "shimplug", _SHIM_MANIFEST(), _SHIM_BODY)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("shimplug")
     assert lp is not None
@@ -77,11 +76,11 @@ def test_valid_shim_plugin_loads(tmp_path):
     assert reg.active_shims() == [lp.instance]
 
 
-def test_valid_service_plugin_loads_with_args(tmp_path):
+def test_valid_service_plugin_loads_with_cfg(tmp_path):
     _write_plugin(tmp_path, "svcplug", _SERVICE_MANIFEST(), _SERVICE_BODY)
 
     reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(),
-                                   args=_args(), printer_id="7")
+                                   cfg_path=_cfg_path(tmp_path), printer_id="7")
 
     lp = reg.get("svcplug")
     assert lp.state == "ok"
@@ -94,7 +93,7 @@ def test_missing_plugin_json_is_silently_skipped(tmp_path):
     d.mkdir()
     (d / "readme.txt").write_text("just a stray dir")
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     assert reg.get("not_a_plugin") is None
 
@@ -104,7 +103,7 @@ def test_malformed_json_is_isolated(tmp_path):
     d.mkdir()
     (d / "plugin.json").write_text("{not valid json", encoding="utf-8")
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("badjson")
     assert lp.state == "error"
@@ -118,7 +117,7 @@ def test_incompatible_api_version_never_imports_the_module(tmp_path):
     body = "raise RuntimeError('should never be imported')"
     _write_plugin(tmp_path, "futureplug", manifest, body)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("futureplug")
     assert lp.state == "incompatible"
@@ -130,7 +129,7 @@ def test_plugin_raising_at_import_is_isolated_and_others_still_load(tmp_path):
                   "raise ImportError('missing dependency')")
     _write_plugin(tmp_path, "shimplug", _SHIM_MANIFEST(), _SHIM_BODY)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     broken = reg.get("broken")
     assert broken.state == "error"
@@ -144,14 +143,14 @@ def test_plugin_raising_in_constructor_is_isolated(tmp_path):
         from bridge_plugins import ServicePlugin
 
         class MyService(ServicePlugin):
-            def __init__(self, args, printer_id):
+            def __init__(self, cfg, printer_id):
                 raise RuntimeError("bad config")
             def register_routes(self, router, bridge):
                 pass
     """
     _write_plugin(tmp_path, "svcplug", _SERVICE_MANIFEST(), body)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("svcplug")
     assert lp.state == "error"
@@ -162,7 +161,7 @@ def test_id_mismatch_with_directory_name_is_rejected(tmp_path):
     manifest = _SHIM_MANIFEST("declared_id")
     _write_plugin(tmp_path, "actual_dirname", manifest, _SHIM_BODY)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("actual_dirname")
     assert lp.state == "error"
@@ -180,7 +179,7 @@ def test_wrong_base_class_is_rejected(tmp_path):
     """
     _write_plugin(tmp_path, "shimplug", _SHIM_MANIFEST(), body)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("shimplug")
     assert lp.state == "error"
@@ -191,7 +190,7 @@ def test_disabled_plugin_is_never_imported(tmp_path):
     body = "raise RuntimeError('should never be imported')"
     _write_plugin(tmp_path, "shimplug", _SHIM_MANIFEST(), body)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids={"shimplug"}, args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids={"shimplug"}, cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("shimplug")
     assert lp.state == "disabled"
@@ -216,7 +215,7 @@ def test_user_root_overrides_bundled_root_on_same_id(tmp_path):
 
     reg = PluginRegistry.discover(
         [("bundled", bundled_root), ("user", user_root)],
-        disabled_ids=set(), args=_args(),
+        disabled_ids=set(), cfg_path=_cfg_path(tmp_path),
     )
 
     lp = reg.get("shimplug")
@@ -229,7 +228,7 @@ def test_missing_required_manifest_key_is_rejected(tmp_path):
     del manifest["entry"]
     _write_plugin(tmp_path, "shimplug", manifest, _SHIM_BODY)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("shimplug")
     assert lp.state == "error"
@@ -239,7 +238,7 @@ def test_missing_required_manifest_key_is_rejected(tmp_path):
 def test_missing_init_py_is_isolated(tmp_path):
     _write_plugin(tmp_path, "shimplug", _SHIM_MANIFEST(), _SHIM_BODY, write_init=False)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     lp = reg.get("shimplug")
     # Missing __init__.py still works with our synthetic-namespace import
@@ -266,7 +265,7 @@ def test_two_plugins_with_same_module_filename_do_not_collide(tmp_path):
     _write_plugin(tmp_path, "plugin_a", _SHIM_MANIFEST("plugin_a"), body_a)
     _write_plugin(tmp_path, "plugin_b", _SHIM_MANIFEST("plugin_b"), body_b)
 
-    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), args=_args())
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     a = reg.get("plugin_a")
     b = reg.get("plugin_b")

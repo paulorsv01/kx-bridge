@@ -1,10 +1,9 @@
-"""Regression: the generic schema-driven settings_schema()/apply_settings()
-must write byte-identical config.ini sections/keys to what the hand-written
-Spoolman/KXGauge code wrote before the bridge_plugin_schema.py refactor.
-
-Production users' config.ini files must survive this refactor untouched -
-same section names, same option names, same value formatting.
-"""
+"""Regression: settings POSTs must land in the plugin's own [plugin:<id>]
+config.ini section (bridge_plugin_config.PluginConfig), the section every
+plugin - bundled or third-party - now shares uniformly. Bundled plugins'
+pre-v2 [spoolman]/[kxgauge] sections stay in place as a read fallback (see
+PluginConfig's legacy_section - test_plugin_config.py covers that migration
+in isolation) but are never written to again."""
 import pathlib
 import tempfile
 
@@ -12,7 +11,7 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_settings_post_writes_spoolman_and_kxgauge_sections(client):
+async def test_settings_post_writes_plugin_namespaced_sections(client):
     c, bridge = client
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -34,22 +33,20 @@ async def test_settings_post_writes_spoolman_and_kxgauge_sections(client):
 
         content = config_path.read_text(encoding="utf-8")
 
-    # Spoolman section: exact option names as the pre-refactor hand-written code.
-    assert "[spoolman]" in content
+    # Spoolman: [plugin:spoolman], not the old [spoolman].
+    assert "[plugin:spoolman]" in content
     assert "server = http://spoolman.local:7912" in content
     assert "sync_rate = 45" in content
     assert "purge_to_new_slot = 1" in content
 
-    # KXGauge section.
-    assert "[kxgauge]" in content
+    # KXGauge: [plugin:kxgauge], not the old [kxgauge]/[kxgauge_mapping] split -
+    # the mapping now lives as map_<state> options in the same section.
+    assert "[plugin:kxgauge]" in content
     assert "url = http://kxgauge.local" in content
     assert "enabled = 1" in content
     assert "heat_peak = 220.0" in content
-
-    # KXGauge mapping section - one option per state.
-    assert "[kxgauge_mapping]" in content
-    assert "printing = happy" in content
-    assert "error = furious" in content
+    assert "map_printing = happy" in content
+    assert "map_error = furious" in content
 
 
 @pytest.mark.asyncio

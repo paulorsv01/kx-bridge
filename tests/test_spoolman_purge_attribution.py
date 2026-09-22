@@ -16,7 +16,11 @@ def _configure(bridge, slot_spools, loaded_slot, purge_to_new_slot=0):
     plugin.last_usage = 0.0
     bridge._ams_loaded_slot = loaded_slot
     bridge._state["print_state"] = "printing"
-    bridge._args.spoolman_purge_to_new_slot = purge_to_new_slot
+    # attribute_tick() reads self.cfg.spoolman_purge_to_new_slot (PluginConfig),
+    # not an args attribute - poke the already-resolved value map directly
+    # rather than going through a config.ini roundtrip for a unit test that's
+    # only exercising the attribution branch logic.
+    plugin.cfg._values["spoolman_purge_to_new_slot"] = purge_to_new_slot
     return plugin
 
 

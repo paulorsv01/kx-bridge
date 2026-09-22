@@ -121,11 +121,18 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         print/report callback)."""
         self._plugins.dispatch("on_state_change", self, kobra_state)
 
-    def __init__(self, client: KobraXClient, args=None, store=None, printer_id: str = "1", all_bridges=None):
+    def __init__(self, client: KobraXClient, args=None, store=None, printer_id: str = "1",
+                 all_bridges=None, cfg_path=None):
         self.client = client
         self._args = args
         self._printer_id = printer_id
         self._all_bridges = all_bridges if all_bridges is not None else {}
+        # Plugin discovery (below) needs config.ini's path before the rest of
+        # __init__ runs, and tests must be able to point that at a sandbox
+        # file instead of the real config/config.ini - self._find_config_path()
+        # (bridge_endpoints.py) is only patchable on an existing instance, too
+        # late for that first use, so a constructor override exists too.
+        self._cfg_path_override = cfg_path
         self.ws_clients: set[web.WebSocketResponse] = set()
         # In-memory KV store for Moonraker /server/database/item (moonraker-obico,
         # mainsail presets etc.). Not persistent - does not survive a restart.
@@ -242,10 +249,34 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         # (bridge_plugin_loader.PluginRegistry), which isolates a raising
         # plugin from crashing the poll loop / an MQTT callback, and a
         # broken/incompatible plugin from preventing boot entirely.
+        #
+        # Settings values come from config.ini via PluginConfig, never from
+        # `args` - discover() needs this printer's own [printer_N] section
+        # (for per-printer field overrides, e.g. a second printer's own
+        # KXGauge URL) looked up fresh here rather than threaded through
+        # _build_per_printer_args, so a third-party plugin's fields work the
+        # same way without the core needing to know their names. Always {}
+        # in single-printer mode / tests (no [printer_N] sections exist) -
+        # config_loader.list_printers() reads the real config.ini path, not
+        # _cfg_path_override, but an empty result there is the correct
+        # single-printer behavior anyway.
+        import config_loader as _cl
+        try:
+            _printer_dict = next(
+                (p for p in _cl.list_printers() if str(p.get("id")) == str(printer_id)), {}
+            )
+        except Exception:
+            _printer_dict = {}
+        # self._find_config_path() (bridge_endpoints.py), not config_loader's
+        # module-level find_config_path() directly - the former is what
+        # tests override to sandbox config.ini writes; calling the module
+        # function here would silently bypass that and touch the real
+        # config/config.ini on disk during a settings-POST test.
         self._plugins = PluginRegistry.discover(
             _plugin_search_roots(args),
             disabled_ids=_disabled_plugin_ids(),
-            args=args, printer_id=printer_id,
+            cfg_path=self._find_config_path(), printer_id=printer_id,
+            printer_dict=_printer_dict,
         )
         self._service_plugins = self._plugins.active_services()
         self._shim_plugins = self._plugins.active_shims()
@@ -1126,9 +1157,12 @@ def _build_per_printer_args(base_args, p: dict):
     a.power_off_url    = p.get("power_off_url")    or getattr(base_args, "power_off_url", "")    or ""
     a.power_status_url = p.get("power_status_url") or getattr(base_args, "power_status_url", "") or ""
     a.power_status_inverted = int(p.get("power_status_inverted") or getattr(base_args, "power_status_inverted", 0) or 0)
-    a.kxgauge_url       = p.get("kxgauge_url")       or getattr(base_args, "kxgauge_url", "")       or ""
-    a.kxgauge_enabled   = p.get("kxgauge_enabled")   or getattr(base_args, "kxgauge_enabled", 0)    or 0
-    a.kxgauge_heat_peak = p.get("kxgauge_heat_peak") or getattr(base_args, "kxgauge_heat_peak", 250) or 250
+    # Plugin settings (spoolman_*, kxgauge_*, ...) are NOT copied here - they
+    # never touch argparse. PluginRegistry.discover() takes the raw [printer_N]
+    # dict directly and matches its keys against each plugin's declared
+    # settings_fields() keys itself (bridge_plugin_loader._import_and_instantiate),
+    # so this function never needs to know plugin field names - replaces the
+    # old hand-written a.kxgauge_* lines.
     return a
 
 

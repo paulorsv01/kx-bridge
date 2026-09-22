@@ -27,13 +27,13 @@ log = logging.getLogger("bridge")
 class SpoolmanPlugin(ServicePlugin):
     name = "spoolman"
 
-    def __init__(self, args, printer_id: str = "1"):
-        self._args = args
+    def __init__(self, cfg, printer_id: str = "1"):
+        self.cfg = cfg
         self._printer_id = printer_id
 
-        sm_url = (getattr(args, "spoolman_server", "") or "").strip()
+        sm_url = (cfg.spoolman_server or "").strip()
         self.client: SpoolmanClient | None = (
-            SpoolmanClient(sm_url, getattr(args, "spoolman_sync_rate", 0))
+            SpoolmanClient(sm_url, cfg.spoolman_sync_rate)
             if sm_url else None
         )
 
@@ -152,7 +152,7 @@ class SpoolmanPlugin(ServicePlugin):
             return
         activity = activity_map.get(loaded)
         if activity:
-            purge_to_new = bool(getattr(self._args, "spoolman_purge_to_new_slot", 0))
+            purge_to_new = bool(self.cfg.spoolman_purge_to_new_slot)
             if not purge_to_new or activity != "loading":
                 return
         self.slot_usage[loaded] = self.slot_usage.get(loaded, 0.0) + delta
@@ -211,18 +211,24 @@ class SpoolmanPlugin(ServicePlugin):
 
     # ── settings integration ─────────────────────────────────────────────────
 
-    def settings_fields(self) -> list[dict]:
+    @classmethod
+    def settings_fields(cls) -> list[dict]:
+        # legacy_section/legacy_option let PluginConfig keep reading an
+        # existing installation's [spoolman] section (and, through it,
+        # SPOOLMAN_SERVER/etc. env/CLI values already migrated there by
+        # config_loader) until the one-time migration copies it into
+        # [plugin:spoolman] - see bridge_plugin_config.py.
         return [
             {"key": "spoolman_server", "option": "server", "type": "url",
+             "legacy_section": "spoolman", "legacy_option": "server",
              "label_key": "lbl_spoolman_url", "default": ""},
             {"key": "spoolman_sync_rate", "option": "sync_rate", "type": "int",
+             "legacy_section": "spoolman", "legacy_option": "sync_rate",
              "label_key": "lbl_spoolman_sync_rate", "default": 30, "min": 0, "max": 3600},
             {"key": "spoolman_purge_to_new_slot", "option": "purge_to_new_slot", "type": "bool",
+             "legacy_section": "spoolman", "legacy_option": "purge_to_new_slot",
              "label_key": "settings_spoolman_purge_to_new_slot", "default": 0},
         ]
-
-    def config_sections(self) -> list[str]:
-        return ["spoolman"]
 
     def settings_widgets(self) -> list[dict]:
         # All UI lives in plugins/spoolman/widgets/ now, dispatched by the

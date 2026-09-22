@@ -1,6 +1,6 @@
 {
   "id": "mqtt_debug",
-  "api_version": 1,
+  "api_version": 2,
   "name": "MQTT Debug Console",
   "version": "1.0.0",
   "author": "KX-Bridge contributors",
@@ -8,6 +8,5 @@
   "icon": "📡",
   "kind": "service",
   "entry": "plugin:MqttDebugPlugin",
-  "bundled": true,
-  "config_sections": []
+  "bundled": true
 }
