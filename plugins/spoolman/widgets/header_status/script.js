@@ -1,5 +1,12 @@
 (function(){
   plugin.registerSlot('header', 'header_status', function(ctx){
+    // The "header" region slot only gives us an empty container - unlike
+    // the old per-card settings path, it never injects widget.json/html
+    // for us, so we build the markup here instead of relying on
+    // template.html (which is dead for this slot type).
+    ctx.container.innerHTML = '<span class="kx-sm-header" style="display:none;font-size:11px;color:var(--txt2);align-items:center;gap:4px">'
+      + '🧵 <span class="kx-sm-header-dot">●</span>'
+      + '</span>';
     var wrap = ctx.container.querySelector('.kx-sm-header');
     var dot = ctx.container.querySelector('.kx-sm-header-dot');
 

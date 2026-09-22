@@ -8,6 +8,9 @@
   "lbl_spoolman_no_loaded_slots": "No loaded slots.",
   "lbl_spoolman_slot_n": "Slot {n}",
   "lbl_spoolman_url": "Server URL",
+  "lbl_spoolman_test_connection": "Test connection",
+  "lbl_spoolman_test_ok": "Connection successful",
+  "lbl_spoolman_test_fail": "Connection failed",
   "lbl_spoolman_sync_rate": "Sync rate (s, 0=end of print)",
   "settings_spoolman_purge_to_new_slot": "Attribute purge material to the new spool"
 }

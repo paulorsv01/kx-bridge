@@ -243,6 +243,7 @@ class SpoolmanPlugin(ServicePlugin):
         router.add_get("/kx/spoolman/status", lambda req: self.handle_status(bridge, req))
         router.add_get("/kx/spoolman/spools", lambda req: self.handle_spools(bridge, req))
         router.add_post("/kx/spoolman/active-spool", lambda req: self.handle_set_active(bridge, req))
+        router.add_post("/kx/spoolman/test-connection", lambda req: self.handle_test_connection(bridge, req))
 
     async def handle_status(self, bridge, request):
         """GET /kx/spoolman/status"""
@@ -266,6 +267,27 @@ class SpoolmanPlugin(ServicePlugin):
         except Exception as e:
             log.warning(f"Spoolman: list_spools failed: {e}")
             return bridge._json_cors({"error": str(e)}, status=502)
+
+    async def handle_test_connection(self, bridge, request):
+        """POST /kx/spoolman/test-connection — {"server": "http://host:port"}
+
+        Ad-hoc health check against a URL from the (unsaved) settings form,
+        not the currently configured self.client - so the "Test connection"
+        button works before the user hits "Save & Restart"."""
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        server_url = (body.get("server") or "").strip()
+        if not server_url:
+            return bridge._json_cors({"ok": False, "error": "empty_url"}, status=400)
+        client = SpoolmanClient(server_url)
+        try:
+            ok = await asyncio.get_event_loop().run_in_executor(None, client.health_check)
+        except Exception as e:
+            log.warning(f"Spoolman: test-connection failed for {server_url}: {e}")
+            return bridge._json_cors({"ok": False, "error": str(e)})
+        return bridge._json_cors({"ok": ok})
 
     async def handle_set_active(self, bridge, request):
         """POST /kx/spoolman/active-spool

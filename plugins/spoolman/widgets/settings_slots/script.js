@@ -1,9 +1,17 @@
 (function(){
-  // Region slot ("settings"): the bridge creates one container per render
-  // (Settings -> Plugins page load), we fill it. Reads the runtime widget's
-  // shared cache instead of fetching again.
-  plugin.registerSlot('settings', 'settings_slots', function(ctx){
-    var el = ctx.container;
+  // This widget is rendered through _renderCustomPluginWidget's <script>-tag
+  // path (its markup lives in template.html, unlike the registerSlot-based
+  // widgets), which injects the script as a plain global <script> - it does
+  // NOT get the "plugin"/"KX" function parameters that _kxRunPluginScript's
+  // new Function(...) provides. Using the bare "plugin" identifier here
+  // throws "plugin is not defined" (a global pageerror the <script>-tag path
+  // can't route back through _kxSafeCall), which silently aborted this
+  // whole script before it ever reached renderStatus()/renderRows() - go
+  // through window.KX.plugin() instead, which works from any context.
+  if (!window.KXWidget || !window.KX) return;
+  (function(){
+    var plugin = window.KX.plugin('spoolman');
+    var el = window.KXWidget.container;
     var dot = el.querySelector('.kx-sm-dot');
     var lbl = el.querySelector('.kx-sm-status-lbl');
     var rows = el.querySelector('.kx-sm-rows');
@@ -11,6 +19,67 @@
     // Read via plugin.t() at render time, not once at script load - so a
     // language switch (which re-renders this slot) picks up the new text.
     saveBtn.textContent = plugin.t('lbl_spoolman_slot_save', 'Save assignment');
+
+    // "Test connection" button, injected next to the generic server-URL
+    // field (rendered separately by _renderPluginField as
+    // "s-plug-spoolman-spoolman_server" - see settings_fields() in
+    // plugin.py). This widget's own container sits right after that field
+    // in the same plugin card, so el.previousElementSibling is the field's
+    // .set-row on first render (not true after a re-render if other
+    // widgets get inserted between them, hence the closest-card lookup
+    // instead of relying on DOM order).
+    (function(){
+      var card = el.closest ? el.closest('.card') : null;
+      var urlInput = card ? card.querySelector('#s-plug-spoolman-spoolman_server') : null;
+      if (!urlInput) return;
+      // renderPluginsPage() builds every plugin card TWICE per page load -
+      // once off-screen to measure its height, once for real (app.js,
+      // renderPluginsPage: "measured.push(h)" pass, then the real grid-item
+      // pass) - both runs execute this script, each against its own
+      // urlInput/card instance, so a per-element dataset flag on urlInput
+      // never sees the other run's row. Drop any test row already present
+      // in THIS card before adding a fresh one, instead.
+      var old = card.querySelector('.kx-sm-test-row');
+      if (old) old.remove();
+      var testRow = document.createElement('div');
+      testRow.className = 'set-row kx-sm-test-row';
+      testRow.style.marginTop = '4px';
+      var testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.textContent = plugin.t('lbl_spoolman_test_connection', 'Test connection');
+      var testDot = document.createElement('span');
+      testDot.textContent = '●';
+      testDot.style.color = 'var(--txt2)';
+      testDot.style.marginLeft = '8px';
+      var testLbl = document.createElement('span');
+      testLbl.style.fontSize = '12px';
+      testLbl.style.color = 'var(--txt2)';
+      testLbl.style.marginLeft = '4px';
+      testBtn.onclick = function(){
+        var url = urlInput.value || '';
+        testDot.style.color = 'var(--txt2)';
+        testLbl.textContent = '…';
+        plugin.post('/kx/spoolman/test-connection', {server: url})
+          .then(function(r){return r.json();})
+          .then(function(d){
+            if (d.ok) {
+              testDot.style.color = 'var(--ok)';
+              testLbl.textContent = plugin.t('lbl_spoolman_test_ok', 'Connection successful');
+            } else {
+              testDot.style.color = 'var(--err)';
+              testLbl.textContent = plugin.t('lbl_spoolman_test_fail', 'Connection failed');
+            }
+          })
+          .catch(function(){
+            testDot.style.color = 'var(--err)';
+            testLbl.textContent = plugin.t('lbl_spoolman_test_fail', 'Connection failed');
+          });
+      };
+      testRow.appendChild(testBtn);
+      testRow.appendChild(testDot);
+      testRow.appendChild(testLbl);
+      urlInput.closest('.set-row').insertAdjacentElement('afterend', testRow);
+    })();
 
     function renderStatus(){
       var st = plugin.state.status;
@@ -66,7 +135,11 @@
       });
     };
 
+    plugin.on('spoolman:status-updated', function(){
+      renderStatus();
+      renderRows();
+    });
     renderStatus();
     renderRows();
-  });
+  })();
 })();

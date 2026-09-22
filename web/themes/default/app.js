@@ -310,7 +310,15 @@ var KX={
       },
       on:function(evt,fn){
         if(!_kxEventRegs[evt])_kxEventRegs[evt]=[];
-        _kxEventRegs[evt].push({pluginId:pluginId,widgetId:_kxCurrentScript,fn:fn});
+        // _kxCurrentScript is "pluginId:widgetId" (see _kxRunPluginScript) -
+        // strip the "pluginId:" prefix so this matches the plain widgetId
+        // _kxDropRegs compares against on a re-run. Storing the raw
+        // "pluginId:widgetId" string here left every re-run's handler stuck
+        // alongside all previous ones instead of replacing them (stale
+        // handlers kept firing against DOM nodes from earlier renders).
+        var wid=_kxCurrentScript&&_kxCurrentScript.indexOf(':')>=0
+          ?_kxCurrentScript.slice(_kxCurrentScript.indexOf(':')+1):_kxCurrentScript;
+        _kxEventRegs[evt].push({pluginId:pluginId,widgetId:wid,fn:fn});
         return function(){ h.off(evt,fn); };
       },
       off:function(evt,fn){
