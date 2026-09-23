@@ -1,17 +1,6 @@
 (function(){
-  // This widget is rendered through _renderCustomPluginWidget's <script>-tag
-  // path (its markup lives in template.html, unlike the registerSlot-based
-  // widgets), which injects the script as a plain global <script> - it does
-  // NOT get the "plugin"/"KX" function parameters that _kxRunPluginScript's
-  // new Function(...) provides. Using the bare "plugin" identifier here
-  // throws "plugin is not defined" (a global pageerror the <script>-tag path
-  // can't route back through _kxSafeCall), which silently aborted this
-  // whole script before it ever reached renderStatus()/renderRows() - go
-  // through window.KX.plugin() instead, which works from any context.
-  if (!window.KXWidget || !window.KX) return;
-  (function(){
-    var plugin = window.KX.plugin('spoolman');
-    var el = window.KXWidget.container;
+  plugin.registerSlot('settings', 'settings_slots', function(ctx){
+    var el = ctx.container;
     var dot = el.querySelector('.kx-sm-dot');
     var lbl = el.querySelector('.kx-sm-status-lbl');
     var rows = el.querySelector('.kx-sm-rows');
@@ -141,5 +130,5 @@
     });
     renderStatus();
     renderRows();
-  })();
+  });
 })();

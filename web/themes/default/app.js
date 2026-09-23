@@ -73,7 +73,7 @@ function _pluginFieldLabel(pluginId, field){
   return field.label_key?tr(field.label_key,field.label_key):field.key;
 }
 
-function _renderPluginField(card, pluginId, field, value){
+function _renderPluginField(card, pluginId, field, value, measureOnly){
   var row=document.createElement('div');
   row.className='set-row';
   if(field.type==='bool'){row.style.alignItems='center';row.style.gap='10px';}
@@ -138,7 +138,11 @@ function _renderPluginField(card, pluginId, field, value){
   }
   row.appendChild(input);
   card.appendChild(row);
-  _pluginFields.push({pluginId:pluginId,key:field.key,type:field.type,domId:domId});
+  // Only the real (second) pass's fields should be collectible by
+  // collectPluginFields() on save - the off-screen measuring pass renders
+  // the same field twice with the same domId, which would otherwise
+  // register it in _pluginFields twice too.
+  if(!measureOnly)_pluginFields.push({pluginId:pluginId,key:field.key,type:field.type,domId:domId});
 }
 
 // ══ KX plugin runtime ══════════════════════════════════════════════════════
@@ -169,7 +173,8 @@ var _kxUnloadRegs={};      // pluginId -> [fn]
 var _kxTimers={};          // pluginId -> [intervalId]
 var _kxFailures={};        // "pluginId:what" -> consecutive failure count
 var _kxPluginErrors={};    // pluginId -> last error message (shown in Settings)
-var _kxCurrentScript=null; // "pluginId:widgetId" while a plugin script runs
+var _kxCurrentScript=null;     // "pluginId:widgetId" while a plugin script runs
+var _kxCurrentScriptHtml=null; // that widget's template.html content, while it runs
 var KX_MAX_FAILURES=10;    // matches _MAX_CONSECUTIVE_HOOK_FAILURES
 
 // Every call into plugin code goes through here. Returns `fallback` when the
@@ -316,7 +321,14 @@ var KX={
         _kxSlotRegs[slot]=_kxSlotRegs[slot].filter(function(r){
           return !(r.pluginId===pluginId&&r.widgetId===widgetId);
         });
-        _kxSlotRegs[slot].push({pluginId:pluginId,widgetId:widgetId,fn:fn});
+        // html comes from _kxCurrentScriptHtml (set by _kxRunPluginScript
+        // right before running this widget's script, from its widget.json's
+        // template.html) - _renderRegionSlot writes it into ctx.container
+        // before calling fn, so a widget with a template never needs to
+        // build its own markup by hand, but one that only calls
+        // ctx.container.innerHTML=... itself still works identically (html
+        // is simply empty/unused then).
+        _kxSlotRegs[slot].push({pluginId:pluginId,widgetId:widgetId,fn:fn,html:_kxCurrentScriptHtml||''});
       },
       on:function(evt,fn){
         if(!_kxEventRegs[evt])_kxEventRegs[evt]=[];
@@ -359,13 +371,22 @@ var KX={
   // ── bridge-internal (underscore-prefixed; not part of the plugin API) ──
 
   // Region slots: bridge owns a container per plugin, plugin fills it.
-  _renderRegionSlot:function(slot,host,ctx){
+  // `only` (optional {pluginId,widgetId}) restricts rendering to exactly
+  // that one registration instead of every widget registered for `slot` -
+  // used for the "settings" slot, where each plugin's own management card
+  // needs only its own widget, not every plugin's, unlike "header" (one
+  // shared host, every plugin's header widget side by side).
+  _renderRegionSlot:function(slot,host,ctx,only){
     var regs=_kxSlotRegs[slot]||[];
+    if(only){
+      regs=regs.filter(function(r){return r.pluginId===only.pluginId&&r.widgetId===only.widgetId;});
+    }
     regs.forEach(function(r){
       var box=document.createElement('div');
       box.className='kx-plugin-slot';
       box.setAttribute('data-plugin',r.pluginId);
       box.setAttribute('data-widget',r.widgetId);
+      if(r.html)box.innerHTML=r.html;
       host.appendChild(box);
       var c={};
       for(var k in ctx){if(ctx.hasOwnProperty(k))c[k]=ctx[k];}
@@ -427,17 +448,25 @@ window.KX=KX;
 // <script> element rethrows globally instead, so we could not isolate it.
 // (No external <script src>: OrcaSlicer's webview ignores those, which is
 // why handle_index inlines everything - see bridge_endpoints.py.)
-function _kxRunPluginScript(pluginId,widgetId,js){
+//
+// This is the ONLY execution path for plugin widget scripts (the old
+// <script>-tag-injection path, _renderCustomPluginWidget, is gone as of
+// the plugin API v2 frontend unification - a widget with a `plugin`-using
+// script used to throw "plugin is not defined" there, silently, because
+// that path never passed a `plugin` argument at all).
+function _kxRunPluginScript(pluginId,widgetId,js,html){
   _kxCurrentScript=pluginId+':'+widgetId;
+  _kxCurrentScriptHtml=html||'';
   _kxDropRegs(pluginId,widgetId);   // re-run replaces prior registrations
   try{
-    var fn=new Function('KX','plugin','KXWidget',js);
+    var fn=new Function('KX','plugin',js);
     var handle=KX.plugin(pluginId);
-    fn(KX,handle,window.KXWidget||null);
+    fn(KX,handle);
   }catch(e){
     KX._pluginError(pluginId,widgetId,e);
   }
   _kxCurrentScript=null;
+  _kxCurrentScriptHtml=null;
 }
 
 // Bridge-shipped custom widgets, dispatched by id declared in a plugin's
@@ -476,7 +505,13 @@ var PLUGIN_WIDGETS={
   }
 };
 
-function _renderPluginCard(plugin){
+// `measureOnly` (used by renderPluginsPage's off-screen height-measuring
+// pass) skips every side-effecting call - registerSlot callbacks (which may
+// fetch, start timers, register event handlers), and _pluginFields.push -
+// and renders a same-sized placeholder instead, so the height measurement
+// never doubles up a widget's network calls/subscriptions. Real content
+// only ever renders once, in the actual (second) pass.
+function _renderPluginCard(plugin, measureOnly){
   var card=document.createElement('div');
   card.className='card';
   card.style.marginTop='8px';
@@ -487,18 +522,65 @@ function _renderPluginCard(plugin){
   card.appendChild(title);
 
   (plugin.fields||[]).forEach(function(field){
-    _renderPluginField(card, plugin.id, field, (plugin.values||{})[field.key]);
+    _renderPluginField(card, plugin.id, field, (plugin.values||{})[field.key], measureOnly);
   });
   (plugin.widgets||[]).forEach(function(w){
     if(w.type==='custom'){
       // Widgets targeting a different region (ams-slot/print-dialog/header)
-      // don't get a card here. A handler-only widget (registers a lifecycle
-      // event, no UI) has neither html nor a non-settings slot - skip it too,
-      // so it doesn't leave an empty card.
+      // don't get a card here.
       var slot=w.slot||'settings';
       if(slot!=='settings')return;
-      if(!w.html)return;   // handler-only widget (event/hook, no UI) - nothing to show here
-      _renderCustomPluginWidget(card, plugin, w, 'settings');
+      if(w.error){
+        var errNote=document.createElement('div');
+        errNote.style.fontSize='11px';errNote.style.color='var(--err)';
+        errNote.textContent='Widget "'+(w.id||'?')+'" konnte nicht geladen werden: '+w.error;
+        card.appendChild(errNote);
+        return;
+      }
+      // A widget with markup (as opposed to a pure event/hook handler) can
+      // be opted into the main dashboard too - the checkbox lives on the
+      // settings card, the dashboard card itself stays plain (icon+content
+      // only, no settings control) - see _dashBuildPluginWidgetCards().
+      if(w.html){
+        var dashRow=document.createElement('div');
+        dashRow.style.display='flex';dashRow.style.alignItems='center';dashRow.style.gap='6px';
+        dashRow.style.fontSize='11px';dashRow.style.color='var(--txt2)';dashRow.style.marginBottom='6px';
+        var dashCb=document.createElement('input');
+        dashCb.type='checkbox';
+        dashCb.checked=!!_dashPluginWidgetsEnabled()[_dashPluginWidgetKey(plugin.id,w.id)];
+        dashCb.onchange=function(){
+          _dashSetPluginWidgetEnabled(plugin.id, w.id, dashCb.checked);
+        };
+        var dashLbl=document.createElement('label');
+        dashLbl.textContent=(window.T&&T.plugins_widget_show_on_dashboard)||'Auf Dashboard anzeigen';
+        dashRow.appendChild(dashCb);dashRow.appendChild(dashLbl);
+        card.appendChild(dashRow);
+      }
+      if(measureOnly){
+        // Placeholder of roughly the same footprint as the real widget.html
+        // markup, without running registerSlot's callback (no fetch/timer/
+        // event-subscription side effects during measurement).
+        var ph=document.createElement('div');
+        ph.innerHTML=w.html||'';
+        card.appendChild(ph);
+        return;
+      }
+      // A handler-only widget (registers a lifecycle event, no UI) never
+      // calls registerSlot('settings',...) at all - _renderRegionSlot's
+      // `only` filter then simply finds nothing to render, no empty box
+      // left behind. (Widgets ARE guaranteed already registered here: the
+      // runtime load that calls _kxRunPluginScript for every widget always
+      // finishes - langPromises are awaited - before renderPluginsPage,
+      // which builds this card, ever runs; see loadPluginsPage().)
+      //
+      // Attach directly to `card` (already attached to the real DOM tree
+      // by the time this runs, both on the off-screen measuring pass and
+      // the real pass) BEFORE calling _renderRegionSlot, not to a detached
+      // scratch element that gets appended afterwards - a widget callback
+      // that does el.closest('.card') to reach a sibling field (Spoolman's
+      // settings_slots does, for its "Test connection" button) needs the
+      // container to already be part of the card's DOM tree while it runs.
+      KX._renderRegionSlot('settings', card, {}, {pluginId:plugin.id, widgetId:w.id});
       return;
     }
     var fn=PLUGIN_WIDGETS[w.type];
@@ -514,12 +596,12 @@ function _renderPluginCard(plugin){
 }
 
 // ── Plugin-provided custom widgets (own HTML/JS, no sandboxing) ────────────
-// The plugin's widget.js runs inline in the main document - full DOM/fetch
-// access, same trust model as the Python plugin code itself (filesystem
-// access = trust; there is no upload path, only local installation). It
-// gets a small, documented runtime object (window.KXWidget) instead of
-// reaching into internal app.js state directly, purely for convenience -
-// this is not a security boundary.
+// A plugin's widget.js always runs through _kxRunPluginScript (registerSlot)
+// now - there is no separate <script>-tag-injection path any more. Full
+// DOM/fetch access, same trust model as the Python plugin code itself
+// (filesystem access = trust; there is no upload path, only local
+// installation) - this was never a security boundary, only a convenience
+// API surface (KX.plugin(id) / ctx.container).
 // Which plugin widgets the user opted into showing on the main dashboard,
 // in addition to their normal spot on the Settings -> Plugins page - a
 // simple {"pluginId:widgetId": true} map, browser-local like the dashboard
@@ -534,69 +616,6 @@ function _dashSetPluginWidgetEnabled(pluginId, widgetId, enabled){
   var key=_dashPluginWidgetKey(pluginId, widgetId);
   if(enabled)m[key]=true; else delete m[key];
   localStorage.setItem(DASH_PLUGIN_WIDGETS_KEY,JSON.stringify(m));
-}
-
-function _renderCustomPluginWidget(card, plugin, w, context){
-  if(w.error){
-    var errNote=document.createElement('div');
-    errNote.style.fontSize='11px';errNote.style.color='var(--err)';
-    errNote.textContent='Widget "'+(w.id||'?')+'" konnte nicht geladen werden: '+w.error;
-    card.appendChild(errNote);
-    return;
-  }
-  // The "show on dashboard" toggle is a settings-page concern - a widget on
-  // the dashboard itself should look exactly like any other dashboard card
-  // (icon + content, nothing else), not carry its own settings control.
-  if(context==='settings'){
-    var dashRow=document.createElement('div');
-    dashRow.style.display='flex';dashRow.style.alignItems='center';dashRow.style.gap='6px';
-    dashRow.style.fontSize='11px';dashRow.style.color='var(--txt2)';dashRow.style.marginBottom='6px';
-    var dashCb=document.createElement('input');
-    dashCb.type='checkbox';
-    dashCb.checked=!!_dashPluginWidgetsEnabled()[_dashPluginWidgetKey(plugin.id,w.id)];
-    dashCb.onchange=function(){
-      _dashSetPluginWidgetEnabled(plugin.id, w.id, dashCb.checked);
-    };
-    var dashLbl=document.createElement('label');
-    dashLbl.textContent=(window.T&&T.plugins_widget_show_on_dashboard)||'Auf Dashboard anzeigen';
-    dashRow.appendChild(dashCb);dashRow.appendChild(dashLbl);
-    card.appendChild(dashRow);
-  }
-
-  var container=document.createElement('div');
-  container.className='kx-plugin-widget';
-  container.dataset.widgetId=w.id||'';
-  if(w.html)container.innerHTML=w.html;
-  card.appendChild(container);
-  if(!w.js)return;
-
-  // window.KXWidget is set right before running this widget's script and
-  // read by it synchronously at the top level - fine since script
-  // execution below is synchronous too. A widget needing it later (inside
-  // a callback) should capture it into a local var at the top of its file.
-  window.KXWidget={
-    container:container,
-    pluginId:plugin.id,
-    values:plugin.values||{},
-    apiUrl:_apiUrl,
-    fetchJSON:function(path, opts){
-      return fetch(_apiUrl(path), opts).then(function(r){return r.json();});
-    },
-    saveField:function(key, value){
-      var body={};body[key]=value;
-      return post('/api/settings', body);
-    },
-  };
-  // Note: a <script> injected via appendChild executes synchronously at
-  // that point, but an exception it throws surfaces as an uncaught global
-  // error, not here - try/catch around appendChild only guards DOM
-  // manipulation itself, not the widget script's own runtime errors. A
-  // widget that misbehaves should be visible in the browser console like
-  // any other page script; there is no framework-level error boundary
-  // for it (consistent with "no sandboxing" - see plan).
-  var script=document.createElement('script');
-  script.textContent=w.js;
-  container.appendChild(script);
 }
 
 function collectPluginFields(body){
@@ -621,8 +640,11 @@ function collectPluginFields(body){
 // Loads every enabled plugin's slot-based widget JS once, at page start -
 // independent of whether any card is rendered. A plugin contributing an
 // ams-slot fragment or a print:before-start handler has to be live even if
-// the user never opens Settings. Legacy widgets (no "slot" in widget.json)
-// keep the old execute-on-render path in _renderCustomPluginWidget.
+// the user never opens Settings. Every custom widget (settings included)
+// registers itself here via registerSlot() - there is no other path any
+// more; the actual DOM only shows up later when the owning slot is
+// rendered (header/print-dialog immediately below, "settings" per-card in
+// _renderPluginCard, "ams-slot" per poll via _renderFragmentSlot).
 var _kxRuntimeLoaded=false;
 function _kxLoadPluginRuntimes(plugins){
   var seen={};
@@ -645,7 +667,7 @@ function _kxLoadPluginRuntimes(plugins){
       if(p.state!=='ok')return;
       (p.widgets||[]).forEach(function(w){
         if(w.type!=='custom'||w.error||!w.js||!w.slot)return;
-        _kxRunPluginScript(p.id,w.id,w.js);
+        _kxRunPluginScript(p.id,w.id,w.js,w.html);
       });
     });
     // Header slot is mounted once per runtime load; its content is then
@@ -668,8 +690,14 @@ function _kxLoadPluginRuntimes(plugins){
 
 function _kxRefreshPlugins(){
   return fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
-    _kxLoadPluginRuntimes(d.plugins||[]);
-    return d.plugins||[];
+    // Wait for _kxLoadPluginRuntimes' own promise (langPromises + the
+    // registerSlot calls) before resolving - a caller that then renders a
+    // "settings" widget (e.g. _dashBuildPluginWidgetCards) needs every
+    // widget script to have actually run and registered itself first, not
+    // just the raw /kx/plugins list to be in hand.
+    return Promise.resolve(_kxLoadPluginRuntimes(d.plugins||[])).then(function(){
+      return d.plugins||[];
+    });
   }).catch(function(){return [];});
 }
 
@@ -687,7 +715,7 @@ function loadPluginsPage(){
 // One GridStack item per plugin - the enable/disable row and (when active)
 // the plugin's own settings card are stacked inside a single card so the
 // whole plugin can be dragged/resized as one unit in edit mode.
-function _renderPluginManageCard(p){
+function _renderPluginManageCard(p, measureOnly){
   var stateColor={ok:'var(--ok)',disabled:'var(--txt2)',error:'var(--err)',incompatible:'var(--warn, orange)'};
   var outer=document.createElement('div');
 
@@ -733,7 +761,7 @@ function _renderPluginManageCard(p){
   outer.appendChild(row);
 
   if(p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length))){
-    outer.appendChild(_renderPluginCard(p));
+    outer.appendChild(_renderPluginCard(p, measureOnly));
   }
   return outer;
 }
@@ -755,12 +783,15 @@ function renderPluginsPage(plugins){
   // a fixed height-per-card guess left far too much empty space under
   // short cards (e.g. Obico's single info line) and too little under long
   // ones. Rounding up to whole grid cells is what GridStack itself expects.
+  // measureOnly=true: placeholder markup only, no registerSlot callbacks/
+  // network calls/field collection - those must fire exactly once, in the
+  // real pass below, not twice just because height has to be measured.
   var measured=[];
   plugins.forEach(function(p){
     var content=document.createElement('div');
     content.className='grid-stack-item-content';
     content.style.position='absolute';content.style.visibility='hidden';content.style.width='800px';content.style.height='auto';
-    content.appendChild(_renderPluginManageCard(p));
+    content.appendChild(_renderPluginManageCard(p, true));
     grid.appendChild(content);
     var px=content.scrollHeight;
     grid.removeChild(content);
@@ -2893,8 +2924,8 @@ function _dashSaveState(){
 }
 
 // Builds one .card[data-card="plugin:<id>:<widgetId>"] per plugin widget the
-// user opted into (via the checkbox in _renderCustomPluginWidget), and
-// registers its key in _dashPluginCardKeys - all BEFORE _dashWrapCards()/
+// user opted into (via the "show on dashboard" checkbox in _renderPluginCard),
+// and registers its key in _dashPluginCardKeys - all BEFORE _dashWrapCards()/
 // GridStack.init() runs, same requirement as the plugins-page fix (GridStack
 // grabs default 1x1 sizing for anything not already gs-x/y/w/h-tagged when
 // it scans the DOM). Existing plugin-widget dashboard cards are removed and
@@ -2947,7 +2978,10 @@ function _dashBuildPluginWidgetCards(plugins){
       title.innerHTML='<span>'+(p.icon||'🧩')+'</span> <span></span>';
       title.querySelector('span:last-child').textContent=w.title||p.name||p.id;
       card.appendChild(title);
-      _renderCustomPluginWidget(card,p,w,'dashboard');
+      // Same reasoning as _renderPluginCard: attach directly to `card`, not
+      // a detached scratch host appended afterwards - a widget callback
+      // walking up via el.closest() needs its real container in place.
+      KX._renderRegionSlot('settings', card, {}, {pluginId:p.id, widgetId:w.id});
       grid.appendChild(card);
       _dashPluginCardKeys.push(key);
     });
@@ -2955,10 +2989,14 @@ function _dashBuildPluginWidgetCards(plugins){
 }
 
 function _dashReloadPluginWidgets(){
-  fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+  // _kxRefreshPlugins(), not a raw fetch - it also awaits every widget
+  // script's registerSlot() calls, which _dashBuildPluginWidgetCards below
+  // depends on (it renders via _renderRegionSlot, which finds nothing to
+  // render for a "settings" widget that hasn't registered itself yet).
+  _kxRefreshPlugins().then(function(plugins){
     var wasEditing=_dashEditing;
     _dashRemovePluginWidgetCards();
-    _dashBuildPluginWidgetCards(d.plugins||[]);
+    _dashBuildPluginWidgetCards(plugins||[]);
     initDashGrid();
     if(wasEditing){_dashEditing=false;toggleDashEdit();}
   }).catch(function(){});
@@ -3189,8 +3227,11 @@ function applyDashPreset(name){
 // opted in via localStorage) must be built before initDashGrid() runs, so
 // GridStack sees their gs-w/gs-h at scan time instead of defaulting to 1x1.
 if(Object.keys(_dashPluginWidgetsEnabled()).length){
-  fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
-    _dashBuildPluginWidgetCards(d.plugins||[]);
+  // _kxRefreshPlugins() (not a raw fetch) - see _dashReloadPluginWidgets for
+  // why: _dashBuildPluginWidgetCards needs every widget script's
+  // registerSlot() call to have already run.
+  _kxRefreshPlugins().then(function(plugins){
+    _dashBuildPluginWidgetCards(plugins||[]);
   }).catch(function(){}).then(initDashGrid);
 }else{
   initDashGrid();
