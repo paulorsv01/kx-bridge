@@ -19,6 +19,8 @@ due only after a real sync_rate interval has passed.
 """
 import time
 
+from bridge_plugin_api import BridgeContext
+
 
 def _configure(bridge, slot_spools):
     plugin = bridge._spoolman_plugin
@@ -33,7 +35,7 @@ async def test_unreported_reports_nothing_for_multiple_slots_without_attribution
     _configure(bridge, {0: 11, 1: 15, 2: 17, 3: 23})
     bridge._state["supplies_usage"] = 4369
 
-    result = bridge._spoolman_plugin.unreported(bridge)
+    result = bridge._spoolman_plugin.unreported(BridgeContext(bridge, "spoolman"))
 
     assert result == {}
 
@@ -43,7 +45,7 @@ async def test_unreported_credits_the_single_slot_without_attribution(client):
     _configure(bridge, {0: 42})
     bridge._state["supplies_usage"] = 500
 
-    result = bridge._spoolman_plugin.unreported(bridge)
+    result = bridge._spoolman_plugin.unreported(BridgeContext(bridge, "spoolman"))
 
     assert result == {0: 500}
 
@@ -54,7 +56,7 @@ async def test_unreported_single_slot_subtracts_already_reported(client):
     plugin.slot_reported = {0: 200.0}
     bridge._state["supplies_usage"] = 500
 
-    result = bridge._spoolman_plugin.unreported(bridge)
+    result = bridge._spoolman_plugin.unreported(BridgeContext(bridge, "spoolman"))
 
     assert result == {0: 300.0}
 
@@ -65,7 +67,7 @@ async def test_unreported_uses_real_attribution_once_available(client):
     plugin.slot_usage = {0: 120.0}
     bridge._state["supplies_usage"] = 120
 
-    result = bridge._spoolman_plugin.unreported(bridge)
+    result = bridge._spoolman_plugin.unreported(BridgeContext(bridge, "spoolman"))
 
     # Only the slot that was actually attributed usage gets a nonzero report;
     # the untouched slot must not receive any share of it.

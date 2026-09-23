@@ -47,13 +47,10 @@ class MqttDebugPlugin(ServicePlugin):
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
-    def on_boot(self, bridge) -> None:
-        client = bridge.client
-        # Chain onto any existing wildcard callback instead of clobbering it -
-        # callbacks["*"] is a single slot, and the CLI --monitor mode (or a
-        # future plugin) may already occupy it.
-        previous = client.callbacks.get("*")
-
+    def on_boot(self, ctx) -> None:
+        # ctx.mqtt.subscribe() chains onto any existing wildcard callback for
+        # us (loader-owned, see bridge_plugin_api._MqttView) - no more manual
+        # client.callbacks["*"] juggling here.
         def _on_raw(topic: str, payload: dict):
             self._log.append({
                 "ts": time.time(),
@@ -61,13 +58,7 @@ class MqttDebugPlugin(ServicePlugin):
                 "topic": topic,
                 "payload": payload,
             })
-            if previous is not None:
-                try:
-                    previous(topic, payload)
-                except Exception as e:
-                    log.error("mqtt_debug: chained wildcard callback error: %s", e)
-
-        client.callbacks["*"] = _on_raw
+        ctx.mqtt.subscribe(_on_raw)
 
     # ── settings integration ─────────────────────────────────────────────────
 
@@ -81,11 +72,11 @@ class MqttDebugPlugin(ServicePlugin):
 
     # ── routes ───────────────────────────────────────────────────────────────
 
-    def register_routes(self, router, bridge) -> None:
+    def register_routes(self, router, ctx) -> None:
         router.add_get("/kx/mqtt-debug/console", self.handle_console)
-        router.add_get("/kx/mqtt-debug/log", lambda req: self.handle_log(bridge, req))
-        router.add_post("/kx/mqtt-debug/log/clear", lambda req: self.handle_clear_log(bridge, req))
-        router.add_post("/kx/mqtt-debug/send", lambda req: self.handle_send(bridge, req))
+        router.add_get("/kx/mqtt-debug/log", lambda req: self.handle_log(ctx, req))
+        router.add_post("/kx/mqtt-debug/log/clear", lambda req: self.handle_clear_log(ctx, req))
+        router.add_post("/kx/mqtt-debug/send", lambda req: self.handle_send(ctx, req))
 
     async def handle_console(self, request):
         """GET /kx/mqtt-debug/console — standalone debug page (own tab, not
@@ -98,7 +89,7 @@ class MqttDebugPlugin(ServicePlugin):
             return web.Response(text=f"console.html missing: {e}", status=500)
         return web.Response(text=html, content_type="text/html", charset="utf-8")
 
-    async def handle_log(self, bridge, request):
+    async def handle_log(self, ctx, request):
         """GET /kx/mqtt-debug/log?since=<epoch_seconds> — returns buffered
         packets newer than `since` (or all buffered packets if omitted)."""
         try:
@@ -106,14 +97,14 @@ class MqttDebugPlugin(ServicePlugin):
         except (TypeError, ValueError):
             since = 0.0
         entries = [e for e in self._log if e["ts"] > since]
-        return bridge._json_cors({"log": entries, "now": time.time()})
+        return ctx.json({"log": entries, "now": time.time()})
 
-    async def handle_clear_log(self, bridge, request):
+    async def handle_clear_log(self, ctx, request):
         """POST /kx/mqtt-debug/log/clear"""
         self._log.clear()
-        return bridge._json_cors({"result": "ok"})
+        return ctx.json({"result": "ok"})
 
-    async def handle_send(self, bridge, request):
+    async def handle_send(self, ctx, request):
         """POST /kx/mqtt-debug/send
         Body: {"msg_type": "extrudeControl", "action": "getInfo",
                "data": {...} | null, "timeout": 5.0, "web": false}
@@ -126,12 +117,12 @@ class MqttDebugPlugin(ServicePlugin):
         try:
             body = await request.json()
         except Exception:
-            return bridge._json_cors({"error": "invalid JSON"}, status=400)
+            return ctx.error("invalid JSON", status=400)
 
         msg_type = str(body.get("msg_type", "")).strip()
         action = str(body.get("action", "")).strip()
         if not msg_type or not action:
-            return bridge._json_cors({"error": "msg_type and action are required"}, status=400)
+            return ctx.error("msg_type and action are required", status=400)
         data = body.get("data")
         use_web = bool(body.get("web"))
 
@@ -145,8 +136,8 @@ class MqttDebugPlugin(ServicePlugin):
         loop = asyncio.get_event_loop()
 
         if use_web:
-            await loop.run_in_executor(None, bridge.client.publish_web, msg_type, action, data)
-            return bridge._json_cors({"result": "sent", "waited_for_reply": False})
+            await loop.run_in_executor(None, ctx.mqtt.publish_web, msg_type, action, data)
+            return ctx.json({"result": "sent", "waited_for_reply": False})
 
         try:
             timeout = float(body.get("timeout", 5.0))
@@ -155,9 +146,9 @@ class MqttDebugPlugin(ServicePlugin):
         timeout = max(0.5, min(30.0, timeout))
 
         result = await loop.run_in_executor(
-            None, bridge.client.publish, msg_type, action, data, timeout
+            None, ctx.mqtt.publish, msg_type, action, data, timeout
         )
-        return bridge._json_cors({
+        return ctx.json({
             "result": result,
             "waited_for_reply": True,
             "timed_out": result is None,

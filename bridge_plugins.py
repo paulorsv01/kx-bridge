@@ -29,7 +29,10 @@ class RouteRegistrar(ABC):
     """Something that wants to add HTTP routes to the aiohttp app."""
 
     @abstractmethod
-    def register_routes(self, router, bridge) -> None:
+    def register_routes(self, router, ctx) -> None:
+        """`ctx` is a bridge_plugin_api.BridgeContext, not the raw bridge -
+        route handlers registered here typically close over it, e.g.
+        `router.add_get(path, lambda req: self.handle_x(ctx, req))`."""
         ...
 
 
@@ -61,6 +64,12 @@ class ProtocolShimPlugin(RouteRegistrar):
         cfg = getattr(self, "cfg", None)
         return cfg.as_dict() if cfg is not None else {}
 
+    def on_database_item(self, ctx, namespace: str, key: str):
+        """See ServicePlugin.on_database_item - a shim (Obico) is exactly
+        the kind of plugin that needs this, having no other lifecycle hooks
+        at all. Return None to decline (not your namespace)."""
+        return None
+
 
 class ServicePlugin(RouteRegistrar):
     """Has an HTTP client, config.ini section(s), lifecycle hooks, and a
@@ -73,30 +82,44 @@ class ServicePlugin(RouteRegistrar):
     """
     name: str = "service"
 
-    def on_boot(self, bridge) -> None:
-        """Called once from KobraXBridge.__init__ after all plugins are built."""
+    def on_boot(self, ctx) -> None:
+        """Called once from KobraXBridge.__init__ after all plugins are built.
+        `ctx` is a bridge_plugin_api.BridgeContext (every hook below receives
+        the same kind of object, never the raw bridge)."""
 
-    def on_shutdown(self, bridge) -> None:
+    def on_shutdown(self, ctx) -> None:
         """Called when the bridge is going offline/shutting down."""
 
-    def on_poll_tick(self, bridge, box_data: dict | None, activity_map: dict) -> None:
+    def on_poll_tick(self, ctx, box_data: dict | None, activity_map: dict) -> None:
         """Called once per successful poll-loop iteration."""
 
-    def on_state_change(self, bridge, kobra_state: str) -> None:
+    def on_state_change(self, ctx, kobra_state: str) -> None:
         """Called whenever kobra_state changes outside of an MQTT print/report
         event (e.g. offline/reconnect transitions in the poll loop)."""
 
-    def on_mqtt_event(self, bridge, topic: str, payload: dict) -> None:
+    def on_mqtt_event(self, ctx, topic: str, payload: dict) -> None:
         """Called from the MQTT callback dispatch after the bridge's own
         handler for that topic has already updated bridge state."""
 
-    def on_settings_changed(self, bridge) -> None:
+    def on_settings_changed(self, ctx) -> None:
         """Called once, right after a /api/settings POST has written this
         plugin's fields to config.ini and self.cfg.reload() has already run -
         self.cfg reflects the new values by the time this fires. Optional:
         only needed by a plugin that caches a settings value on the instance
         (e.g. KXGauge's live state->emotion mapping) rather than reading
         self.cfg fresh every time it's needed."""
+
+    def on_database_item(self, ctx, namespace: str, key: str):
+        """Optional: handles GET /server/database/item?namespace=...[&key=...].
+        Check `namespace` first and return None immediately if it's not
+        yours - dispatch_first() calls every active plugin in turn and uses
+        the first non-None result, so an unfiltered handler would shadow
+        whichever plugin was meant to own a namespace it doesn't recognize.
+        Formalizes what used to be Obico's hand-wired special case in
+        bridge_endpoints.handle_moonraker_database. Most plugins never need
+        this; ctx.kv() is the simpler way to read/write a namespace from
+        elsewhere in the plugin."""
+        return None
 
     def health_check(self) -> bool:
         return False

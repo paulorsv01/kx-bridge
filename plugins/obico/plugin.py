@@ -29,21 +29,23 @@ class ObicoPlugin(ProtocolShimPlugin):
     def settings_widgets(self) -> list[dict]:
         return [{"type": "obico_info"}]
 
-    def register_routes(self, router, bridge) -> None:
-        # No routes of its own - handle_database_item is invoked via dispatch
-        # from bridge_endpoints.handle_moonraker_database, alongside the
-        # lane_data/mainsail/AFC namespace branches, since they all share the
-        # same /server/database/item endpoint.
+    def register_routes(self, router, ctx) -> None:
+        # No routes of its own - on_database_item is invoked via
+        # dispatch_first() from bridge_endpoints.handle_moonraker_database,
+        # alongside the lane_data/mainsail/AFC namespace branches, since they
+        # all share the same /server/database/item endpoint.
         pass
 
-    def handle_database_item(self, bridge, key: str):
+    def on_database_item(self, ctx, namespace: str, key: str):
         """GET /server/database/item?namespace=obico[&key=...] — in-memory KV
         store for moonraker-obico's own plugin settings (key=printer_id etc.)."""
-        store = bridge._moonraker_kv_store.setdefault("obico", {})
-        if key and key in store:
+        if namespace != "obico":
+            return None
+        store = ctx.kv("obico")
+        if key and store.get(key) is not None:
             return web.json_response({
-                "result": {"namespace": "obico", "key": key, "value": store[key]}
+                "result": {"namespace": "obico", "key": key, "value": store.get(key)}
             })
         return web.json_response({
-            "result": {"namespace": "obico", "key": key, "value": store if not key else None}
+            "result": {"namespace": "obico", "key": key, "value": store.all() if not key else None}
         })

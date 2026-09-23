@@ -18,7 +18,7 @@ from bridge_plugins import ProtocolShimPlugin
 class ExampleWidgetPlugin(ProtocolShimPlugin):
     name = "_example_widget"
 
-    def register_routes(self, router, bridge) -> None:
+    def register_routes(self, router, ctx) -> None:
         pass
 
     def settings_widgets(self) -> list[dict]:

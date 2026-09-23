@@ -29,6 +29,7 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bridge_plugin_api import BridgeContext
 from bridge_plugin_config import PluginConfig
 from bridge_plugins import ProtocolShimPlugin, ServicePlugin
 
@@ -148,14 +149,17 @@ class PluginRegistry:
 
     # ── guarded dispatch ─────────────────────────────────────────────────────
 
-    def dispatch(self, hook: str, *args, **kwargs) -> None:
+    def dispatch(self, hook: str, bridge, *args, **kwargs) -> None:
         """Call `hook` on every active service plugin, isolating failures so
-        one broken plugin can't take down the poll loop / an MQTT callback."""
+        one broken plugin can't take down the poll loop / an MQTT callback.
+        Each plugin receives its own BridgeContext (never `bridge` itself)
+        as the first argument, ahead of whatever's in *args."""
         for lp in self._plugins.values():
             if lp.kind != "service" or lp.state != "ok" or lp.instance is None:
                 continue
             try:
-                getattr(lp.instance, hook)(*args, **kwargs)
+                ctx = BridgeContext(bridge, lp.id)
+                getattr(lp.instance, hook)(ctx, *args, **kwargs)
                 lp.consecutive_failures[hook] = 0
             except Exception as e:
                 count = lp.consecutive_failures.get(hook, 0) + 1
@@ -166,6 +170,27 @@ class PluginRegistry:
                     lp.state = "error"
                     lp.error = f"{hook}: {e}"
                     log.error("Plugin %s disabled after repeated %s failures", lp.id, hook)
+
+    def dispatch_first(self, hook: str, bridge, *args, **kwargs):
+        """Like dispatch(), but calls `hook` on active plugins in order and
+        returns the first non-None result - used for hooks where exactly one
+        plugin is expected to "own" the answer (e.g. on_database_item, which
+        formalizes what used to be Obico's hand-wired special case in
+        bridge_endpoints.handle_moonraker_database)."""
+        for lp in self._plugins.values():
+            if lp.kind not in ("service", "shim") or lp.state != "ok" or lp.instance is None:
+                continue
+            method = getattr(lp.instance, hook, None)
+            if method is None:
+                continue
+            try:
+                ctx = BridgeContext(bridge, lp.id)
+                result = method(ctx, *args, **kwargs)
+                if result is not None:
+                    return result
+            except Exception as e:
+                log.warning("Plugin %s.%s failed: %s", lp.id, hook, e)
+        return None
 
     def register_all_routes(self, router, bridge) -> None:
         """register_routes() runs once at app-build time, outside the normal
@@ -184,7 +209,7 @@ class PluginRegistry:
                 continue
             target = router if lp.source in ("builtin", "bundled") else _NamespacedRouter(router, lp.id)
             try:
-                lp.instance.register_routes(target, bridge)
+                lp.instance.register_routes(target, BridgeContext(bridge, lp.id))
             except Exception as e:
                 lp.state = "error"
                 lp.error = f"register_routes: {e}"

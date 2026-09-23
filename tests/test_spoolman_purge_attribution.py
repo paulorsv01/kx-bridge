@@ -6,6 +6,7 @@ wrong spool for purge material. With spoolman_purge_to_new_slot enabled, a
 "loading" delta is credited to the newly-loading slot instead of discarded,
 since that's when the new color is being fed in and purged - "unloading"
 stays skipped, since that's the old spool retracting, not extruding."""
+from bridge_plugin_api import BridgeContext
 
 
 def _configure(bridge, slot_spools, loaded_slot, purge_to_new_slot=0):
@@ -29,7 +30,7 @@ async def test_default_discards_usage_during_loading(client):
     plugin = _configure(bridge, {0: 11, 1: 15}, loaded_slot=1, purge_to_new_slot=0)
     bridge._state["supplies_usage"] = 100
 
-    plugin.attribute_tick(bridge, {1: "loading"})
+    plugin.attribute_tick(BridgeContext(bridge, "spoolman"), {1: "loading"})
 
     assert plugin.slot_usage == {}
 
@@ -39,7 +40,7 @@ async def test_default_discards_usage_during_unloading(client):
     plugin = _configure(bridge, {0: 11, 1: 15}, loaded_slot=0, purge_to_new_slot=0)
     bridge._state["supplies_usage"] = 100
 
-    plugin.attribute_tick(bridge, {0: "unloading"})
+    plugin.attribute_tick(BridgeContext(bridge, "spoolman"), {0: "unloading"})
 
     assert plugin.slot_usage == {}
 
@@ -49,7 +50,7 @@ async def test_enabled_credits_new_slot_during_loading(client):
     plugin = _configure(bridge, {0: 11, 1: 15}, loaded_slot=1, purge_to_new_slot=1)
     bridge._state["supplies_usage"] = 100
 
-    plugin.attribute_tick(bridge, {1: "loading"})
+    plugin.attribute_tick(BridgeContext(bridge, "spoolman"), {1: "loading"})
 
     assert plugin.slot_usage == {1: 100.0}
 
@@ -59,7 +60,7 @@ async def test_enabled_still_discards_usage_during_unloading(client):
     plugin = _configure(bridge, {0: 11, 1: 15}, loaded_slot=0, purge_to_new_slot=1)
     bridge._state["supplies_usage"] = 100
 
-    plugin.attribute_tick(bridge, {0: "unloading"})
+    plugin.attribute_tick(BridgeContext(bridge, "spoolman"), {0: "unloading"})
 
     assert plugin.slot_usage == {}
 
@@ -69,6 +70,6 @@ async def test_enabled_attributes_normally_outside_transitions(client):
     plugin = _configure(bridge, {0: 11, 1: 15}, loaded_slot=0, purge_to_new_slot=1)
     bridge._state["supplies_usage"] = 100
 
-    plugin.attribute_tick(bridge, {})
+    plugin.attribute_tick(BridgeContext(bridge, "spoolman"), {})
 
     assert plugin.slot_usage == {0: 100.0}

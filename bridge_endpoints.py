@@ -1897,16 +1897,24 @@ class EndpointsMixin:
                 "result": {"namespace": "mainsail", "key": key, "value": {}}
             })
 
-        # obico namespace: in-memory KV store for plugin settings (key=printer_id etc.)
-        if namespace == "obico":
-            if self._obico_plugin is None:
-                # Plugin disabled/failed to load - the honest equivalent of
-                # "no obico data" rather than a hard 404, so moonraker-obico
-                # doesn't error out just because the plugin was turned off.
-                return web.json_response({
-                    "result": {"namespace": "obico", "key": key, "value": None}
-                })
-            return self._obico_plugin.handle_database_item(self, key)
+        # obico namespace: in-memory KV store for plugin settings (key=printer_id
+        # etc.), served even with the plugin disabled/failed to load - the
+        # honest equivalent of "no obico data" rather than a hard 404, so
+        # moonraker-obico doesn't error out just because the plugin was turned
+        # off. When the plugin IS active, on_database_item (dispatched below)
+        # answers instead.
+        if namespace == "obico" and self._obico_plugin is None:
+            return web.json_response({
+                "result": {"namespace": "obico", "key": key, "value": None}
+            })
+
+        # Any other namespace: let a plugin claim it via on_database_item
+        # (formalizes what used to be a hand-wired self._obico_plugin call -
+        # any plugin, bundled or third-party, can now own a KV-store
+        # namespace the same way Obico owns "obico").
+        result = self._plugins.dispatch_first("on_database_item", self, namespace, key)
+        if result is not None:
+            return result
 
         return web.json_response(
             {"error": {"code": 404, "message": f"Namespace '{namespace}' not found"}},

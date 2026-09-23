@@ -47,7 +47,7 @@ class KXGaugePlugin(ServicePlugin):
     def is_configured(self) -> bool:
         return bool(self.client)
 
-    def on_state_change(self, bridge, kobra_state: str) -> None:
+    def on_state_change(self, ctx, kobra_state: str) -> None:
         """Fires the mapped KXGauge emotion for a state set outside of
         on_mqtt_event (offline transitions in _poll_loop/run_bridge, which set
         bridge._state["kobra_state"] directly rather than through the MQTT
@@ -58,7 +58,7 @@ class KXGaugePlugin(ServicePlugin):
         if emotion:
             self.client.set_emotion(emotion)
 
-    def on_mqtt_event(self, bridge, topic: str, payload: dict) -> None:
+    def on_mqtt_event(self, ctx, topic: str, payload: dict) -> None:
         if not self.client:
             return
         if topic == "tempature/report":
@@ -99,7 +99,7 @@ class KXGaugePlugin(ServicePlugin):
     def settings_widgets(self) -> list[dict]:
         return [{"type": "kxgauge_test"}]
 
-    def on_settings_changed(self, bridge) -> None:
+    def on_settings_changed(self, ctx) -> None:
         """Mirrors the freshly-saved mapping onto the live instance, so the
         bridge's state->emotion lookups reflect it immediately rather than
         only after the restart a settings save already triggers anyway."""
@@ -107,10 +107,10 @@ class KXGaugePlugin(ServicePlugin):
 
     # ── routes ───────────────────────────────────────────────────────────────
 
-    def register_routes(self, router, bridge) -> None:
-        router.add_post("/api/kxgauge/test", lambda req: self.test_connection(bridge, req))
+    def register_routes(self, router, ctx) -> None:
+        router.add_post("/api/kxgauge/test", lambda req: self.test_connection(ctx, req))
 
-    async def test_connection(self, bridge, request):
+    async def test_connection(self, ctx, request):
         """Tests connectivity to the configured KXGauge display (GET /status)
         for the "Verbindung testen" button in Settings. Uses the URL from the
         request body if given (unsaved changes), else the configured one."""
@@ -120,14 +120,14 @@ class KXGaugePlugin(ServicePlugin):
             body = {}
         url = str(body.get("url", "")).strip() or (self.cfg.kxgauge_url or "")
         if not url:
-            return bridge._json_cors({"error": "no KXGauge URL configured"}, status=400)
+            return ctx.error("no KXGauge URL configured", status=400)
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(f"{url.rstrip('/')}/status", timeout=aiohttp.ClientTimeout(total=5)) as resp:
                     ok = resp.status == 200
                     data = await resp.json(content_type=None)
         except Exception as e:
-            return bridge._json_cors({"error": f"KXGauge unreachable: {e}"}, status=502)
+            return ctx.error(f"KXGauge unreachable: {e}", status=502)
         if not ok:
-            return bridge._json_cors({"error": f"KXGauge returned HTTP {resp.status}"}, status=502)
-        return bridge._json_cors({"result": "ok", "emotion": (data or {}).get("emotion", "")})
+            return ctx.error(f"KXGauge returned HTTP {resp.status}", status=502)
+        return ctx.json({"result": "ok", "emotion": (data or {}).get("emotion", "")})
