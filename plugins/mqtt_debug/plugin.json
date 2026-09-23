@@ -8,5 +8,11 @@
   "icon": "📡",
   "kind": "service",
   "entry": "plugin:MqttDebugPlugin",
-  "bundled": true
+  "bundled": true,
+  "legacy_routes": {
+    "/kx/plugin/mqtt_debug/console": "/kx/mqtt-debug/console",
+    "/kx/plugin/mqtt_debug/log": "/kx/mqtt-debug/log",
+    "/kx/plugin/mqtt_debug/log/clear": "/kx/mqtt-debug/log/clear",
+    "/kx/plugin/mqtt_debug/send": "/kx/mqtt-debug/send"
+  }
 }

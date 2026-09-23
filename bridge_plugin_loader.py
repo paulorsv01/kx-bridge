@@ -197,17 +197,17 @@ class PluginRegistry:
         dispatch() path (different signature, and a failure here must not
         abort building the rest of the app's routes).
 
-        Plugins from "builtin"/"bundled" sources register on the router
-        directly (Spoolman keeps /kx/spoolman/*, KXGauge keeps
-        /api/kxgauge/test - existing frontend URLs must not move). Any other
-        source ("user" - a third-party plugin dropped into the plugins dir)
-        gets a namespaced proxy that only allows paths under
-        /kx/plugin/<id>/, so a third-party plugin can't shadow a core route
-        like /printer/objects/query."""
+        Every plugin - bundled or third-party - is restricted to
+        /kx/plugin/<id>/* via _NamespacedRouter, so a plugin can never shadow
+        a core route like /printer/objects/query. Bundled plugins that had a
+        pre-v2 URL (Spoolman's /kx/spoolman/*, KXGauge's /api/kxgauge/test)
+        keep answering there too, via legacy_routes in their plugin.json -
+        see PLUGIN_DEVELOPMENT.md's deprecation policy for how long."""
         for lp in self._plugins.values():
             if lp.state != "ok" or lp.instance is None:
                 continue
-            target = router if lp.source in ("builtin", "bundled") else _NamespacedRouter(router, lp.id)
+            legacy = lp.manifest.get("legacy_routes") or {}
+            target = _NamespacedRouter(router, lp.id, legacy_aliases=legacy)
             try:
                 lp.instance.register_routes(target, BridgeContext(bridge, lp.id))
             except Exception as e:
@@ -217,12 +217,25 @@ class PluginRegistry:
 
 
 class _NamespacedRouter:
-    """Restricts a third-party plugin's register_routes() to /kx/plugin/<id>/*
-    so it can't register a path that shadows a core Moonraker/kx route."""
+    """Restricts a plugin's register_routes() to /kx/plugin/<id>/* so it
+    can't register a path that shadows a core Moonraker/kx route. Every
+    plugin goes through this now, bundled or third-party - the special case
+    that used to let "builtin"/"bundled" sources register directly on the
+    real router is gone, so a fresh /kx/spoolman/status call and a fresh
+    /kx/plugin/spoolman/status call are handled identically, not by one
+    plugin being trusted more than another.
 
-    def __init__(self, router, plugin_id: str):
+    `legacy_aliases` (from plugin.json's "legacy_routes": {"old/path":
+    "new/path"}) additionally registers the SAME handler under a plugin's
+    old, pre-v2 URL for one release's worth of backward compatibility - see
+    PLUGIN_DEVELOPMENT.md's deprecation policy. New plugins simply omit
+    "legacy_routes" and only ever get the namespaced path."""
+
+    def __init__(self, router, plugin_id: str, legacy_aliases: dict[str, str] | None = None):
         self._router = router
         self._prefix = f"/kx/plugin/{plugin_id}/"
+        # {new_path: old_path}, both already fully-qualified (leading "/").
+        self._aliases = dict(legacy_aliases or {})
 
     def _check(self, path: str) -> str:
         if not path.startswith(self._prefix):
@@ -231,17 +244,36 @@ class _NamespacedRouter:
             )
         return path
 
+    def _alias_for(self, path: str) -> str | None:
+        return self._aliases.get(path)
+
     def add_get(self, path, handler, **kw):
-        return self._router.add_get(self._check(path), handler, **kw)
+        result = self._router.add_get(self._check(path), handler, **kw)
+        alias = self._alias_for(path)
+        if alias:
+            self._router.add_get(alias, handler, **kw)
+        return result
 
     def add_post(self, path, handler, **kw):
-        return self._router.add_post(self._check(path), handler, **kw)
+        result = self._router.add_post(self._check(path), handler, **kw)
+        alias = self._alias_for(path)
+        if alias:
+            self._router.add_post(alias, handler, **kw)
+        return result
 
     def add_delete(self, path, handler, **kw):
-        return self._router.add_delete(self._check(path), handler, **kw)
+        result = self._router.add_delete(self._check(path), handler, **kw)
+        alias = self._alias_for(path)
+        if alias:
+            self._router.add_delete(alias, handler, **kw)
+        return result
 
     def add_route(self, method, path, handler, **kw):
-        return self._router.add_route(method, self._check(path), handler, **kw)
+        result = self._router.add_route(method, self._check(path), handler, **kw)
+        alias = self._alias_for(path)
+        if alias:
+            self._router.add_route(method, alias, handler, **kw)
+        return result
 
 
 def _ensure_namespace_package() -> types.ModuleType:

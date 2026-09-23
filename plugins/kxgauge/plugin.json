@@ -8,5 +8,8 @@
   "icon": "🙂",
   "kind": "service",
   "entry": "plugin:KXGaugePlugin",
-  "bundled": true
+  "bundled": true,
+  "legacy_routes": {
+    "/kx/plugin/kxgauge/test": "/api/kxgauge/test"
+  }
 }

@@ -1124,8 +1124,12 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_post("/kx/plugins/{id}/disable", bridge.handle_kx_plugins_disable)
     r.add_get("/kx/plugins/{id}/lang/{code}.json", bridge.handle_kx_plugin_lang)
 
-    # Plugin-owned routes (Spoolman /kx/spoolman/*, KXGauge /api/kxgauge/test).
-    # A plugin raising here must not abort building the rest of the app.
+    # Plugin-owned routes: every plugin (bundled or third-party) gets
+    # /kx/plugin/<id>/* only, plus each bundled plugin's pre-v2 URL as an
+    # alias (declared in its plugin.json "legacy_routes" - e.g. Spoolman's
+    # /kx/spoolman/*, KXGauge's /api/kxgauge/test) for one release's worth
+    # of backward compatibility. A plugin raising here must not abort
+    # building the rest of the app.
     bridge._plugins.register_all_routes(r, bridge)
 
     # Root + Printer-Routen (Single-Page, JS liest Pathname)

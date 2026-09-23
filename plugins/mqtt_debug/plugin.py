@@ -73,10 +73,10 @@ class MqttDebugPlugin(ServicePlugin):
     # ── routes ───────────────────────────────────────────────────────────────
 
     def register_routes(self, router, ctx) -> None:
-        router.add_get("/kx/mqtt-debug/console", self.handle_console)
-        router.add_get("/kx/mqtt-debug/log", lambda req: self.handle_log(ctx, req))
-        router.add_post("/kx/mqtt-debug/log/clear", lambda req: self.handle_clear_log(ctx, req))
-        router.add_post("/kx/mqtt-debug/send", lambda req: self.handle_send(ctx, req))
+        router.add_get("/kx/plugin/mqtt_debug/console", self.handle_console)
+        router.add_get("/kx/plugin/mqtt_debug/log", lambda req: self.handle_log(ctx, req))
+        router.add_post("/kx/plugin/mqtt_debug/log/clear", lambda req: self.handle_clear_log(ctx, req))
+        router.add_post("/kx/plugin/mqtt_debug/send", lambda req: self.handle_send(ctx, req))
 
     async def handle_console(self, request):
         """GET /kx/mqtt-debug/console — standalone debug page (own tab, not

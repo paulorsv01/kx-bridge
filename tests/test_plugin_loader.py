@@ -124,7 +124,10 @@ def test_get_instance_returns_none_for_errored_plugin():
     assert reg.get_instance("bad") is None
 
 
-def test_bundled_plugin_registers_routes_without_namespace_restriction():
+def test_bundled_plugin_is_namespaced_like_any_other():
+    """Bundled plugins get no special treatment any more - v2 removed the
+    old "builtin"/"bundled" sources register directly on the real router"
+    exception. Every plugin only ever gets /kx/plugin/<id>/*."""
     calls = []
 
     class _Router:
@@ -132,8 +135,8 @@ def test_bundled_plugin_registers_routes_without_namespace_restriction():
             calls.append(path)
 
     class _CoreLikePlugin:
-        def register_routes(self, router, bridge):
-            router.add_get("/kx/spoolman/status", None)
+        def register_routes(self, router, ctx):
+            router.add_get("/kx/plugin/spoolman/status", None)
 
     reg = PluginRegistry([
         LoadedPlugin(id="spoolman", instance=_CoreLikePlugin(), kind="service", source="bundled"),
@@ -141,7 +144,58 @@ def test_bundled_plugin_registers_routes_without_namespace_restriction():
 
     reg.register_all_routes(_Router(), bridge=None)
 
-    assert calls == ["/kx/spoolman/status"]
+    assert calls == ["/kx/plugin/spoolman/status"]
+    assert reg.get("spoolman").state == "ok"
+
+
+def test_bundled_plugin_registering_its_old_pre_v2_path_is_now_rejected():
+    """Without a legacy_routes alias in its manifest, a plugin trying to
+    register outside its own /kx/plugin/<id>/ namespace - even its own old
+    URL from before v2 - is rejected exactly like a third-party plugin
+    would be."""
+    class _Router:
+        def add_get(self, path, handler, **kw):
+            pass
+
+    class _CoreLikePlugin:
+        def register_routes(self, router, ctx):
+            router.add_get("/kx/spoolman/status", None)  # old, pre-v2 path
+
+    reg = PluginRegistry([
+        LoadedPlugin(id="spoolman", instance=_CoreLikePlugin(), kind="service", source="bundled"),
+    ])
+
+    reg.register_all_routes(_Router(), bridge=None)
+
+    lp = reg.get("spoolman")
+    assert lp.state == "error"
+    assert "must start with" in lp.error
+
+
+def test_legacy_routes_manifest_entry_registers_both_paths():
+    """A bundled plugin declaring "legacy_routes" in plugin.json gets its
+    handler registered under both the new namespaced path and the declared
+    old path - the backward-compat alias mechanism that lets existing
+    frontend code (and third-party integrations hitting the old URL
+    directly) keep working for one release."""
+    calls = []
+
+    class _Router:
+        def add_get(self, path, handler, **kw):
+            calls.append(path)
+
+    class _CoreLikePlugin:
+        def register_routes(self, router, ctx):
+            router.add_get("/kx/plugin/spoolman/status", "handler")
+
+    reg = PluginRegistry([
+        LoadedPlugin(id="spoolman", instance=_CoreLikePlugin(), kind="service", source="bundled",
+                     manifest={"legacy_routes": {"/kx/plugin/spoolman/status": "/kx/spoolman/status"}}),
+    ])
+
+    reg.register_all_routes(_Router(), bridge=None)
+
+    assert set(calls) == {"/kx/plugin/spoolman/status", "/kx/spoolman/status"}
     assert reg.get("spoolman").state == "ok"
 
 

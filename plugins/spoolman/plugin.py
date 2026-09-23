@@ -246,10 +246,10 @@ class SpoolmanPlugin(ServicePlugin):
     # ── routes ───────────────────────────────────────────────────────────────
 
     def register_routes(self, router, ctx) -> None:
-        router.add_get("/kx/spoolman/status", lambda req: self.handle_status(ctx, req))
-        router.add_get("/kx/spoolman/spools", lambda req: self.handle_spools(ctx, req))
-        router.add_post("/kx/spoolman/active-spool", lambda req: self.handle_set_active(ctx, req))
-        router.add_post("/kx/spoolman/test-connection", lambda req: self.handle_test_connection(ctx, req))
+        router.add_get("/kx/plugin/spoolman/status", lambda req: self.handle_status(ctx, req))
+        router.add_get("/kx/plugin/spoolman/spools", lambda req: self.handle_spools(ctx, req))
+        router.add_post("/kx/plugin/spoolman/active-spool", lambda req: self.handle_set_active(ctx, req))
+        router.add_post("/kx/plugin/spoolman/test-connection", lambda req: self.handle_test_connection(ctx, req))
 
     async def handle_status(self, ctx, request):
         """GET /kx/spoolman/status"""

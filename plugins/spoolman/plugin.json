@@ -8,5 +8,11 @@
   "icon": "🧵",
   "kind": "service",
   "entry": "plugin:SpoolmanPlugin",
-  "bundled": true
+  "bundled": true,
+  "legacy_routes": {
+    "/kx/plugin/spoolman/status": "/kx/spoolman/status",
+    "/kx/plugin/spoolman/spools": "/kx/spoolman/spools",
+    "/kx/plugin/spoolman/active-spool": "/kx/spoolman/active-spool",
+    "/kx/plugin/spoolman/test-connection": "/kx/spoolman/test-connection"
+  }
 }

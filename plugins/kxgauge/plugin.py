@@ -108,7 +108,7 @@ class KXGaugePlugin(ServicePlugin):
     # ── routes ───────────────────────────────────────────────────────────────
 
     def register_routes(self, router, ctx) -> None:
-        router.add_post("/api/kxgauge/test", lambda req: self.test_connection(ctx, req))
+        router.add_post("/kx/plugin/kxgauge/test", lambda req: self.test_connection(ctx, req))
 
     async def test_connection(self, ctx, request):
         """Tests connectivity to the configured KXGauge display (GET /status)

@@ -264,14 +264,24 @@ var KX={
   // object each time - plugin state hangs off it.
   plugin:function(pluginId){
     if(_kxPluginHandles[pluginId])return _kxPluginHandles[pluginId];
+    // A relative path (no leading "/") is namespaced to this plugin's own
+    // /kx/plugin/<id>/ prefix automatically - a widget script never has to
+    // spell out its own plugin id in every fetch call. An absolute path
+    // (leading "/", e.g. a bundled plugin's still-supported legacy URL, or
+    // a genuine cross-plugin/core call) passes through unchanged.
+    function _pluginPath(p){
+      return (typeof p==='string'&&p.charAt(0)!=='/')
+        ? '/kx/plugin/'+encodeURIComponent(pluginId)+'/'+p
+        : p;
+    }
     var h={
       id:pluginId,
       values:{},
       state:{},   // free-form, for the plugin's own cross-widget state
       escHtml:KX.escHtml,
-      apiUrl:KX.apiUrl,
-      fetchJSON:KX.fetchJSON,
-      post:KX.post,
+      apiUrl:function(p){return KX.apiUrl(_pluginPath(p));},
+      fetchJSON:function(p,opts){return KX.fetchJSON(_pluginPath(p),opts);},
+      post:function(p,body){return KX.post(_pluginPath(p),body);},
       _lang:{},     // active-language strings for this plugin, loaded async
       _langEn:{},   // English fallback strings, loaded async
       // Plugin-owned translation lookup: active language -> English ->
