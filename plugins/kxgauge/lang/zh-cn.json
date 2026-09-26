@@ -1,0 +1,10 @@
+{
+  "modal_sec_kxgauge": "KXGauge",
+  "settings_kxgauge_enabled": "启用",
+  "settings_kxgauge_heat_peak": "目标温度 (°C)",
+  "settings_kxgauge_test": "测试连接",
+  "settings_kxgauge_url": "设备地址",
+  "settings_kxgauge_mapping": "温度-表情映射",
+  "lbl_kxgauge_connected": "已连接",
+  "lbl_kxgauge_unreachable": "无法访问"
+}

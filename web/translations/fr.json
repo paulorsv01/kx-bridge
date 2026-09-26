@@ -169,9 +169,6 @@
   "log_topic_label": "Sujet :",
   "log_topic_print": "Impression",
   "log_topic_status": "Statut",
-  "modal_sec_kxgauge": "KXGauge",
-  "modal_sec_obico": "Obico",
-  "modal_sec_spoolman": "Spoolman",
   "nav_ams": "AMS",
   "nav_browser": "Navigateur",
   "nav_console": "Console",
@@ -257,10 +254,6 @@
   "settings_file_ready_dialog": "Dialogue d'impression",
   "settings_file_ready_mode": "Après téléchargement : Comportement de démarrage d'impression",
   "settings_integrations": "Intégrations",
-  "settings_kxgauge_enabled": "Activé",
-  "settings_kxgauge_heat_peak": "Température cible (°C)",
-  "settings_kxgauge_test": "Tester la connexion",
-  "settings_kxgauge_url": "URL de l'appareil",
   "settings_language": "Langue",
   "settings_mode_id": "ID du mode",
   "settings_mode_id_placeholder": "20030",
@@ -364,5 +357,9 @@
   "update_docker_copied": "Copié ! Exécuter : docker compose pull && docker compose up -d",
   "update_error": "Erreur",
   "update_none": "Déjà à jour",
-  "update_restarting": "Redémarrage…"
+  "update_restarting": "Redémarrage…",
+  "plugins_edit": "Organiser",
+  "plugins_edit_done": "Terminé",
+  "settings_plugins_hint": "Les modifications nécessitent un redémarrage du bridge.",
+  "plugins_widget_show_on_dashboard": "Afficher sur le tableau de bord"
 }

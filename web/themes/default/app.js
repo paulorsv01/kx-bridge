@@ -56,13 +56,10 @@ var ACE_DRY_PRESETS={
 // by a fixed widget-id table below, exactly like a <select> or checkbox is
 // a fixed field type.
 var _pluginFields=[]; // [{pluginId,key,type,domId}] populated by rendering, read by collectPluginFields
-var KXGAUGE_EMOTIONS=['neutral','happy','angry','tired','surprised','curious','confused',
-  'sleepy','love','dizzy','crying','focused','glee','sad','worried','annoyed','skeptic',
-  'frustrated','unimpressed','suspicious','squint','furious','scared','awe'];
 
 function _pluginFieldLabel(pluginId, field){
   if(field.label && typeof field.label==='object'){
-    var lang=(localStorage.getItem('lang')||document.documentElement.lang||'en').toLowerCase();
+    var lang=(currentLang||'en').toLowerCase();
     return field.label[lang]||field.label.en||field.key;
   }
   if(typeof field.label==='string')return field.label;
@@ -218,15 +215,21 @@ function _kxDropRegs(pluginId, widgetId){
 // key/fallback string - a plugin missing a translation file is never fatal,
 // it's just visibly untranslated (the same "still readable" fallback the
 // core tr() already uses for missing core keys).
-var _kxLangCache={};   // "pluginId:lang" -> {key: string} | Promise
+var _kxLangCache={};   // "pluginId:lang" -> {key: string} (resolved data only, never a Promise)
 function _kxLoadPluginLang(pluginId, lang){
   var key=pluginId+':'+lang;
-  if(_kxLangCache[key])return _kxLangCache[key];
-  var p=fetch(_apiUrl('/kx/plugins/'+encodeURIComponent(pluginId)+'/lang/'+lang+'.json'))
+  if(_kxLangCache[key])return Promise.resolve(_kxLangCache[key]);
+  return fetch(_apiUrl('/kx/plugins/'+encodeURIComponent(pluginId)+'/lang/'+lang+'.json'))
     .then(function(r){return r.ok?r.json():{};})
-    .catch(function(){return {};});
-  _kxLangCache[key]=p;
-  return p;
+    .catch(function(){return {};})
+    .then(function(data){
+      // Only cache a genuine (non-empty) result - a transient fetch failure
+      // (e.g. a request racing bridge startup) must not lock this plugin's
+      // language into a permanent empty-object cache entry; the next caller
+      // (a re-render, a language switch) gets to retry instead.
+      if(data&&Object.keys(data).length)_kxLangCache[key]=data;
+      return data;
+    });
 }
 // Loads the active language plus the English fallback for one plugin, once.
 // Called when the plugin's runtime loads and again whenever the language
@@ -472,13 +475,19 @@ function _kxRunPluginScript(pluginId,widgetId,js,html){
 // Bridge-shipped custom widgets, dispatched by id declared in a plugin's
 // settings_widgets(). Never third-party code - an unknown widget id just
 // renders a small unsupported-note instead of breaking the card.
+// Both widgets read their own strings via KX.plugin(id).t(key, fallback) -
+// their plugin's own lang/<code>.json, not the core's window.T - same as any
+// third-party registerSlot widget's `plugin.t()`. These two stay bundled-JS
+// (not a widgets/<id>/script.js file) only because they need the core's own
+// DOM helpers (post()) rather than the sandboxed registerSlot `ctx`.
 var PLUGIN_WIDGETS={
   kxgauge_test:function(card, plugin){
+    var handle=KX.plugin(plugin.id);
     var row=document.createElement('div');
     row.className='set-row';
     var btn=document.createElement('button');
     btn.type='button';
-    btn.textContent=(window.T&&T.settings_kxgauge_test)||'Verbindung testen';
+    btn.textContent=handle.t('settings_kxgauge_test','Test connection');
     var statusRow=document.createElement('div');
     statusRow.id='kxgauge-status-row-plugin';
     statusRow.style.marginTop='6px';statusRow.style.fontSize='12px';statusRow.style.color='var(--txt2)';
@@ -490,17 +499,18 @@ var PLUGIN_WIDGETS={
       lbl.textContent='…';
       post('/api/kxgauge/test',{url:url}).then(function(r){return r.json()}).then(function(d){
         if(d.error){dot.style.color='var(--err)';lbl.textContent=d.error;return;}
-        dot.style.color='var(--ok)';lbl.textContent='verbunden'+(d.emotion?' ('+d.emotion+')':'');
-      }).catch(function(){dot.style.color='var(--err)';lbl.textContent='nicht erreichbar';});
+        dot.style.color='var(--ok)';lbl.textContent=handle.t('lbl_kxgauge_connected','connected')+(d.emotion?' ('+d.emotion+')':'');
+      }).catch(function(){dot.style.color='var(--err)';lbl.textContent=handle.t('lbl_kxgauge_unreachable','unreachable');});
     };
     row.appendChild(btn);
     card.appendChild(row);
     card.appendChild(statusRow);
   },
   obico_info:function(card, plugin){
+    var handle=KX.plugin(plugin.id);
     var box=document.createElement('div');
     box.style.fontSize='12px';box.style.color='var(--txt2)';box.style.lineHeight='1.6';
-    box.innerHTML=((window.T&&T.obico_info_text)||'Obico wird über den <code>moonraker-obico</code>-Container konfiguriert.');
+    box.innerHTML=handle.t('obico_info_text','Obico is configured via the <code>moonraker-obico</code> container.');
     card.appendChild(box);
   }
 };
@@ -4380,10 +4390,6 @@ function openFilamentDialog(slots){
   _amsSlots=slots
     .filter(function(s){return s.status==='loaded';})
     .sort(function(a,b){return (a.slot_index||0)-(b.slot_index||0);});
-  // Force-refresh Spoolman's cache so the dialog shows current spools
-  // instead of waiting for its own 30s interval.
-  var smHandle=_kxPluginHandles['spoolman'];
-  if(smHandle&&smHandle.refresh)smHandle.refresh();
   var dlg=document.getElementById('filament-dialog');
   var title=document.getElementById('fd-title');
   var body=document.getElementById('fd-slots');

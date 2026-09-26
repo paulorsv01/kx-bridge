@@ -71,7 +71,7 @@ async def test_malformed_language_code_returns_empty_object(client):
 async def test_plugin_without_lang_dir_returns_empty_object(client):
     c, bridge = client
 
-    resp = await c.get("/kx/plugins/kxgauge/lang/en.json")
+    resp = await c.get("/kx/plugins/mqtt_debug/lang/en.json")
     data = await resp.json()
 
     assert resp.status == 200

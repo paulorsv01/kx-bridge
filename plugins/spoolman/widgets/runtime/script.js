@@ -47,8 +47,14 @@
 
   refresh();
   plugin.setInterval(refresh, 30000);
-  // Expose a manual refresh so other widgets (e.g. right after the dialog
-  // opens, or after saving a slot assignment) can force an update instead
-  // of waiting up to 30s.
+  // Expose a manual refresh so other Spoolman widgets (e.g. after saving a
+  // slot assignment) can force an update instead of waiting up to 30s.
   plugin.refresh = refresh;
+  // Force-refresh when the filament dialog opens, so it shows current
+  // spools instead of a stale up-to-30s-old cache. A core-emitted event,
+  // not a core->plugin method call - the core never needs to know Spoolman
+  // exists or has a `refresh` method.
+  plugin.on('dialog:opened', function(ctx){
+    if(ctx && ctx.dialog === 'filament') refresh();
+  });
 })();

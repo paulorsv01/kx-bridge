@@ -1,0 +1,10 @@
+{
+  "modal_sec_kxgauge": "KXGauge",
+  "settings_kxgauge_enabled": "Aktiviert",
+  "settings_kxgauge_heat_peak": "Ziel-Temperatur (°C)",
+  "settings_kxgauge_test": "Verbindung testen",
+  "settings_kxgauge_url": "Geräte-URL",
+  "settings_kxgauge_mapping": "Temperatur-Emotion-Zuordnung",
+  "lbl_kxgauge_connected": "verbunden",
+  "lbl_kxgauge_unreachable": "nicht erreichbar"
+}

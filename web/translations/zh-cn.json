@@ -181,9 +181,6 @@
   "log_topic_label": "主题:",
   "log_topic_print": "打印",
   "log_topic_status": "状态",
-  "modal_sec_kxgauge": "KXGauge",
-  "modal_sec_obico": "Obico",
-  "modal_sec_spoolman": "Spoolman",
   "nav_ams": "AMS",
   "nav_browser": "浏览器",
   "nav_console": "控制台",
@@ -269,10 +266,6 @@
   "settings_file_ready_dialog": "打印对话框",
   "settings_file_ready_mode": "上传后：开始打印行为",
   "settings_integrations": "集成",
-  "settings_kxgauge_enabled": "启用",
-  "settings_kxgauge_heat_peak": "目标温度 (°C)",
-  "settings_kxgauge_test": "测试连接",
-  "settings_kxgauge_url": "设备地址",
   "settings_language": "语言",
   "settings_mode_id": "模式 ID",
   "settings_mode_id_placeholder": "20030",
@@ -378,5 +371,9 @@
   "update_docker_copied": "已复制！执行：docker compose pull && docker compose up -d",
   "update_error": "错误",
   "update_none": "已是最新版本",
-  "update_restarting": "重启中..."
+  "update_restarting": "重启中...",
+  "plugins_edit": "排列",
+  "plugins_edit_done": "完成",
+  "settings_plugins_hint": "更改需要重启桥接服务。",
+  "plugins_widget_show_on_dashboard": "在仪表盘上显示"
 }

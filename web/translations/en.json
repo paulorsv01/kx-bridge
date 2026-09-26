@@ -181,9 +181,6 @@
   "log_topic_label": "Topic:",
   "log_topic_print": "Print",
   "log_topic_status": "Status",
-  "modal_sec_kxgauge": "KXGauge",
-  "modal_sec_obico": "Obico",
-  "modal_sec_spoolman": "Spoolman",
   "nav_ams": "AMS",
   "nav_browser": "Browser",
   "nav_console": "Console",
@@ -269,10 +266,6 @@
   "settings_file_ready_dialog": "Print dialog",
   "settings_file_ready_mode": "After upload: Start print behavior",
   "settings_integrations": "Integrations",
-  "settings_kxgauge_enabled": "Enabled",
-  "settings_kxgauge_heat_peak": "Target temperature (°C)",
-  "settings_kxgauge_test": "Test connection",
-  "settings_kxgauge_url": "Device URL",
   "settings_language": "Language",
   "settings_mode_id": "Mode ID",
   "settings_mode_id_placeholder": "20030",
@@ -378,5 +371,9 @@
   "update_docker_copied": "Copied! Run: docker compose pull && docker compose up -d",
   "update_error": "Error",
   "update_none": "Already up to date",
-  "update_restarting": "Restarting..."
+  "update_restarting": "Restarting...",
+  "plugins_edit": "Arrange",
+  "plugins_edit_done": "Done",
+  "settings_plugins_hint": "Changes require a bridge restart.",
+  "plugins_widget_show_on_dashboard": "Show on dashboard"
 }
