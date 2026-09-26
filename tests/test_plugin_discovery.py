@@ -272,3 +272,41 @@ def test_two_plugins_with_same_module_filename_do_not_collide(tmp_path):
     assert a.state == "ok" and b.state == "ok"
     assert a.instance.marker == "a"
     assert b.instance.marker == "b"
+
+
+def test_settings_schema_error_stays_ok_but_flags_settings_errors(tmp_path):
+    """A plugin whose settings_fields() has a schema mistake (here: an 'enum'
+    field with no 'options') still loads and keeps its lifecycle hooks -
+    only lp.settings_errors gets populated so the Settings->Plugins page can
+    show a banner and suppress just the settings card (see
+    bridge_plugin_endpoints._plugin_summary)."""
+    body = """
+        from bridge_plugins import ServicePlugin
+
+        class MyService(ServicePlugin):
+            def __init__(self, cfg, printer_id):
+                self.cfg = cfg
+                self.printer_id = printer_id
+            def register_routes(self, router, bridge):
+                pass
+            @classmethod
+            def settings_fields(cls):
+                return [{"key": "mode", "option": "mode", "type": "enum", "default": "a"}]
+    """
+    _write_plugin(tmp_path, "badschema", _SERVICE_MANIFEST("badschema"), body)
+
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
+
+    lp = reg.get("badschema")
+    assert lp.state == "ok"
+    assert lp.instance is not None
+    assert len(lp.settings_errors) == 1
+    assert "enum" in lp.settings_errors[0]
+
+
+def test_settings_schema_ok_leaves_settings_errors_empty(tmp_path):
+    _write_plugin(tmp_path, "svcplug", _SERVICE_MANIFEST(), _SERVICE_BODY)
+
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
+
+    assert reg.get("svcplug").settings_errors == []

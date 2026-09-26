@@ -41,10 +41,13 @@ class PluginEndpointsMixin:
             "author": manifest.get("author", ""),
             "description": manifest.get("description", ""),
             "icon": manifest.get("icon", "🧩"),
+            "homepage": manifest.get("homepage", ""),
+            "license": manifest.get("license", ""),
             "kind": lp.kind,
             "source": lp.source,
             "state": lp.state,
             "error": lp.error,
+            "settings_errors": lp.settings_errors,
             "configured": bool(instance and instance.is_configured()) if instance else False,
             "healthy": bool(instance and instance.health_check()) if instance else False,
             "fields": [],
@@ -53,9 +56,14 @@ class PluginEndpointsMixin:
         }
         if instance is not None and lp.state == "ok":
             try:
-                summary["fields"] = instance.settings_fields()
+                # A schema error suppresses the settings card (fields/values
+                # stay empty - see settings_errors) but never the plugin's
+                # widgets or lifecycle hooks; a manifest mistake is a
+                # developer-facing bug, not a reason to disable the plugin.
+                if not lp.settings_errors:
+                    summary["fields"] = instance.settings_fields()
+                    summary["values"] = instance.settings_schema()
                 summary["widgets"] = self._resolve_widgets(lp, instance.settings_widgets())
-                summary["values"] = instance.settings_schema()
             except Exception as e:
                 log.warning("Plugin %s: failed to read settings schema: %s", lp.id, e)
         return summary

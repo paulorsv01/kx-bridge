@@ -531,6 +531,18 @@ function _renderPluginCard(plugin, measureOnly){
   title.querySelector('span:last-child').textContent=plugin.name||plugin.id;
   card.appendChild(title);
 
+  // A manifest/settings_fields() schema error suppresses the settings card
+  // (backend already left plugin.fields/values empty) but not the plugin's
+  // widgets or lifecycle hooks - visible here as a red banner instead of a
+  // silent gap, so a plugin developer's mistake shows up somewhere.
+  if((plugin.settings_errors||[]).length){
+    var errBanner=document.createElement('div');
+    errBanner.style.fontSize='11px';errBanner.style.color='var(--err)';
+    errBanner.style.marginBottom='8px';errBanner.style.whiteSpace='pre-line';
+    errBanner.textContent='Settings schema error:\n'+plugin.settings_errors.join('\n');
+    card.appendChild(errBanner);
+  }
+
   (plugin.fields||[]).forEach(function(field){
     _renderPluginField(card, plugin.id, field, (plugin.values||{})[field.key], measureOnly);
   });

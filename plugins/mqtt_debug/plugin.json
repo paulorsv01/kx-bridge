@@ -14,5 +14,7 @@
     "/kx/plugin/mqtt_debug/log": "/kx/mqtt-debug/log",
     "/kx/plugin/mqtt_debug/log/clear": "/kx/mqtt-debug/log/clear",
     "/kx/plugin/mqtt_debug/send": "/kx/mqtt-debug/send"
-  }
+  },
+  "license": "GPL-3.0",
+  "homepage": "https://gitea.it-drui.de/viewit/KX-Bridge-Release"
 }

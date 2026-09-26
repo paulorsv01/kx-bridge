@@ -31,6 +31,7 @@ from pathlib import Path
 
 from bridge_plugin_api import BridgeContext
 from bridge_plugin_config import PluginConfig
+from bridge_plugin_schema import validate_manifest_settings
 from bridge_plugins import ProtocolShimPlugin, ServicePlugin
 
 log = logging.getLogger("bridge")
@@ -73,6 +74,11 @@ class LoadedPlugin:
     path: str = ""
     consecutive_failures: dict = field(default_factory=dict)  # {hook_name: count}
     widget_assets: dict = field(default_factory=dict)  # {widget_id: {"title","html","js","error"}}
+    settings_errors: list = field(default_factory=list)  # validate_manifest_settings() output;
+    # non-empty -> plugin stays state="ok" (lifecycle hooks still run), but
+    # its settings card is suppressed in favor of a visible error banner -
+    # a schema mistake is a developer-facing bug, not a reason to disable
+    # the plugin's actual function.
 
 
 class PluginRegistry:
@@ -333,9 +339,18 @@ def _load_plugin_dir(entry: Path, source: str, disabled_ids: set[str],
                              state="error", manifest=manifest, path=str(entry), error=str(e),
                              widget_assets=widget_assets)
 
+    settings_errors = []
+    try:
+        settings_errors = validate_manifest_settings(instance.settings_fields())
+        if settings_errors:
+            log.error("Plugin %s: settings schema errors: %s", pid, "; ".join(settings_errors))
+    except Exception as e:
+        settings_errors = [f"settings_fields() raised: {e}"]
+        log.error("Plugin %s: settings_fields() raised: %s", pid, e)
+
     return LoadedPlugin(id=pid, instance=instance, kind=manifest["kind"], source=source,
                          state="ok", manifest=manifest, path=str(entry),
-                         widget_assets=widget_assets)
+                         widget_assets=widget_assets, settings_errors=settings_errors)
 
 
 def _load_widget_assets(entry: Path) -> dict:

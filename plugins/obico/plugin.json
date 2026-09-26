@@ -8,5 +8,7 @@
   "icon": "👁",
   "kind": "shim",
   "entry": "plugin:ObicoPlugin",
-  "bundled": true
+  "bundled": true,
+  "license": "GPL-3.0",
+  "homepage": "https://gitea.it-drui.de/viewit/KX-Bridge-Release"
 }
