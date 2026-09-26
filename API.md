@@ -212,6 +212,29 @@ omitted, all currently-occupied AMS slots are auto-mapped.
 | GET | `/kx/spoolman/spools` | Proxied list of spools from the configured Spoolman server |
 | POST | `/kx/spoolman/active-spool` | Assign spool IDs to AMS slots: `{"slot_map": {"0": 42, "2": 17}}` (AMS slot index → Spoolman spool ID) |
 
+### Plugins (`/kx/plugin(s)/...`)
+
+See [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) for the full plugin
+authoring reference; this is just the wire surface.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/kx/plugins` | List every discovered plugin (bundled + user, enabled + disabled + errored) — `id`, `name`, `state`, `error`, `settings_errors`, `fields`, `widgets`, `values`, `configured`, `healthy` |
+| POST | `/kx/plugins/{id}/enable` | Enable a plugin, writes `config.ini`, restarts the bridge |
+| POST | `/kx/plugins/{id}/disable` | Disable a plugin, writes `config.ini`, restarts the bridge |
+| GET | `/kx/plugins/{id}/lang/{code}.json` | This plugin's own translation file for one language — never 404s, `{}` for any missing/invalid case |
+| `*` | `/kx/plugin/{id}/{anything}` | A plugin's own routes, namespaced automatically under its id (see `register_routes()` in PLUGIN_DEVELOPMENT.md §3.4) — note the singular `plugin` here vs. the plural `plugins` above, both are real and distinct |
+
+A bundled plugin migrated from a pre-v2 URL keeps answering its old path
+too, via `legacy_routes` in its manifest (e.g. `/kx/spoolman/status` still
+works alongside `/kx/plugin/spoolman/status`) — new integrations should
+only ever use the `/kx/plugin/<id>/...` form.
+
+**`/api/settings` and plugins:** plugin-owned fields are merged flat into
+the same top-level GET/POST payload as the core fields (no
+`payload["plugins"][<id>]` sub-object) — see PLUGIN_DEVELOPMENT.md §9 for
+how key collisions are avoided without one.
+
 ### Multi-printer management (`/kx/printers...`)
 
 | Method | Path | Purpose | Body |
