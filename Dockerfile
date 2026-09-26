@@ -1,11 +1,16 @@
 FROM python:3.11-slim-bookworm
 
+ARG TARGETVARIANT
+
 WORKDIR /app
 
-# No apt ffmpeg here - imageio-ffmpeg (requirements.txt) ships its own static
-# binary that camera.py already prefers, so the apt package (~700MB with its
-# codec libs) was unused dead weight.
-RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev && rm -rf /var/lib/apt/lists/*
+# imageio-ffmpeg (requirements.txt) ships its own static ffmpeg binary for
+# amd64 and arm64, so apt's ffmpeg (~700MB with its codec libs) is dead
+# weight there. It has NO binary for armv7 (32-bit ARM, e.g. Odroid/RPi
+# boards running an armhf OS) - imageio_ffmpeg.get_ffmpeg_exe() raises
+# "No ffmpeg exe could be found" at runtime on that variant (camera never
+# starts), so armv7 needs the real apt package as a fallback.
+RUN apt-get update && apt-get install -y --no-install-recommends gcc python3-dev $( [ "$TARGETVARIANT" = "v7" ] && echo ffmpeg ) && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && \

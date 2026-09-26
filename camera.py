@@ -24,16 +24,19 @@ log = logging.getLogger("bridge")
 # PyInstaller binary, otherwise next to this file.
 _BASE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 
-try:
-    import imageio_ffmpeg
-    def _find_ffmpeg() -> str:
+def _find_ffmpeg() -> str:
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    local = os.path.join(_BASE, exe_name)
+    if os.path.isfile(local):
+        return local
+    try:
+        import imageio_ffmpeg
         return imageio_ffmpeg.get_ffmpeg_exe()
-except ImportError:
-    def _find_ffmpeg() -> str:
-        exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
-        local = os.path.join(_BASE, exe_name)
-        if os.path.isfile(local):
-            return local
+    except Exception:
+        # No prebuilt binary for this platform (e.g. armv7/32-bit ARM boards -
+        # imageio-ffmpeg only ships amd64/arm64 binaries). Fall back to a
+        # system ffmpeg (apt package), which the Dockerfile installs on that
+        # variant for exactly this reason.
         return "ffmpeg"
 
 
