@@ -640,8 +640,9 @@ function _dashSetPluginWidgetEnabled(pluginId, widgetId, enabled){
   localStorage.setItem(DASH_PLUGIN_WIDGETS_KEY,JSON.stringify(m));
 }
 
-function collectPluginFields(body){
+function collectPluginFields(body, filterPluginId){
   _pluginFields.forEach(function(f){
+    if(filterPluginId&&f.pluginId!==filterPluginId)return;
     var el=document.getElementById(f.domId);
     if(!el)return;
     if(f.type==='bool'){
@@ -723,6 +724,11 @@ function _kxRefreshPlugins(){
   }).catch(function(){return [];});
 }
 
+// Plugins the last /kx/plugins response listed, keyed by id - the
+// settings dialog reads from this cache instead of re-fetching, so
+// opening it is instant and uses the exact same data the list row shows.
+var _pluginsById={};
+
 function loadPluginsPage(){
   fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
     // Wait for plugin translations to load first, so field labels
@@ -734,113 +740,120 @@ function loadPluginsPage(){
   }).catch(function(){});
 }
 
-// One GridStack item per plugin - the enable/disable row and (when active)
-// the plugin's own settings card are stacked inside a single card so the
-// whole plugin can be dragged/resized as one unit in edit mode.
-function _renderPluginManageCard(p, measureOnly){
-  var stateColor={ok:'var(--ok)',disabled:'var(--txt2)',error:'var(--err)',incompatible:'var(--warn, orange)'};
-  var outer=document.createElement('div');
+var _pluginsStateColor={ok:'var(--ok)',disabled:'var(--txt2)',error:'var(--err)',incompatible:'var(--warn, orange)'};
 
+// Compact list row: icon, name, version/source, status dot, enable/disable
+// button. Clicking the row (anywhere but the button) opens the full
+// settings (fields + widgets) in #plugin-settings-dialog - see
+// openPluginSettingsDialog(). No GridStack here any more; drag-and-drop
+// layout only ever made sense for the Dashboard's widget grid.
+function _renderPluginListRow(p){
   var row=document.createElement('div');
-  row.className='card';
-  var title=document.createElement('div');
-  title.className='card-title';
-  title.style.display='flex';title.style.justifyContent='space-between';title.style.alignItems='center';
+  row.className='plugin-list-row';
+  row.onclick=function(){openPluginSettingsDialog(p.id);};
 
   var left=document.createElement('span');
-  left.innerHTML='<span>'+(p.icon||'🧩')+'</span> <b></b> <span style="font-size:11px;color:var(--txt2)"></span>';
+  left.className='plugin-list-left';
+  left.innerHTML='<span>'+(p.icon||'🧩')+'</span> <b></b> <span class="plugin-list-meta"></span>';
   left.querySelector('b').textContent=p.name||p.id;
-  left.querySelectorAll('span')[1].textContent='v'+(p.version||'?')+(p.source==='bundled'?' · bundled':' · user');
+  left.querySelector('.plugin-list-meta').textContent='v'+(p.version||'?')+(p.source==='bundled'?' · bundled':' · user');
+  if(p.error){
+    var errNote=document.createElement('span');
+    errNote.className='plugin-list-meta';
+    errNote.style.color='var(--err)';
+    errNote.textContent=' — '+p.error;
+    left.appendChild(errNote);
+  }
 
   var right=document.createElement('span');
-  right.style.display='flex';right.style.alignItems='center';right.style.gap='8px';
+  right.className='plugin-list-right';
   var dot=document.createElement('span');
   dot.textContent='●';
-  dot.style.color=stateColor[p.state]||'var(--txt2)';
+  dot.style.color=_pluginsStateColor[p.state]||'var(--txt2)';
   dot.title=p.state;
   var btn=document.createElement('button');
   btn.className='btn btn-sm';
   var isDisabled=(p.state==='disabled');
   btn.textContent=isDisabled?'Aktivieren':'Deaktivieren';
-  btn.onclick=function(){togglePlugin(p.id, isDisabled);};
+  btn.onclick=function(e){e.stopPropagation();togglePlugin(p.id, isDisabled);};
   right.appendChild(dot);right.appendChild(btn);
 
-  title.appendChild(left);title.appendChild(right);
-  row.appendChild(title);
-
-  if(p.description){
-    var desc=document.createElement('div');
-    desc.style.fontSize='12px';desc.style.color='var(--txt2)';desc.style.marginTop='4px';
-    desc.textContent=p.description;
-    row.appendChild(desc);
-  }
-  if(p.error){
-    var err=document.createElement('div');
-    err.style.fontSize='11px';err.style.color='var(--err)';err.style.marginTop='4px';
-    err.textContent=p.error;
-    row.appendChild(err);
-  }
-  outer.appendChild(row);
-
-  if(p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length))){
-    outer.appendChild(_renderPluginCard(p, measureOnly));
-  }
-  return outer;
+  row.appendChild(left);row.appendChild(right);
+  return row;
 }
 
-var PLUGINS_CELL_HEIGHT=60;
-var PLUGINS_CELL_MARGIN=8;
-
 function renderPluginsPage(plugins){
-  var grid=document.getElementById('plugins-grid');
-  if(!grid)return;
-  grid.innerHTML='';
-  _pluginFields=[];
-  var state=_pluginsLoadState();
-  var savedById={};
-  if(state){(state.layout||[]).forEach(function(n){savedById[n.id]=n;});}
-
-  // First pass: render every card off-grid (still attached to the document,
-  // so scrollHeight is real) to measure how tall its actual content is -
-  // a fixed height-per-card guess left far too much empty space under
-  // short cards (e.g. Obico's single info line) and too little under long
-  // ones. Rounding up to whole grid cells is what GridStack itself expects.
-  // measureOnly=true: placeholder markup only, no registerSlot callbacks/
-  // network calls/field collection - those must fire exactly once, in the
-  // real pass below, not twice just because height has to be measured.
-  var measured=[];
+  var list=document.getElementById('plugins-list');
+  if(!list)return;
+  list.innerHTML='';
+  _pluginsById={};
   plugins.forEach(function(p){
-    var content=document.createElement('div');
-    content.className='grid-stack-item-content';
-    content.style.position='absolute';content.style.visibility='hidden';content.style.width='800px';content.style.height='auto';
-    content.appendChild(_renderPluginManageCard(p, true));
-    grid.appendChild(content);
-    var px=content.scrollHeight;
-    grid.removeChild(content);
-    var h=Math.max(3,Math.ceil((px+PLUGINS_CELL_MARGIN)/(PLUGINS_CELL_HEIGHT+PLUGINS_CELL_MARGIN)));
-    measured.push(h);
+    _pluginsById[p.id]=p;
+    list.appendChild(_renderPluginListRow(p));
   });
+}
 
-  var y=0;
-  plugins.forEach(function(p,i){
-    var item=document.createElement('div');
-    item.className='grid-stack-item';
-    item.setAttribute('gs-id',p.id);
-    // gs-x/y/w/h MUST be set before GridStack.init() reads the DOM below -
-    // otherwise GridStack assigns its own default (1x1) size to every item,
-    // which is why the cards first rendered as tiny empty boxes.
-    var saved=savedById[p.id];
-    var pos=saved||{x:0,y:y,w:12,h:measured[i]};
-    if(!saved)y+=measured[i];
-    item.setAttribute('gs-x',pos.x);item.setAttribute('gs-y',pos.y);
-    item.setAttribute('gs-w',pos.w);item.setAttribute('gs-h',pos.h);
-    var content=document.createElement('div');
-    content.className='grid-stack-item-content';
-    content.appendChild(_renderPluginManageCard(p));
-    item.appendChild(content);
-    grid.appendChild(item);
+// Renders this one plugin's settings card (fields + widgets, same
+// _renderPluginCard used everywhere else) into the dialog body and opens
+// it. _pluginFields is scoped to just this plugin first (see
+// closePluginSettingsDialog) so collectPluginFields(body, pluginId) only
+// ever has this plugin's entries to filter, even though the array itself
+// stays global.
+function openPluginSettingsDialog(pluginId){
+  var p=_pluginsById[pluginId];
+  if(!p)return;
+  var body=document.getElementById('psd-body');
+  body.innerHTML='';
+  setText('psd-title',(p.icon||'🧩')+' '+(p.name||p.id));
+  var saveBtn=document.getElementById('psd-save');
+  var hasSettings=p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length));
+  if(saveBtn)saveBtn.style.display=(p.fields&&p.fields.length)?'':'none';
+  if(hasSettings){
+    // _renderPluginCard already appends its own .card-title/fields/widgets -
+    // wrapping it directly as #psd-body's only child keeps the existing
+    // el.closest('.card') contract intact (#psd-body itself has class
+    // "card" too, so this nests one .card inside another - harmless, CSS
+    // doesn't key off first-child).
+    body.appendChild(_renderPluginCard(p));
+  }else if(p.description){
+    var desc=document.createElement('div');
+    desc.style.fontSize='12px';desc.style.color='var(--txt2)';
+    desc.textContent=p.description;
+    body.appendChild(desc);
+  }
+  document.getElementById('plugin-settings-dialog').classList.add('open');
+  document.getElementById('plugin-settings-dialog').dataset.pluginId=pluginId;
+}
+
+function closePluginSettingsDialog(){
+  document.getElementById('plugin-settings-dialog').classList.remove('open');
+  document.getElementById('psd-body').innerHTML='';
+  // Drop this plugin's field registrations - a re-open re-renders (and
+  // re-registers) them fresh, same idempotency guarantee registerSlot()
+  // already relies on elsewhere (_kxDropRegs).
+  var pluginId=document.getElementById('plugin-settings-dialog').dataset.pluginId;
+  if(pluginId)_pluginFields=_pluginFields.filter(function(f){return f.pluginId!==pluginId;});
+}
+
+function savePluginSettings(){
+  var pluginId=document.getElementById('plugin-settings-dialog').dataset.pluginId;
+  if(!pluginId)return;
+  var btn=document.getElementById('psd-save');
+  btn.disabled=true;btn.textContent='…';
+  var body={};
+  collectPluginFields(body, pluginId);
+  post('/api/settings', body).then(function(){
+    btn.textContent=T.update_restarting;
+    setTimeout(function(){
+      btn.disabled=false;
+      setText('psd-save',T.settings_save);
+      closePluginSettingsDialog();
+      loadPluginsPage();
+    },4000);
+  }).catch(function(e){
+    btn.disabled=false;setText('psd-save',T.settings_save);
+    clog('Plugin-Settings-Fehler: '+e,'msg-err');
   });
-  initPluginsGrid();
 }
 
 function togglePlugin(id, enable){
@@ -850,62 +863,6 @@ function togglePlugin(id, enable){
     }
   });
 }
-
-// ── Plugins page: drag/resize layout editor (GridStack, same library/pattern
-// as the main dashboard's initDashGrid - see "Dashboard Free Grid" below -
-// but simpler: one card per discovered plugin, no presets/hide-controls,
-// since the set of cards is dynamic (depends on which plugins are
-// installed) rather than a fixed list of 7 dashboard widgets.
-var PLUGINS_LAYOUT_STORAGE_KEY='pluginsLayout';
-var _pluginsGrid=null;
-var _pluginsEditing=false;
-
-function _pluginsLoadState(){
-  try{
-    var raw=localStorage.getItem(PLUGINS_LAYOUT_STORAGE_KEY);
-    if(!raw)return null;
-    var s=JSON.parse(raw);
-    return (s&&Array.isArray(s.layout))?s:null;
-  }catch(e){return null;}
-}
-function _pluginsSaveState(){
-  if(!_pluginsGrid)return;
-  localStorage.setItem(PLUGINS_LAYOUT_STORAGE_KEY,JSON.stringify({layout:_pluginsGrid.save(false)}));
-}
-
-function initPluginsGrid(){
-  var el=document.getElementById('plugins-grid');
-  if(!el||typeof GridStack==='undefined')return;
-  if(_pluginsGrid){_pluginsGrid.destroy(false);_pluginsGrid=null;}
-  // Items already carry correct gs-x/y/w/h attributes (set in
-  // renderPluginsPage before this runs) - GridStack.init() picks those up
-  // directly from the DOM, same as the dashboard's initDashGrid does for
-  // its static HTML cards.
-  _pluginsGrid=GridStack.init({
-    cellHeight:60,
-    margin:8,
-    staticGrid:!_pluginsEditing,
-    columnOpts:{breakpoints:[{w:700,c:1}]},
-    draggable:{cancel:'input,textarea,button,select,option,img,.slider'},
-  },el);
-  _pluginsGrid.on('change',function(){if(_pluginsEditing)_pluginsSaveState();});
-}
-
-function togglePluginsEdit(){
-  if(!_pluginsGrid)return;
-  _pluginsEditing=!_pluginsEditing;
-  _pluginsGrid.setStatic(!_pluginsEditing);
-  document.getElementById('plugins-grid').classList.toggle('editing',_pluginsEditing);
-  setText('plugins-lbl-edit',_pluginsEditing?(T.plugins_edit_done||'Fertig'):(T.plugins_edit||'Anordnen'));
-  document.getElementById('plugins-reset-btn').style.display=_pluginsEditing?'':'none';
-  if(!_pluginsEditing)_pluginsSaveState();
-}
-
-function resetPluginsLayout(){
-  localStorage.removeItem(PLUGINS_LAYOUT_STORAGE_KEY);
-  loadPluginsPage();
-}
-
 
 function _aceAutoRefillGet(aceId){return !!aceAutoRefillPrefs[String(aceId)];}
 function _aceAutoRefillSet(aceId,on){
@@ -1281,8 +1238,6 @@ function applyLang(){
   setText('setcat-lbl-plugins',T.settings_cat_plugins||'Plugins');
   setText('modal-sec-plugins',T.settings_cat_plugins||'Plugins');
   setText('plugins-hint',T.settings_plugins_hint||'Änderungen erfordern einen Bridge-Neustart.');
-  setText('plugins-reset-btn',T.plugins_reset||'Zurücksetzen');
-  if(!_pluginsEditing)setText('plugins-lbl-edit',T.plugins_edit||'Anordnen');
   setText('setcat-lbl-system',T.settings_version||'System');
   setText('lbl-set-lang',T.settings_cat_language||'Sprache');
   setText('lbl-set-theme',T.settings_cat_theme||'Hell / Dunkel umschalten');

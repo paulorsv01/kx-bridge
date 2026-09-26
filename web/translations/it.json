@@ -358,8 +358,6 @@
   "update_error": "Errore",
   "update_none": "Già aggiornato",
   "update_restarting": "Riavvio in corso...",
-  "plugins_edit": "Organizza",
-  "plugins_edit_done": "Fatto",
   "settings_plugins_hint": "Le modifiche richiedono un riavvio del bridge.",
   "plugins_widget_show_on_dashboard": "Mostra sulla dashboard"
 }

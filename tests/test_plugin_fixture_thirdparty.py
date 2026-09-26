@@ -156,6 +156,7 @@ async def test_third_party_plugin_settings_survive_a_full_api_settings_post(clie
         )
         acme = reg.get("acme_thirdparty").instance
         bridge._service_plugins.append(acme)
+        bridge._settings_capable_plugins.append(acme)
         try:
             resp = await c.post("/api/settings", json={
                 "printer_ip": "192.168.1.50", "mqtt_port": 9883,
@@ -168,3 +169,4 @@ async def test_third_party_plugin_settings_survive_a_full_api_settings_post(clie
             assert "greeting = yo" in content
         finally:
             bridge._service_plugins.remove(acme)
+            bridge._settings_capable_plugins.remove(acme)

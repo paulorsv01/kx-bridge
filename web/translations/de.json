@@ -372,8 +372,6 @@
   "update_error": "Fehler",
   "update_none": "Bereits aktuell",
   "update_restarting": "Starte neu...",
-  "plugins_edit": "Anordnen",
-  "plugins_edit_done": "Fertig",
   "settings_plugins_hint": "Änderungen erfordern einen Bridge-Neustart.",
   "plugins_widget_show_on_dashboard": "Auf Dashboard anzeigen"
 }

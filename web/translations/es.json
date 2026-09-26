@@ -372,8 +372,6 @@
   "update_error": "Error",
   "update_none": "Ya actualizado",
   "update_restarting": "Reiniciando...",
-  "plugins_edit": "Organizar",
-  "plugins_edit_done": "Listo",
   "settings_plugins_hint": "Los cambios requieren reiniciar el bridge.",
   "plugins_widget_show_on_dashboard": "Mostrar en el panel"
 }

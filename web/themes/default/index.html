@@ -683,25 +683,23 @@
             </div>
           </div>
 
-          <!-- Plugins - Verwaltung (aktivieren/deaktivieren, Status) plus die
-               Settings-Card jedes aktiven Plugins, generisch aus dessen
-               Schema gerendert (siehe renderPluginsPage in app.js). Spoolman,
-               KXGauge und Obico sind hier vollwertige Plugins wie jedes
-               dritte - keine hardcodierten Karten mehr im Hauptprogramm. -->
+          <!-- Plugins - kompakte Liste (Icon, Name, Status, An/Aus); Klick auf
+               eine Zeile öffnet die vollen Settings (Felder + Widgets) dieses
+               Plugins im plugin-settings-dialog-Modal weiter unten, generisch
+               aus dessen Schema gerendert (siehe openPluginSettingsDialog in
+               app.js). Spoolman, KXGauge und Obico sind hier vollwertige
+               Plugins wie jedes dritte - keine hardcodierten Karten mehr im
+               Hauptprogramm. -->
           <div class="set-group" id="setgrp-plugins">
             <div class="card">
-              <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
-                <span><span>🧩</span> <span id="modal-sec-plugins">Plugins</span></span>
-                <span style="display:flex;gap:6px;align-items:center">
-                  <button type="button" class="btn btn-sm" id="plugins-reset-btn" onclick="resetPluginsLayout()" style="display:none">Zurücksetzen</button>
-                  <button type="button" class="btn btn-sm" id="plugins-edit-btn" onclick="togglePluginsEdit()"><span id="plugins-lbl-edit">Anordnen</span></button>
-                </span>
+              <div class="card-title">
+                <span>🧩</span> <span id="modal-sec-plugins">Plugins</span>
               </div>
               <div style="font-size:12px;color:var(--txt2);margin-bottom:10px" id="plugins-hint">
                 Änderungen erfordern einen Bridge-Neustart.
               </div>
             </div>
-            <div class="grid-stack" id="plugins-grid"></div>
+            <div class="plugins-list" id="plugins-list"></div>
           </div>
 
           <!-- System -->
@@ -786,6 +784,24 @@
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button id="fd-cancel" onclick="closeFilamentDialog()" style="padding:8px 16px;background:var(--raised);border:1px solid var(--border);border-radius:8px;color:var(--txt);cursor:pointer">Abbrechen</button>
       <button id="fd-print" onclick="confirmFilamentPrint()" style="padding:8px 18px;background:var(--accent);color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600">▶ Drucken</button>
+    </div>
+  </div>
+</div>
+<!-- Plugin-Settings-Dialog: Felder + Widgets EINES Plugins, siehe
+     openPluginSettingsDialog/closePluginSettingsDialog/savePluginSettings
+     in app.js. Der Body-Container braucht die Klasse "card", weil manche
+     Widget-Skripte (z.B. Spoolmans "Verbindung testen") per
+     el.closest('.card') ein Geschwister-Feld erreichen. -->
+<div class="modal-overlay" id="plugin-settings-dialog" onclick="if(event.target===this)closePluginSettingsDialog()">
+  <div class="modal-box" style="max-width:480px;width:100%">
+    <div class="modal-header" style="margin-bottom:14px">
+      <span class="modal-title" id="psd-title" style="font-size:14px"></span>
+      <button onclick="closePluginSettingsDialog()" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--txt2)">✕</button>
+    </div>
+    <div class="card" id="psd-body" style="max-height:60vh;overflow-y:auto;margin-bottom:14px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="closePluginSettingsDialog()" style="padding:8px 16px;background:var(--raised);border:1px solid var(--border);border-radius:8px;color:var(--txt);cursor:pointer" id="psd-cancel">Abbrechen</button>
+      <button class="modal-save" id="psd-save" onclick="savePluginSettings()" style="margin:0;padding:8px 18px">Speichern &amp; Neustart</button>
     </div>
   </div>
 </div>

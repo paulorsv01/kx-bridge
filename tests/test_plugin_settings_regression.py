@@ -81,3 +81,31 @@ async def test_settings_post_partial_body_does_not_touch_absent_fields(client):
 
     assert "server = http://existing:7912" in content
     assert "sync_rate = 99" in content
+
+
+@pytest.mark.asyncio
+async def test_settings_post_reaches_a_bundled_shim_plugins_own_fields(client):
+    """_example_widget is a kind="shim" bundled plugin that declares
+    settings_fields() (see plugins/_example_widget/plugin.py) purely as a
+    copy-paste settings reference. Regression: /api/settings used to only
+    iterate ServicePlugin instances, so a shim's own fields were silently
+    never written even though the frontend rendered and submitted them -
+    now covered by bridge._settings_capable_plugins (services + shims that
+    got a PluginConfig attached)."""
+    c, bridge = client
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config_path = pathlib.Path(tmpdir) / "config.ini"
+        bridge._find_config_path = lambda: config_path
+        bridge._restart_bridge = lambda: None
+
+        resp = await c.post("/api/settings", json={
+            "printer_ip": "192.168.1.50", "mqtt_port": 9883,
+            "example_string": "hello-test",
+        })
+        assert resp.status == 200
+
+        content = config_path.read_text(encoding="utf-8")
+
+    assert "[plugin:_example_widget]" in content
+    assert "string_field = hello-test" in content

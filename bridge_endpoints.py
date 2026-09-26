@@ -2021,7 +2021,7 @@ class EndpointsMixin:
             "visible_vendors":  self._visible_vendors,
             "ace_dry_presets":  self._ace_dry_presets,
         }
-        for plugin in self._service_plugins:
+        for plugin in self._settings_capable_plugins:
             payload.update(plugin.settings_schema())
         return web.json_response(payload)
 
@@ -2081,9 +2081,8 @@ class EndpointsMixin:
         elif cfg.has_option("bridge", "printer_name"):
             cfg.remove_option("bridge", "printer_name")
 
-        for plugin in self._service_plugins:
-            if getattr(plugin, "cfg", None) is not None:
-                plugin.cfg.apply(cfg, data)
+        for plugin in self._settings_capable_plugins:
+            plugin.cfg.apply(cfg, data)
 
         incoming_presets = data.get("ace_dry_presets") if isinstance(data, dict) else None
         presets = self._sanitize_ace_dry_presets(incoming_presets if isinstance(incoming_presets, dict) else self._ace_dry_presets)
@@ -2109,9 +2108,8 @@ class EndpointsMixin:
         # even if a plugin's PluginConfig was built against a different path
         # than config_path (only possible in tests that sandbox
         # _find_config_path() after the bridge/plugins were constructed).
-        for plugin in self._service_plugins:
-            if getattr(plugin, "cfg", None) is not None:
-                plugin.cfg.refresh_from(cfg)
+        for plugin in self._settings_capable_plugins:
+            plugin.cfg.refresh_from(cfg)
         self._plugins.dispatch("on_settings_changed", self)
         # Send the response, then restart
         response = web.json_response({"status": "restarting"})

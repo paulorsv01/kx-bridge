@@ -280,6 +280,17 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         )
         self._service_plugins = self._plugins.active_services()
         self._shim_plugins = self._plugins.active_shims()
+        # Settings GET/POST needs every plugin that HAS settings, not just
+        # ServicePlugins - a ProtocolShimPlugin may declare settings_fields()
+        # too (its docstring says so; the example plugin does, as a static
+        # info widget or pure settings-schema reference) and still gets a
+        # PluginConfig attached by the loader when it does. Filtering by
+        # `cfg is not None` rather than `kind` keeps this correct regardless
+        # of which base class a plugin happens to use.
+        self._settings_capable_plugins = [
+            p for p in (self._service_plugins + self._shim_plugins)
+            if getattr(p, "cfg", None) is not None
+        ]
         # Back-compat accessors for the three bundled plugins - None when
         # disabled or failed to load; call sites using these directly (not
         # via _service_plugins/_shim_plugins) must handle that.

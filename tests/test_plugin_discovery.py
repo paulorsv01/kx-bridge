@@ -310,3 +310,49 @@ def test_settings_schema_ok_leaves_settings_errors_empty(tmp_path):
     reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
 
     assert reg.get("svcplug").settings_errors == []
+
+
+def test_shim_plugin_with_settings_fields_gets_a_cfg_attached(tmp_path):
+    """A ProtocolShimPlugin (kind="shim") may still declare settings_fields()
+    - its docstring says so, and the bundled example plugin does, to double
+    as a copy-paste settings reference. Regression: the loader used to call
+    cls() for every non-service plugin and never look at settings_fields()
+    at all, so a shim's declared fields never got a PluginConfig attached -
+    settings_schema()'s default (self.cfg.as_dict() if self.cfg else {})
+    silently returned {} for a shim with real fields, and /api/settings
+    (bridge_endpoints.py) never saw its values either, since it only ever
+    iterated the bridge's ServicePlugin list."""
+    body = """
+        from bridge_plugins import ProtocolShimPlugin
+
+        class MyShim(ProtocolShimPlugin):
+            def register_routes(self, router, bridge):
+                pass
+            @classmethod
+            def settings_fields(cls):
+                return [{"key": "shim_greeting", "option": "greeting",
+                         "type": "string", "default": "hi"}]
+    """
+    _write_plugin(tmp_path, "shimwithsettings", _SHIM_MANIFEST("shimwithsettings"), body)
+
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
+
+    lp = reg.get("shimwithsettings")
+    assert lp.state == "ok"
+    assert getattr(lp.instance, "cfg", None) is not None
+    assert lp.instance.cfg.get("shim_greeting") == "hi"
+    assert lp.instance.settings_schema() == {"shim_greeting": "hi"}
+
+
+def test_shim_plugin_without_settings_fields_gets_no_cfg(tmp_path):
+    """The common case (Obico, mqtt_debug): a shim with no settings_fields()
+    at all must NOT get a PluginConfig - matches the pre-existing "only a
+    shim that actually declares fields needs one" contract documented on
+    ProtocolShimPlugin."""
+    _write_plugin(tmp_path, "shimplug", _SHIM_MANIFEST("shimplug"), _SHIM_BODY)
+
+    reg = PluginRegistry.discover([("user", tmp_path)], disabled_ids=set(), cfg_path=_cfg_path(tmp_path))
+
+    lp = reg.get("shimplug")
+    assert lp.state == "ok"
+    assert getattr(lp.instance, "cfg", None) is None

@@ -452,13 +452,26 @@ def _import_and_instantiate(entry: Path, manifest: dict, cfg_path: Path,
     if not (isinstance(cls, type) and issubclass(cls, expected_base)):
         raise TypeError(f"{manifest['entry']} is not a subclass of {expected_base.__name__}")
 
-    if kind != "service":
-        return cls()
-
     # settings_fields() is a classmethod precisely so it's callable here,
     # before the plugin exists - PluginConfig needs the field list to know
-    # what to read/coerce, and the plugin's __init__ needs a ready cfg.
+    # what to read/coerce, and a ServicePlugin's __init__ needs a ready cfg.
     fields = cls.settings_fields()
+
+    if kind != "service":
+        instance = cls()
+        # A shim may still declare settings_fields() (ProtocolShimPlugin's
+        # own docstring says so - a static info widget or, like the example
+        # plugin, a pure settings-schema reference) even though its
+        # constructor takes no (cfg, printer_id) args. Attach cfg the same
+        # way a ServicePlugin gets it, after construction, so
+        # settings_schema()'s default (self.cfg.as_dict()) isn't silently {}
+        # for a shim that actually has fields.
+        if fields:
+            field_keys = {f["key"] for f in fields}
+            overrides = {k: v for k, v in printer_dict.items() if k in field_keys}
+            instance.cfg = PluginConfig(pid, fields, cfg_path, overrides=overrides)
+        return instance
+
     field_keys = {f["key"] for f in fields}
     overrides = {k: v for k, v in printer_dict.items() if k in field_keys}
     cfg = PluginConfig(pid, fields, cfg_path, overrides=overrides)

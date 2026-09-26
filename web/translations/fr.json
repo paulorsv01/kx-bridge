@@ -358,8 +358,6 @@
   "update_error": "Erreur",
   "update_none": "Déjà à jour",
   "update_restarting": "Redémarrage…",
-  "plugins_edit": "Organiser",
-  "plugins_edit_done": "Terminé",
   "settings_plugins_hint": "Les modifications nécessitent un redémarrage du bridge.",
   "plugins_widget_show_on_dashboard": "Afficher sur le tableau de bord"
 }

@@ -372,8 +372,6 @@
   "update_error": "错误",
   "update_none": "已是最新版本",
   "update_restarting": "重启中...",
-  "plugins_edit": "排列",
-  "plugins_edit_done": "完成",
   "settings_plugins_hint": "更改需要重启桥接服务。",
   "plugins_widget_show_on_dashboard": "在仪表盘上显示"
 }

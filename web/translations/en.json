@@ -372,8 +372,6 @@
   "update_error": "Error",
   "update_none": "Already up to date",
   "update_restarting": "Restarting...",
-  "plugins_edit": "Arrange",
-  "plugins_edit_done": "Done",
   "settings_plugins_hint": "Changes require a bridge restart.",
   "plugins_widget_show_on_dashboard": "Show on dashboard"
 }
