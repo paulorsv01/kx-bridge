@@ -103,48 +103,5 @@ M400
 M117 Printing...
 ```
 
-### Offene Punkte / Risiken Variante B
-
-1. **Ungeprüft, ob die Firmware `UNWIND_FILAMENT`/`FEED_FILAMENT` aus einer
-   hochgeladenen Datei annimmt.** Beide existieren im Binary, aber evtl. nur über den
-   internen/gRPC-Dispatch erreichbar.
-2. **`[initial_tool]` liefert den Extruder-Index (0-basiert), nicht zwingend den
-   ACE-Slot-Index.** Bei Single-Extruder-Multi-Material ist das meist identisch, muss
-   aber verifiziert werden – falsch geladener Slot = falsche Farbe.
-3. **`LENGTH=600` ist geraten.** Firmware-Validierung erlaubt 1–5000 mm. Der reale
-   Weg von der ACE-Box zur Düse ist unbekannt; zu wenig = kein Material an der Düse,
-   zu viel = Überfüllung.
-4. **Der Purge lässt sich damit vermutlich trotzdem nicht vermeiden** – die Firmware
-   prüft beim ersten `T[n]` erneut und purged bei Abweichung selbst.
-
----
-
-## Was der Reddit-Code falsch macht (Abgleich mit dem Binary)
-
-| Zeile im Reddit-Code | Befund |
-|---|---|
-| `BED_MESH_CLEAR` | existiert nicht → wirkungslos |
-| `BED_MESH_PROFILE LOAD="default"` | existiert nicht → Mesh wird NICHT geladen |
-| `LEVIQ2_AUTO_ZOFFSET` | nur UI-Menütext, kein Befehl → **Z-Offset wird nie ermittelt** |
-| `G28 W` | existiert nicht (nur `G28`, `G28 X/Y/Z`, `G28 X Y`) |
-| `OPEN_STEALTHCHOP` | existiert nicht → Achsen bleiben im Torque-Modus |
-| 24 manuelle `G1`-Wischzeilen | unnötig – `LEVIQ_WIPING` macht das mit korrekter Geometrie |
-
-Die im Reddit-Code genutzten Wisch-Koordinaten (`X46–X90, Y269/270, Z-0.8`) weichen
-zudem von den Firmware-Werten ab (`[printer_macro] wipe_xy_reference: 98,258`,
-`wipe_z: -1.5`; `[leviQ3] wiping_position: 274.0,-6.0,3`).
-
----
-
-## Empfohlenes Vorgehen
-
-1. **Variante A** ins Machine-Profil eintragen, `G9111`-Zeile ersetzen.
-2. Testdruck mit **einer** Farbe, Slot 1. Beobachten: Wischt er? Findet er Z-Offset?
-   Haftet die erste Schicht?
-3. Erst danach Variante B, und dort zuerst **nur** `UNWIND_FILAMENT INDEX=-1`
-   hinzufügen (ohne `FEED_FILAMENT`), um zu sehen ob der Befehl überhaupt greift.
-4. Unabhängig davon: `printer_flush_multiplier` (aktuell 0.7) senken – das ist der
-   risikoloseste Hebel gegen zu viel Purge.
-
 **Sicherheit:** Läuft `LEVIQ_AUTO_ZOFFSET` nicht korrekt, drückt die Düse ins Bett.
 Beim ersten Test danebenstehen und notfalls abbrechen.
