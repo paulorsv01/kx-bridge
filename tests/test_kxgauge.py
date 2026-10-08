@@ -285,3 +285,118 @@ async def test_no_kxgauge_configured_callbacks_are_noop():
     bridge._on_temp({"data": {"curr_nozzle_temp": 200, "target_nozzle_temp": 200,
                                "curr_hotbed_temp": 60, "target_hotbed_temp": 60}})
     bridge._on_print({"state": "printing", "data": {}})
+
+
+# ── KXGaugeClient.set_text (text label) ─────────────────────────────────────
+
+def test_set_text_sends_get_and_dedupes():
+    kg = KXGaugeClient("http://192.168.1.99")
+    with patch("requests.get") as mock_get:
+        mock_get.return_value = MagicMock(raise_for_status=lambda: None)
+        kg.set_text("14:32")
+        kg.set_text("14:32")  # same value again - must not re-send
+    assert mock_get.call_count == 1
+    assert mock_get.call_args[0][0] == "http://192.168.1.99/text/14%3A32"
+
+
+def test_set_text_sends_again_after_change():
+    kg = KXGaugeClient("http://192.168.1.99")
+    with patch("requests.get") as mock_get:
+        mock_get.return_value = MagicMock(raise_for_status=lambda: None)
+        kg.set_text("50%")
+        kg.set_text("75%")
+    assert mock_get.call_count == 2
+    assert mock_get.call_args[0][0] == "http://192.168.1.99/text/75%25"
+
+
+def test_set_text_empty_value_sends_reset():
+    kg = KXGaugeClient("http://192.168.1.99")
+    with patch("requests.get") as mock_get:
+        mock_get.return_value = MagicMock(raise_for_status=lambda: None)
+        kg.set_text("")
+    assert mock_get.call_args[0][0] == "http://192.168.1.99/text/reset"
+
+
+def test_set_text_caps_at_12_chars():
+    kg = KXGaugeClient("http://192.168.1.99")
+    with patch("requests.get") as mock_get:
+        mock_get.return_value = MagicMock(raise_for_status=lambda: None)
+        kg.set_text("this is way too long for the display")
+    sent = mock_get.call_args[0][0].rsplit("/text/", 1)[1]
+    from urllib.parse import unquote
+    assert len(unquote(sent)) == 12
+
+
+# ── on_poll_tick: text source formatting ────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_poll_tick_off_source_never_calls_set_text(kxgauge_client):
+    c, bridge = kxgauge_client
+    bridge._kxgauge_plugin.client.set_text = MagicMock()
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})
+    bridge._kxgauge_plugin.client.set_text.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_poll_tick_clock_source_sends_current_time():
+    bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1,
+                           text_source="clock")
+    bridge._kxgauge_plugin.client.set_text = MagicMock()
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})
+    bridge._kxgauge_plugin.client.set_text.assert_called_once()
+    sent = bridge._kxgauge_plugin.client.set_text.call_args[0][0]
+    assert len(sent) == 5 and sent[2] == ":"  # "HH:MM"
+
+
+@pytest.mark.asyncio
+async def test_poll_tick_remain_time_source_formats_hours_and_minutes():
+    bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1,
+                           text_source="remain_time")
+    bridge._state["remain_time"] = 2 * 3600 + 15 * 60  # 2h15m
+    bridge._kxgauge_plugin.client.set_text = MagicMock()
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})
+    bridge._kxgauge_plugin.client.set_text.assert_called_once_with("2h15m")
+
+
+@pytest.mark.asyncio
+async def test_poll_tick_remain_time_source_formats_minutes_only_under_an_hour():
+    bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1,
+                           text_source="remain_time")
+    bridge._state["remain_time"] = 45 * 60
+    bridge._kxgauge_plugin.client.set_text = MagicMock()
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})
+    bridge._kxgauge_plugin.client.set_text.assert_called_once_with("45m")
+
+
+@pytest.mark.asyncio
+async def test_poll_tick_remain_time_zero_clears_the_label():
+    bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1,
+                           text_source="remain_time")
+    bridge._state["remain_time"] = 0
+    bridge._kxgauge_plugin.client.set_text = MagicMock()
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})
+    bridge._kxgauge_plugin.client.set_text.assert_called_once_with("")
+
+
+@pytest.mark.asyncio
+async def test_poll_tick_progress_source_formats_percentage():
+    bridge = _make_bridge(kxgauge_url="http://192.168.1.77", kxgauge_enabled=1,
+                           text_source="progress")
+    bridge._state["progress"] = 0.42
+    bridge._kxgauge_plugin.client.set_text = MagicMock()
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})
+    bridge._kxgauge_plugin.client.set_text.assert_called_once_with("42%")
+
+
+@pytest.mark.asyncio
+async def test_poll_tick_disabled_kxgauge_is_noop():
+    bridge = _make_bridge(text_source="clock")  # no client - disabled
+    bridge._plugins.dispatch("on_poll_tick", bridge, None, {})  # must not raise
+
+
+@pytest.mark.asyncio
+async def test_settings_roundtrip_includes_text_source_default(kxgauge_client):
+    c, bridge = kxgauge_client
+    resp = await c.get("/api/settings")
+    data = await resp.json()
+    assert data["kxgauge_text_source"] == "off"

@@ -6,5 +6,6 @@
   "settings_kxgauge_url": "Geräte-URL",
   "settings_kxgauge_mapping": "Temperatur-Emotion-Zuordnung",
   "lbl_kxgauge_connected": "verbunden",
-  "lbl_kxgauge_unreachable": "nicht erreichbar"
+  "lbl_kxgauge_unreachable": "nicht erreichbar",
+  "settings_kxgauge_text_source": "Text-Anzeige (Uhrzeit/Restzeit/Fortschritt)"
 }

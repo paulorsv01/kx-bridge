@@ -6,5 +6,6 @@
   "settings_kxgauge_url": "设备地址",
   "settings_kxgauge_mapping": "温度-表情映射",
   "lbl_kxgauge_connected": "已连接",
-  "lbl_kxgauge_unreachable": "无法访问"
+  "lbl_kxgauge_unreachable": "无法访问",
+  "settings_kxgauge_text_source": "文本显示（时间/剩余时间/进度）"
 }

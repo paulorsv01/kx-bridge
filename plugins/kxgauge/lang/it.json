@@ -6,5 +6,6 @@
   "settings_kxgauge_url": "URL dispositivo",
   "settings_kxgauge_mapping": "Mappatura temperatura-emozione",
   "lbl_kxgauge_connected": "connesso",
-  "lbl_kxgauge_unreachable": "non raggiungibile"
+  "lbl_kxgauge_unreachable": "non raggiungibile",
+  "settings_kxgauge_text_source": "Display testo (ora/tempo rimanente/avanzamento)"
 }

@@ -13,6 +13,7 @@ Licensed under GPLv3 — see LICENSE in the project root. See NOTICE.md.
 """
 
 import logging
+import time
 
 import aiohttp
 
@@ -21,6 +22,14 @@ from bridge_plugins import ServicePlugin
 from kxgauge_client import KXGaugeClient
 
 log = logging.getLogger("bridge")
+
+# Sources for the optional text label (see kxgauge_client.set_text /
+# firmware's planned /text/<value> endpoint). Deliberately a small, named
+# set rather than letting the user type a format string - "off" is the
+# default so existing installations keep behaving exactly as before this
+# field existed. Adding a new source later is one more option here plus
+# one more branch in _text_for_source, never a firmware change.
+KXGAUGE_TEXT_SOURCES = ("off", "clock", "remain_time", "progress")
 
 
 class KXGaugePlugin(ServicePlugin):
@@ -71,6 +80,39 @@ class KXGaugePlugin(ServicePlugin):
                 if emotion:
                     self.client.set_emotion(emotion)
 
+    def on_poll_tick(self, ctx, box_data, activity_map) -> None:
+        """The text label's data (clock, remaining time, progress) isn't
+        tied to any MQTT event - the clock changes on its own, and the
+        other two should stay current even between print/report messages.
+        on_poll_tick (every poll_interval, default 3s) is the only hook
+        that fires regardless of MQTT traffic. The client's own set_text()
+        dedupes against the last string actually sent, so a 3s tick
+        producing the same minute/percentage repeatedly costs nothing
+        beyond this cheap formatting."""
+        if not self.client:
+            return
+        source = self.cfg.kxgauge_text_source
+        if source == "off":
+            return
+        text = self._text_for_source(ctx, source)
+        if text is not None:
+            self.client.set_text(text)
+
+    def _text_for_source(self, ctx, source: str) -> str | None:
+        if source == "clock":
+            return time.strftime("%H:%M")
+        if source == "remain_time":
+            seconds = ctx.state.get("remain_time") or 0
+            if seconds <= 0:
+                return ""
+            h, rem = divmod(int(seconds), 3600)
+            m = rem // 60
+            return f"{h}h{m:02d}m" if h else f"{m}m"
+        if source == "progress":
+            pct = ctx.state.get("progress") or 0
+            return f"{round(pct * 100)}%" if pct else ""
+        return None
+
     # ── settings integration ─────────────────────────────────────────────────
 
     @classmethod
@@ -94,6 +136,9 @@ class KXGaugePlugin(ServicePlugin):
              "legacy_section": "kxgauge_mapping",
              "label_key": "settings_kxgauge_mapping", "keys": list(DEFAULT_KXGAUGE_MAPPING.keys()),
              "value_options": sorted(KXGAUGE_VALID_EMOTIONS), "default": dict(DEFAULT_KXGAUGE_MAPPING)},
+            {"key": "kxgauge_text_source", "option": "text_source", "type": "enum",
+             "label_key": "settings_kxgauge_text_source",
+             "options": list(KXGAUGE_TEXT_SOURCES), "default": "off"},
         ]
 
     def settings_widgets(self) -> list[dict]:

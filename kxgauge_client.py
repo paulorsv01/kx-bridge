@@ -13,6 +13,7 @@ Copyright (C) 2026 viewit (KX-Bridge contributors)
 Licensed under GPLv3 — see LICENSE in the project root. See NOTICE.md.
 """
 import logging
+from urllib.parse import quote
 
 log = logging.getLogger("kobrax.kxgauge")
 
@@ -36,6 +37,7 @@ class KXGaugeClient:
         self._last_emotion: str | None = None
         self._last_heat_celsius: float | None = None
         self._peak_sent = False
+        self._last_text: str | None = None
 
     def _get(self, path: str) -> bool:
         try:
@@ -72,3 +74,19 @@ class KXGaugeClient:
             return
         if self._get(f"/heat/celsius/{value:.1f}"):
             self._last_heat_celsius = value
+
+    def set_text(self, value: str) -> None:
+        """Shows an arbitrary short string on the board's secondary text
+        label (see firmware API's planned /text/<urlencoded-value> - a
+        generic display primitive, not tied to any specific data source;
+        the plugin decides whether that's a clock, remaining print time,
+        or progress). Empty value clears the label via /text/reset,
+        mirroring /heat/peak/reset's shape. Capped defensively to the same
+        12 chars the firmware caps at server-side - never rely solely on
+        the other end's limit."""
+        value = (value or "").strip()[:12]
+        if value == self._last_text:
+            return
+        path = "/text/reset" if not value else f"/text/{quote(value, safe='')}"
+        if self._get(path):
+            self._last_text = value

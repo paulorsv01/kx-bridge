@@ -6,5 +6,6 @@
   "settings_kxgauge_url": "Device URL",
   "settings_kxgauge_mapping": "Temperature-emotion mapping",
   "lbl_kxgauge_connected": "connected",
-  "lbl_kxgauge_unreachable": "unreachable"
+  "lbl_kxgauge_unreachable": "unreachable",
+  "settings_kxgauge_text_source": "Text display (clock/remaining time/progress)"
 }

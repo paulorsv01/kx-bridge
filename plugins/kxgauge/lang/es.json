@@ -6,5 +6,6 @@
   "settings_kxgauge_url": "URL del dispositivo",
   "settings_kxgauge_mapping": "Asignación temperatura-emoción",
   "lbl_kxgauge_connected": "conectado",
-  "lbl_kxgauge_unreachable": "inalcanzable"
+  "lbl_kxgauge_unreachable": "inalcanzable",
+  "settings_kxgauge_text_source": "Pantalla de texto (hora/tiempo restante/progreso)"
 }
