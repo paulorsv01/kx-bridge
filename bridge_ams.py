@@ -541,47 +541,15 @@ class AmsFilamentMixin:
         self._state["light_brightness"] = int(d.get("brightness", 80))
         self._push_status_update()
 
-    # OrcaSlicer filament preset IDs (MoonrakerPrinterAgent.cpp mapping)
-    # Default mapping per material type when the user has not set a slot
-    # profile override. For the Kobra X we prefer Anycubic's own
-    # filament IDs from the `@Anycubic Kobra X 0.4 nozzle` profiles - those
-    # are printer-specific is_compatible and are picked up by OrcaSlicer directly
-    # matched. Library fallbacks (OGF*) only for material types without
-    # Kobra X-specific Anycubic profile - their @system profiles have
-    # `compatible_printers: []` (= compatible with all printers).
-    _TRAY_INFO_IDX = {
-        # Anycubic-eigene Kobra-X-Profile
-        "PLA":        "GFPLA",
-        "PLA+":       "GFPLA+",
-        "PLA SILK":   "GFPLA Silk",
-        "PLA-SILK":   "GFPLA Silk",
-        "PLASILK":    "GFPLA Silk",
-        "SILK PLA":   "GFPLA Silk",
-        "PLA MATTE":  "GFPLA",
-        "PLA-MATTE":  "GFPLA",
-        "PLA MARBLE": "GFPLA",
-        "PLA WOOD":   "GFPLA",
-        "PETG":       "GFPETG",
-        "PETG+":      "GFPETG",
-        "ABS":        "GFABS",
-        "ASA":        "GFASA",
-        "TPU":        "GFTPU 95A",
-        "TPE":        "GFTPU 95A",
-        "PVA":        "GFPVA",
-        # Kein Anycubic-Kobra-X-Profil → Library-Fallback
-        "PLA-CF":     "OGFL98",
-        "PLA CF":     "OGFL98",
-        "PETG-CF":    "OGFG98",
-        "PETG CF":    "OGFG98",
-        "PA":         "OGFN99",
-        "PA-CF":      "OGFN98",
-        "PA CF":      "OGFN98",
-        "PC":         "OGFC99",
-        "HIPS":       "OGFS98",
-    }
+    # Nominal temperatures per material family, reported to OrcaSlicer in the
+    # `mmu` gate arrays and in `lane_data` (the printer does not report them).
+    _NOZZLE_TEMP = {"PLA": 210, "PETG": 230, "ABS": 240, "ASA": 250,
+                    "TPU": 220, "PA": 260, "PC": 270, "HIPS": 220, "PVA": 200}
+    _BED_TEMP    = {"PLA": 60, "PETG": 70, "ABS": 100, "ASA": 100,
+                    "TPU": 50, "PA": 90, "PC": 110, "HIPS": 100, "PVA": 60}
 
-    # Normalizes material type strings to the canonical key for _TRAY_INFO_IDX
-    # and _default_filament_name. PLA variants without an exact match fall
+    # Normalizes material type strings to the canonical key for
+    # _default_filament_name. PLA variants without an exact match fall
     # back to their base family (PLA+ -> PLA+, PLA Matte -> PLA, etc.).
     @staticmethod
     def _normalize_material(mat: str) -> str:
@@ -753,110 +721,109 @@ class AmsFilamentMixin:
 
         return {}
 
-    def _build_lane_data(self) -> dict:
-      """Builds BBL AMS JSON for OrcaSlicer DevFilaSystemParser::ParseV1_0.
+    def _sorted_ams_slots(self) -> list:
+      """Physical slots as (global_index, slot) pairs in position order.
 
-      POSITION-FAITHFUL: every physical slot keeps its position (tray id =
-      slot position). Empty slots are reported as placeholder trays, NOT
-      filtered out/compacted - otherwise colors shift to wrong positions
-      (e.g. slot 1=yellow, 2=empty, 3=red -> red must not land on position 2).
+      Shared by the Happy-Hare `mmu` object and `lane_data` so a gate index
+      and a lane index always refer to the same physical slot."""
+      return sorted(
+        ((int(s.get("global_index", i)), s) for i, s in enumerate(self._ams_slots)),
+        key=lambda item: item[0],
+      )
+
+    def _resolve_slot_filament(self, global_index: int, slot: dict) -> dict:
+      """Material / vendor / preset name reported to OrcaSlicer for one
+      occupied slot. Single source for both the `mmu` gate arrays and
+      `lane_data`.
+
+      Resolution, all via _effective_slot_profile() (Issue #101):
+        1. user choice (config.ini [filament_profiles]) - exact control
+        2. combined ACE-RFID "VENDOR TYPE SERIAL" string auto-matched against
+           the profile library (re-derived on every call, never persisted)
+        3. neutral "Generic <type>" default (_default_filament_name)
       """
-      slots = self._ams_slots
-      total = len(slots)
-      if total == 0:
-        return {"ams": [], "ams_exist_bits": "0", "tray_exist_bits": "0"}
-
-      ams_count = (total + 3) // 4
-      ams_exist_bits = 0
-      tray_exist_bits = 0
-      ams_array = []
-
-      for ams_id in range(ams_count):
-        ams_exist_bits |= (1 << ams_id)
-        tray_array = []
-        max_slot = min(3, total - ams_id * 4 - 1)
-        for slot_id in range(max_slot + 1):
-          slot_index = ams_id * 4 + slot_id
-          slot = slots[slot_index] if slot_index < total else {}
-          occupied = slot.get("status") == 5
-
-          if occupied:
-            tray_exist_bits |= (1 << slot_index)
-            color_raw = slot.get("color", [255, 255, 255])
-            if isinstance(color_raw, list) and len(color_raw) >= 3:
-              color_hex = "{:02X}{:02X}{:02X}FF".format(
-                int(color_raw[0]), int(color_raw[1]), int(color_raw[2])
-              )
-            elif isinstance(color_raw, str) and len(color_raw) >= 6:
-              color_hex = color_raw[:6].upper() + "FF"
-            else:
-              color_hex = "FFFFFFFF"
-            material = self._normalize_material(slot.get("type", "PLA"))
-            # User override from config.ini [filament_profiles].slot_N_id
-            # takes precedence over the default mapping by material type.
-            # The vendor is sent along (tray_sub_brands + filament_vendor),
-            # so a patched OrcaSlicer can match by brand + type +
-            # color (analogous to SnapmakerPrinterAgent).
-            # Three-layer resolution for the filament hint sent to OrcaSlicer,
-            # all handled inside _effective_slot_profile() (Issue #101):
-            #   1. User-Wahl (config.ini [filament_profiles]) — exakte Kontrolle
-            #   2. Combined ACE-RFID "VENDOR TYPE SERIAL" string (e.g.
-            #      "GEEETECH PLA Bas") auto-matched against the user's
-            #      already-imported profile library. Not persisted to
-            #      config.ini - re-derives on every call, so a differently
-            #      tagged spool loaded later isn't stuck with a stale match.
-            #   3. Generic fallback (_TRAY_INFO_IDX) per material type - no
-            #      vendor hint; OrcaSlicer then picks its own generic preset
-            user_profile = self._effective_slot_profile(slot_index, material)
-            if user_profile.get("name"):
-                material = self._material_family(user_profile.get("type", material)) or material
-                vendor    = user_profile.get("vendor", "")
-                fila_name = user_profile.get("name", "")
-                tray_info_idx = user_profile.get("id") or self._TRAY_INFO_IDX.get(material, "OGFL99")
-            else:
-                # Default: Library-Generic-Profil (siehe _default_filament_name) —
-                # is compatible with all printers and guaranteed to be visible.
-                # The user deliberately picks a concrete brand per slot if they
-                # want one; the default stays neutral.
-                fila_name = self._default_filament_name(material)
-                vendor    = "Generic" if fila_name.startswith("Generic ") else ""
-                tray_info_idx = self._lookup_filament_id(vendor, fila_name) or self._TRAY_INFO_IDX.get(material, "OGFL99")
-            tray_array.append({
-              "id": str(slot_id),
-              "tag_uid": "0000000000000000",
-              "tray_info_idx": tray_info_idx,
-              "tray_type": material,
-              "tray_color": color_hex,
-              "tray_sub_brands": vendor,
-              # OrcaSlicer-Empfangs-Patch PR #13719 erwartet `name` +
-              # `vendor_name` pro Lane (Stufen-Matching: Vendor+Name → Name →
-              # filament_id_by_type). We send both spellings so that
-              # older patch variants + future upstream PRs are both
-              # covered.
-              "name":         fila_name,
-              "vendor_name":  vendor,
-              # Aliases for older patch variants (variant 2,
-              # MoonrakerPrinterAgent.cpp): filament_id direkt (exakt),
-              # otherwise resolve the preset name via find_preset().
-              "filament_id":     tray_info_idx,
-              "filament_vendor": vendor,
-              "filament_name":   fila_name,
-              "preset":          fila_name,
-            })
-          else:
-            tray_array.append({
-              "id": str(slot_id),
-              "tag_uid": "0000000000000000",
-              "tray_info_idx": "",
-              "tray_type": "",
-              "tray_color": "00000000",
-              "tray_slot_placeholder": "1",
-            })
-
-        ams_array.append({"id": str(ams_id), "info": "0002", "tray": tray_array})
-
+      raw_type = slot.get("type") or "PLA"
+      material = self._normalize_material(raw_type)
+      # Pass the full string: _effective_slot_profile needs the vendor prefix
+      # of a combined RFID string ("GEEETECH PLA Bas") for its auto-match.
+      profile = self._effective_slot_profile(global_index, material)
+      # A combined RFID string is not a material - report its polymer family
+      # instead, also when no profile matched.
+      _rfid_vendor, rfid_family = self._parse_combined_rfid_type(raw_type)
+      if rfid_family:
+        material = rfid_family
+      if profile.get("name"):
+        material = self._material_family(profile.get("type") or material) or material
+        return {
+          "material": material,
+          "vendor":   profile.get("vendor", "") or "",
+          "name":     profile.get("name", "") or "",
+        }
+      name = self._default_filament_name(material)
       return {
-        "ams": ams_array,
-        "ams_exist_bits": format(ams_exist_bits, "X"),
-        "tray_exist_bits": format(tray_exist_bits, "X"),
+        "material": material,
+        "vendor":   "Generic" if name.startswith("Generic ") else "",
+        "name":     name,
       }
+
+    def _build_lane_data(self) -> dict:
+      """Moonraker `lane_data` namespace for OrcaSlicer 2.5+
+      (MoonrakerPrinterAgent::fetch_moonraker_filament_data).
+
+      Format as written by Happy Hare's `push_lane_data`: one key per lane,
+      each value a FLAT object with a string field `lane` (0-based). Orca
+      identifies lanes only by that field; the outer key is cosmetic.
+
+      `filament_id` is deliberately OMITTED by default: Orca takes it
+      unconditionally as the preset id and then skips the KX name matcher
+      (name + vendor_name). It is only sent in stock-OrcaSlicer mode, and only
+      when the (vendor, name) pair resolves to a system preset of the bundled
+      Orca 2.5 library - stock Orca has no name matcher, so a correct id is
+      its only way to a non-generic preset. Custom-imported profiles never
+      get an id (their ids only exist in the importing user's Orca).
+
+      POSITION-FAITHFUL: every physical slot keeps its lane index; empty slots
+      are reported with all fields null but keep `lane`.
+      """
+      _spools = self._spoolman_plugin.slot_spools if getattr(self, "_spoolman_plugin", None) else {}
+      stock_compat = bool(getattr(self, "_stock_orca_compat", False))
+      lanes: dict = {}
+      for lane_idx, (global_index, slot) in enumerate(self._sorted_ams_slots()):
+        key = f"lane{lane_idx}"
+        if slot.get("status") != 5:
+          lanes[key] = {
+            "vendor_name": None, "name": None, "color": None, "material": None,
+            "bed_temp": None, "nozzle_temp": None, "scan_time": None, "td": None,
+            "lane": str(lane_idx), "spool_id": None,
+          }
+          continue
+
+        fil = self._resolve_slot_filament(global_index, slot)
+        c = slot.get("color", [255, 255, 255])
+        if isinstance(c, list) and len(c) >= 3:
+          color_hex = "{:02X}{:02X}{:02X}".format(int(c[0]), int(c[1]), int(c[2]))
+        elif isinstance(c, str) and len(c.lstrip("#")) >= 6:
+          color_hex = c.lstrip("#")[:6].upper()
+        else:
+          color_hex = "FFFFFF"
+        family = self._material_family(fil["material"])
+        spool_id = _spools.get(global_index, -1)
+        lane = {
+          "vendor_name": fil["vendor"],
+          "name":        fil["name"],
+          "color":       color_hex,
+          "material":    fil["material"],
+          "bed_temp":    self._BED_TEMP.get(family, 60),
+          "nozzle_temp": self._NOZZLE_TEMP.get(family, 210),
+          "scan_time":   None,
+          "td":          None,
+          "lane":        str(lane_idx),
+          "spool_id":    spool_id if spool_id is not None and spool_id >= 0 else None,
+        }
+        if stock_compat and fil["name"]:
+          fid = self._lookup_filament_id(fil["vendor"], fil["name"], system_only=True)
+          if fid:
+            lane["filament_id"] = fid
+        lanes[key] = lane
+
+      return lanes

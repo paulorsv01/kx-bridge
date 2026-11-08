@@ -311,12 +311,19 @@ def save_filament_profiles(profiles: dict[int, dict], printer_id: Optional[str] 
         preserved_vendors = cfg.get(section, "visible_vendors")
     elif cfg.has_option("filament_profiles", "visible_vendors"):
         preserved_vendors = cfg.get("filament_profiles", "visible_vendors")
+    # The global stock_orca_compat flag lives in the legacy global section and
+    # must survive a slot save into that same section.
+    preserved_compat = None
+    if section == "filament_profiles" and cfg.has_option(section, "stock_orca_compat"):
+        preserved_compat = cfg.get(section, "stock_orca_compat")
     if cfg.has_section(section):
         cfg.remove_section(section)
-    if profiles or preserved_vendors:
+    if profiles or preserved_vendors or preserved_compat is not None:
         cfg[section] = {}
         if preserved_vendors:
             cfg[section]["visible_vendors"] = preserved_vendors
+        if preserved_compat is not None:
+            cfg[section]["stock_orca_compat"] = preserved_compat
         for slot_idx in sorted(profiles.keys()):
             entry = profiles[slot_idx] or {}
             if entry.get("vendor"):
@@ -381,6 +388,23 @@ def save_visible_vendors(vendors: list[str], printer_id: Optional[str] = None) -
     with open(path, "w", encoding="utf-8") as f:
         cfg.write(f)
     return True
+
+
+def get_stock_orca_compat() -> bool:
+    """Reads the global ``[filament_profiles] stock_orca_compat`` flag.
+
+    When set, ``lane_data`` additionally carries the Orca system preset id
+    (``filament_id``) per lane - needed by stock OrcaSlicer, which has no
+    name matcher. Default ``False`` (OrcaSlicer-KX matches by name)."""
+    path = _find_config_file()
+    if not path:
+        return False
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read(path, encoding="utf-8")
+    try:
+        return cfg.getboolean("filament_profiles", "stock_orca_compat", fallback=False)
+    except ValueError:
+        return False
 
 
 def _spoolman_map_section(printer_id: Optional[str] = None) -> str:

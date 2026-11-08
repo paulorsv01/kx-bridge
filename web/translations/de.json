@@ -302,6 +302,8 @@
   "settings_visible_vendors_save": "Auswahl speichern",
   "settings_visible_vendors_save_label": "Auswahl speichern",
   "settings_web_upload_warning": "Warnung bei Web-Upload-Druck anzeigen",
+  "settings_stock_orca_compat": "Stock-OrcaSlicer-Modus (Filament-IDs mitsenden, nicht für OrcaSlicer-KX)",
+  "settings_stock_orca_compat_hint": "Nur einschalten, wenn du das unveränderte OrcaSlicer nutzt. Mit OrcaSlicer-KX ausgeschaltet lassen, sonst werden deine eigenen Presets beim AMS-Sync übergangen. Wird mit „Speichern & Neustart“ übernommen.",
   "settings_delete_printer_file_after_print": "Datei nach erfolgreichem Druck vom Drucker löschen",
   "settings_delete_printer_file_after_print_hint": "Gilt nur für Drucke, die über diese Bridge gestartet wurden (selbst hochgeladene Dateien) - direkt am Drucker oder über Anycubic Slicer gestartete Drucke werden nie gelöscht, da davon sonst keine Kopie mehr existiert.",
   "sf_all": "Alle",

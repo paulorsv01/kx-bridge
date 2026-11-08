@@ -529,10 +529,15 @@ class EndpointsMixin:
     def _invalidate_filaments_cache(self):
         self._orca_filaments_cache = None
 
-    def _lookup_filament_id(self, vendor: str, name: str) -> str:
+    def _lookup_filament_id(self, vendor: str, name: str, system_only: bool = False) -> str:
         """Looks up the filament_id for a (vendor,name) tuple in
-        orca_filaments.json. Returns '' when not found."""
+        orca_filaments.json. Returns '' when not found.
+
+        system_only=True skips custom-imported profiles (`is_user`): their ids
+        exist only in the importing user's OrcaSlicer, never in a stock one."""
         for p in self._load_orca_filaments():
+            if system_only and p.get("is_user"):
+                continue
             if p.get("vendor") == vendor and p.get("name") == name:
                 return p.get("id", "")
         return ""
@@ -1863,7 +1868,7 @@ class EndpointsMixin:
         })
 
     async def handle_moonraker_database(self, request):
-        """OrcaSlicer Filament-Sync: /server/database/item?namespace=lane_data&key=lanes (AFC-Format)"""
+        """OrcaSlicer Filament-Sync: /server/database/item?namespace=lane_data (Happy-Hare laneN format)"""
         namespace = request.rel_url.query.get("namespace", "")
         key       = request.rel_url.query.get("key", "")
 
@@ -2019,6 +2024,7 @@ class EndpointsMixin:
             "verbose_http_log": getattr(self._args, "verbose_http_log", 0),
             "filament_profiles": {str(k): v for k, v in self._filament_profiles.items()},
             "visible_vendors":  self._visible_vendors,
+            "stock_orca_compat": int(bool(getattr(self, "_stock_orca_compat", False))),
             "ace_dry_presets":  self._ace_dry_presets,
         }
         for plugin in self._settings_capable_plugins:
@@ -2041,7 +2047,7 @@ class EndpointsMixin:
 
         # Sections sicherstellen (each plugin's [plugin:<id>] section is
         # ensured by PluginConfig.apply() itself, further down)
-        for section in ("connection", "print", "bridge", "ace_dry_presets"):
+        for section in ("connection", "print", "bridge", "ace_dry_presets", "filament_profiles"):
             if not cfg.has_section(section):
                 cfg.add_section(section)
 
@@ -2071,6 +2077,9 @@ class EndpointsMixin:
             cfg.set("bridge", "poll_interval", str(pi))
         elif not cfg.has_option("bridge", "poll_interval"):
             cfg.set("bridge", "poll_interval", "3")
+        stock_orca_compat = bool(data.get("stock_orca_compat", getattr(self, "_stock_orca_compat", False)))
+        cfg.set("filament_profiles", "stock_orca_compat", "true" if stock_orca_compat else "false")
+        self._stock_orca_compat = stock_orca_compat
         verbose_http_log = int(bool(data.get("verbose_http_log", getattr(self._args, "verbose_http_log", 0))))
         cfg.set("bridge", "verbose_http_log", str(verbose_http_log))
         _set_verbose_http_log(bool(verbose_http_log))

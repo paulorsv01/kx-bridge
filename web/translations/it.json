@@ -288,6 +288,8 @@
   "settings_visible_vendors_save": "Salva selezione",
   "settings_visible_vendors_save_label": "Salva selezione",
   "settings_web_upload_warning": "Mostra un avviso quando si stampano caricamenti web",
+  "settings_stock_orca_compat": "Modalità OrcaSlicer standard (invia gli ID filamento, non per OrcaSlicer-KX)",
+  "settings_stock_orca_compat_hint": "Attivalo solo se usi OrcaSlicer non modificato. Lascialo disattivato con OrcaSlicer-KX, altrimenti i tuoi preset vengono ignorati durante la sincronizzazione AMS. Si applica con «Salva e riavvia».",
   "settings_delete_printer_file_after_print": "Elimina il file dalla stampante dopo una stampa riuscita",
   "settings_delete_printer_file_after_print_hint": "Si applica solo alle stampe avviate tramite questo bridge (file caricati da esso) - le stampe avviate direttamente dalla stampante o da Anycubic Slicer non vengono mai eliminate, poiché non ne esiste alcuna copia altrove.",
   "sf_all": "Tutti",

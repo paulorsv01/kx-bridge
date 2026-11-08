@@ -153,6 +153,14 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
             self._visible_vendors: list[str] = _cl.list_visible_vendors(self._printer_id)
         except Exception:
             self._visible_vendors = []
+        # Stock-OrcaSlicer mode: lane_data additionally carries the Orca system
+        # preset id (filament_id), since stock Orca has no name matcher. Off by
+        # default - for OrcaSlicer-KX a filament_id would bypass its matcher.
+        try:
+            import config_loader as _cl
+            self._stock_orca_compat: bool = _cl.get_stock_orca_compat()
+        except Exception:
+            self._stock_orca_compat = False
         self._last_state: dict = {}
         self._last_ams_set_request: dict | None = None
         self._state = {
@@ -416,18 +424,14 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
       # get gate_status=0 (instead of being omitted) - otherwise the
       # Farben in OrcaSlicer auf falsche Gates (Slot 1=gelb, 2=leer, 3=rot →
       # red must not land on gate 1). gate_status 0=empty, 1=available.
-      slots = sorted(
-        ((int(s.get("global_index", i)), s) for i, s in enumerate(self._ams_slots)),
-        key=lambda item: item[0],
-      )
+      slots = self._sorted_ams_slots()
       if not slots:
         return {}
 
-      _TEMP = {"PLA": 210, "PETG": 230, "ABS": 240, "ASA": 250,
-           "TPU": 220, "PA": 260, "PC": 270, "HIPS": 220}
       num_gates = len(slots)
       gate_status, gate_material, gate_color, gate_temperature, gate_color_rgb = [], [], [], [], []
       gate_filament_name = []
+      gate_vendor = []
       gate_spool_id = []
       for _global_index, slot in slots:
         occupied = slot.get("status") == 5
@@ -439,20 +443,20 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         # Leerer Gate: leerer String + RGB [0,0,0].
         gate_color.append("{:02X}{:02X}{:02X}".format(*c[:3]) if occupied else "")
         gate_color_rgb.append([round(c[0]/255, 3), round(c[1]/255, 3), round(c[2]/255, 3)] if occupied else [0.0, 0.0, 0.0])
-        gate_temperature.append(_TEMP.get(material, 210) if occupied else 0)
-        # gate_filament_name from user override or material default for the
-        # HH-Pfad in OrcaSlicer (fetch_hh_filament_info). Wenn Orca den
-        # HH path (MMU detection), PR #13719 evaluates this field as a
-        # preset name -> 'Anycubic PLA' matches the printer-specific
-        # preset; an empty string previously led to Generic PLA.
+        gate_temperature.append(self._NOZZLE_TEMP.get(self._material_family(material), 210) if occupied else 0)
+        # gate_filament_name / gate_vendor from the shared slot resolution
+        # (user override -> RFID auto-match -> Generic default, with the
+        # stale-profile guard), identical to what lane_data reports. The KX
+        # name matcher in OrcaSlicer's HH path (fetch_hh_filament_info) reads
+        # gate_filament_name; gate_vendor mirrors Happy Hare's field of the
+        # same name ("" when unknown).
         if occupied:
-          # Stale-profile guard (see _effective_slot_profile): only apply the
-          # override while its material family still matches the loaded filament.
-          user_profile = self._effective_slot_profile(_global_index, material)
-          fila_name = user_profile.get("name") or self._default_filament_name(material)
-          gate_filament_name.append(fila_name)
+          fil = self._resolve_slot_filament(_global_index, slot)
+          gate_filament_name.append(fil["name"])
+          gate_vendor.append(fil["vendor"])
         else:
           gate_filament_name.append("")
+          gate_vendor.append("")
         # Spoolman spool ID per gate from the (printer-specific) slot map so
         # Happy Hare/OrcaSlicer can show the bound spool (-1 = none). None
         # when the Spoolman plugin is disabled/failed to load.
@@ -461,7 +465,23 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
 
       loaded_index_map = {global_index: idx for idx, (global_index, _) in enumerate(slots)}
       active_gate = loaded_index_map.get(int(self._ams_loaded_slot), -1)
+      # Happy Hare's active_filament: the filament in the loaded gate. OrcaSlicer
+      # prefers its `filament_name` over gate_filament_name for that gate and,
+      # if the name is empty, falls back to `material` as the NAME - which would
+      # replace a good preset name with a bare "PETG". So it is only filled when
+      # it carries the same name as gate_filament_name, otherwise {}.
+      active_filament: dict = {}
+      if 0 <= active_gate < num_gates and gate_status[active_gate] == 1 and gate_filament_name[active_gate]:
+        active_filament = {
+          "filament_name": gate_filament_name[active_gate],
+          "vendor":        gate_vendor[active_gate],
+          "material":      gate_material[active_gate],
+          "color":         gate_color[active_gate],
+          "temperature":   gate_temperature[active_gate],
+          "spool_id":      gate_spool_id[active_gate],
+        }
       return {
+        "active_filament":    active_filament,
         "num_gates":          num_gates,
         "enabled":            True,
         "gate_status":        gate_status,
@@ -470,6 +490,7 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
         "gate_temperature":   gate_temperature,
         "gate_color_rgb":     gate_color_rgb,
         "gate_filament_name": gate_filament_name,
+        "gate_vendor":        gate_vendor,
         "gate_spool_id":      gate_spool_id,
         "ttg_map":            list(range(num_gates)),
         "tool":               active_gate,
@@ -826,6 +847,8 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
                 result = {"system_info": {"cpu_info": {"cpu_desc": "Kobra X Bridge"}}}
             elif method == "server.files.list":
                 result = []
+            elif method == "server.files.get_directory":
+                result = self._build_files_directory()
             # ── moonraker-obico passthru-Targets ──
             elif method == "printer.gcode.script":
                 script = (params.get("script") or "").strip().upper() if isinstance(params, dict) else ""
@@ -1043,6 +1066,7 @@ def build_app(bridge: KobraXBridge) -> web.Application:
     r.add_get("/printer/objects/subscribe",  bridge.handle_objects_subscribe)
     r.add_post("/printer/objects/subscribe", bridge.handle_objects_subscribe)
     r.add_get("/server/files/list",          bridge.handle_files_list)
+    r.add_get("/server/files/directory",     bridge.handle_files_directory)
     r.add_get("/server/files/metadata",      bridge.handle_files_metadata)
     r.add_post("/server/files/upload",       bridge.handle_file_upload)
     r.add_post("/printer/print/start",       bridge.handle_print_start)

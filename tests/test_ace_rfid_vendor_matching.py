@@ -91,7 +91,7 @@ def test_build_lane_data_auto_resolves_combined_rfid_slot():
         {"global_index": 0, "box_id": 0, "status": 5, "type": "GEEETECH PLA Bas", "color": [238, 190, 152]},
     ]
     lane = b._build_lane_data()
-    tray = lane["ams"][0]["tray"][0]
+    tray = lane["lane0"]
     assert tray["vendor_name"] == "Geeetech"
     assert tray["name"] == "Geeetech PLA Basic"
 
@@ -106,7 +106,7 @@ def test_build_lane_data_plain_type_still_uses_generic_fallback():
         {"global_index": 0, "box_id": 0, "status": 5, "type": "PLA", "color": [255, 255, 255]},
     ]
     lane = b._build_lane_data()
-    tray = lane["ams"][0]["tray"][0]
+    tray = lane["lane0"]
     assert tray["name"] == "Generic PLA"
     assert tray["vendor_name"] == "Generic"
 

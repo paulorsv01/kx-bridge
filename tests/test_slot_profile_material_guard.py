@@ -142,8 +142,8 @@ async def test_lane_data_does_not_leak_stale_petg_identity():
     b = _bridge()
     b._ams_slots = [{"status": 5, "color": [255, 236, 61], "type": "PLA"}]
     b._filament_profiles = {0: dict(PETG_PROFILE)}
-    tray = b._build_lane_data()["ams"][0]["tray"][0]
-    assert tray["tray_type"] == "PLA"
+    tray = b._build_lane_data()["lane0"]
+    assert tray["material"] == "PLA"
     assert "PETG" not in tray["name"].upper()
     assert tray["vendor_name"] != "KINGROON"
 
@@ -152,6 +152,6 @@ async def test_lane_data_keeps_profile_when_family_matches():
     b = _bridge()
     b._ams_slots = [{"status": 5, "color": [10, 20, 30], "type": "PETG"}]
     b._filament_profiles = {0: dict(PETG_PROFILE)}
-    tray = b._build_lane_data()["ams"][0]["tray"][0]
+    tray = b._build_lane_data()["lane0"]
     assert tray["name"] == "KINGROON PETG Basic"
     assert tray["vendor_name"] == "KINGROON"

@@ -116,6 +116,46 @@ class MoonrakerCompatMixin:
             })
         return web.json_response({"result": files})
 
+    # Reported while the printer has not sent a storage figure yet (it only
+    # does so in buried/report at print start). 8 GiB total, nothing used.
+    _FALLBACK_STORAGE_BYTES = 8 * 1024 ** 3
+
+    def _build_files_directory(self) -> dict:
+        """Moonraker `server.files.get_directory` result for the gcodes root.
+
+        OrcaSlicer 2.5 polls this every 30 s and maps `disk_usage.free > 0` to
+        "SD card present"; without it the device print dialog refuses to
+        print with "No SD card". Values come from the printer's last reported
+        storage (MB, from buried/report). Until it reported one, a nominal free
+        size is sent so the dialog is not blocked right after a bridge start -
+        the real upload goes to the printer, which rejects it itself if full.
+        """
+        s = self._state
+        total = int(s.get("storage_total_mb") or 0) * 1024 * 1024
+        used  = int(s.get("storage_used_mb") or 0) * 1024 * 1024
+        if total <= 0:
+            total, used = self._FALLBACK_STORAGE_BYTES, 0
+        used = min(max(used, 0), total)
+        files = []
+        filename = s.get("filename", "")
+        if filename:
+            files.append({
+                "filename":    filename,
+                "modified":    time.time(),
+                "size":        0,
+                "permissions": "rw",
+            })
+        return {
+            "dirs":       [],
+            "files":      files,
+            "disk_usage": {"total": total, "used": used, "free": total - used},
+            "root_info":  {"name": "gcodes", "permissions": "rw"},
+        }
+
+    async def handle_files_directory(self, request):
+        """GET /server/files/directory?path=gcodes - see _build_files_directory."""
+        return web.json_response({"result": self._build_files_directory()})
+
     def _build_file_metadata(self, filename: str) -> dict:
         """Builds the Moonraker file metadata for a file. Shared source
         for HTTP /server/files/metadata AND the WS RPC server.files.metadata

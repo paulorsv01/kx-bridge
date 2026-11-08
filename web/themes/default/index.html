@@ -672,6 +672,15 @@
               <button class="btn btn-sm" style="background:var(--accent);color:#fff;margin-top:8px" onclick="saveFilamentMapping()"><span id="lbl-filament-mapping-save">Mapping speichern</span></button>
             </div>
             <div class="card">
+              <div class="modal-field" style="flex-direction:row;align-items:center;gap:10px">
+                <input type="checkbox" id="s-stock-orca-compat" style="width:auto;margin:0">
+                <label id="lbl-stock-orca-compat" style="margin:0;cursor:pointer" for="s-stock-orca-compat">Stock-OrcaSlicer-Modus (Filament-IDs mitsenden, nicht für OrcaSlicer-KX)</label>
+              </div>
+              <div style="font-size:11px;color:var(--txt2);margin-top:6px" id="stock-orca-compat-hint">
+                Nur einschalten, wenn du das unveränderte OrcaSlicer nutzt. Mit OrcaSlicer-KX ausgeschaltet lassen, sonst werden deine eigenen Presets beim AMS-Sync übergangen. Wird mit „Speichern &amp; Neustart“ übernommen.
+              </div>
+            </div>
+            <div class="card">
               <div class="card-title"><span>👁</span> <span id="lbl-visible-vendors">Sichtbare Hersteller (Profil-Dropdown)</span></div>
               <div style="font-size:11px;color:var(--txt2);margin-bottom:8px" id="visible-vendors-hint">
                 Nur diese Hersteller erscheinen im Slot-Profil-Dropdown. Nichts ausgewählt = alle anzeigen. „Generic" und eigene Profile sind immer sichtbar.
