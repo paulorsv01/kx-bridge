@@ -147,7 +147,9 @@ For proper AMS filament-sync we ship a **patched OrcaSlicer build**:
 
 **Why this matters:** without #13719 the AMS slots in OrcaSlicer all fall back to `Generic PLA` / `Generic PETG` even though the bridge already sends the concrete brand (`name + vendor_name + gate_filament_name`). With the KX build OrcaSlicer matches your actual user presets — including profiles you imported into the bridge via the [Import your own OrcaSlicer profiles](#-features) flow.
 
-Stock upstream OrcaSlicer still works for slicing and printing — you just lose the per-slot brand matching on AMS sync. Slot material + colour can still be pushed bridge → printer either way (that goes over MQTT, not via the slicer).
+**Using unmodified OrcaSlicer (2.5 or newer)?** Turn on **Settings → Filament → Stock OrcaSlicer mode**. The bridge then also sends the ID of the matching built-in OrcaSlicer preset, so AMS sync shows the right brand instead of "Generic". Your own imported profiles still need OrcaSlicer-KX. Leave the mode **off** when you use OrcaSlicer-KX, otherwise it skips your own presets. Details in the [manual](MANUAL.md#stock-orcaslicer-mode).
+
+Slot material + colour can be pushed bridge → printer with any slicer (that goes over MQTT, not via the slicer).
 
 OrcaSlicer-KX is a build of [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); source for each upstream PR is on GitHub, KX-specific patches live in the OrcaSlicer-KX repo.
 

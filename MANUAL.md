@@ -193,6 +193,31 @@ Still under **Settings → Filament**:
   brands); leaving nothing selected shows all vendors. "Generic" and your
   own imported profiles are always visible regardless of this filter.
 
+### Stock OrcaSlicer mode
+
+Also under **Settings → Filament** you'll find the **Stock OrcaSlicer mode**
+checkbox. It controls how OrcaSlicer recognizes the filament in each AMS slot
+during "Sync filament list from AMS". Turn it on or off to match the slicer
+you use:
+
+| Your slicer | Setting | Result on AMS sync |
+|---|---|---|
+| **OrcaSlicer-KX** (recommended) | **off** (default) | OrcaSlicer matches each slot by brand and filament name, including your own presets. |
+| **Unmodified OrcaSlicer** (2.5 or newer) | **on** | The bridge also sends the ID of the matching built-in OrcaSlicer preset, so the slots show the right brand (e.g. "SUNLU PETG") instead of "Generic PETG". |
+
+Things to know:
+
+- **Leave it off with OrcaSlicer-KX.** If it's on, OrcaSlicer-KX picks the
+  built-in preset and skips a preset of your own with the same name.
+- **Without the setting, unmodified OrcaSlicer shows every slot as
+  "Generic \<material\>".** It has no way to look up a preset by name.
+- **Imported custom profiles only work with OrcaSlicer-KX.** Their IDs exist
+  only in your own OrcaSlicer, so the bridge never sends them. In
+  unmodified OrcaSlicer such a slot falls back to "Generic \<material\>".
+- The setting applies to the whole bridge, not per slicer. If you switch
+  between both slicers, change it before syncing.
+- Click **Save & Restart** to apply the change. The bridge restarts briefly.
+
 ### Spoolman integration
 
 Configure the Spoolman server URL under **Settings → Integrations →
@@ -276,6 +301,7 @@ Settings are organized into tabs on the **Settings** panel:
   theme toggle, how often the bridge polls the printer for status updates,
   and a verbose HTTP request logging toggle for troubleshooting.
 - **Filament** — OrcaSlicer profile import, per-slot profile mapping,
+  the [Stock OrcaSlicer mode](#stock-orcaslicer-mode) switch,
   visible-vendor filtering, and (if Spoolman is connected) the Spoolman
   slot-assignment panel — all described in
   [Managing Filaments](#managing-filaments).
@@ -322,7 +348,8 @@ issue on the project's Gitea page:
 - **OrcaSlicer-KX:** for filament brand/color to sync correctly into
   OrcaSlicer's AMS view, use the patched community build — see the
   README's [Recommended Slicer](README.md#-recommended-slicer) section for
-  the download link and what it changes.
+  the download link and what it changes. With unmodified OrcaSlicer, turn on
+  [Stock OrcaSlicer mode](#stock-orcaslicer-mode) instead.
 - **Obico:** self-hosted failure-detection and time-lapse integration runs
   through the separate `moonraker-obico` plugin/container, configured via
   the config file referenced under **Settings → Integrations → Obico**.
