@@ -152,8 +152,9 @@ a flat object. OrcaSlicer identifies a lane only by its string field
 
 `filament_id` is **only** present when `stock_orca_compat` is enabled, and
 only if `(vendor_name, name)` resolves to a system preset of the bundled
-OrcaSlicer 2.5 library (an `OF…` id; custom-imported profiles never get
-one). Reason: OrcaSlicer takes a lane's `filament_id` as the preset id
+OrcaSlicer 2.5 library (an `OF…` id) or to a custom-imported profile whose
+id no other profile in the bridge shares (an ambiguous id would select the
+wrong preset). Reason: OrcaSlicer takes a lane's `filament_id` as the preset id
 directly and then skips OrcaSlicer-KX's name + vendor matcher, while stock
 OrcaSlicer has no name matcher and needs the id to pick a non-generic
 preset.

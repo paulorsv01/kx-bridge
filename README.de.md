@@ -144,7 +144,7 @@ Für sauberen AMS-Filament-Sync gibt es einen **gepatchten OrcaSlicer-Build**:
 
 **Warum das zusammen wichtig ist:** ohne #13719 landen die AMS-Slots in OrcaSlicer alle auf `Generic PLA` / `Generic PETG`, obwohl die Bridge die konkrete Marke schon mitsendet (`name + vendor_name + gate_filament_name`). Mit dem KX-Build matched OrcaSlicer deine echten User-Presets — auch die, die du via [Eigene OrcaSlicer-Profile importieren](#-features) in die Bridge gezogen hast.
 
-**Du nutzt das unveränderte OrcaSlicer (ab 2.5)?** Dann schalte **Einstellungen → Filament → Stock-OrcaSlicer-Modus** ein. Die Bridge schickt dann zusätzlich die ID des passenden eingebauten OrcaSlicer-Presets mit, und der AMS-Sync zeigt die richtige Marke statt „Generic“. Eigene importierte Profile funktionieren weiterhin nur mit OrcaSlicer-KX. Mit OrcaSlicer-KX den Modus **ausgeschaltet** lassen, sonst werden deine eigenen Presets übergangen. Details im [Handbuch](MANUAL.md#stock-orcaslicer-mode) (englisch).
+**Du nutzt das unveränderte OrcaSlicer (ab 2.5)?** Dann schalte **Einstellungen → Filament → Stock-OrcaSlicer-Modus** ein. Die Bridge schickt dann zusätzlich die ID des passenden eingebauten OrcaSlicer-Presets mit, und der AMS-Sync zeigt die richtige Marke statt „Generic“. Weise vorher in der Bridge jedem Slot eine Marke zu, sonst zeigt der Sync „Generic“. Eigene importierte Profile gehen auch, sofern jedes eine eindeutige Preset-ID hat (siehe Handbuch). Mit OrcaSlicer-KX den Modus **ausgeschaltet** lassen, sonst werden deine eigenen Presets übergangen. Details im [Handbuch](MANUAL.md#stock-orcaslicer-mode) (englisch).
 
 Material und Farbe pro Slot kannst du mit jedem Slicer über die Bridge ans Drucker-Display schreiben (das läuft über MQTT, nicht über den Slicer).
 

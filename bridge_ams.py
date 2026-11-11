@@ -779,8 +779,9 @@ class AmsFilamentMixin:
       (name + vendor_name). It is only sent in stock-OrcaSlicer mode, and only
       when the (vendor, name) pair resolves to a system preset of the bundled
       Orca 2.5 library - stock Orca has no name matcher, so a correct id is
-      its only way to a non-generic preset. Custom-imported profiles never
-      get an id (their ids only exist in the importing user's Orca).
+      its only way to a non-generic preset. A custom-imported profile sends
+      its id too, but only when no other profile shares it - an ambiguous id
+      would make Orca pick the wrong preset (see _lookup_filament_id).
 
       POSITION-FAITHFUL: every physical slot keeps its lane index; empty slots
       are reported with all fields null but keep `lane`.

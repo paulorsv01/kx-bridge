@@ -211,9 +211,22 @@ Things to know:
   built-in preset and skips a preset of your own with the same name.
 - **Without the setting, unmodified OrcaSlicer shows every slot as
   "Generic \<material\>".** It has no way to look up a preset by name.
-- **Imported custom profiles only work with OrcaSlicer-KX.** Their IDs exist
-  only in your own OrcaSlicer, so the bridge never sends them. In
-  unmodified OrcaSlicer such a slot falls back to "Generic \<material\>".
+- **Assign a brand to each slot first.** Without a profile assigned in the
+  bridge (slot tile → OrcaSlicer profile, or Settings → Filament → Filament
+  profile mapping), the bridge reports "Generic \<material\>" and OrcaSlicer
+  shows exactly that. The sync only reflects what the bridge knows.
+- **Imported custom profiles need a unique preset ID.** A profile you
+  imported into the bridge from your own OrcaSlicer is sent with its ID, so
+  unmodified OrcaSlicer finds it - but only if no other profile in the bridge
+  carries the same ID. Presets created with OrcaSlicer 2.4 or older often
+  share their parent's ID (e.g. two of your presets both showing `PC154D90`
+  in the mapping list), and pre-2.5 IDs like `GFPETG` no longer exist. For
+  such a slot the bridge sends no ID and OrcaSlicer falls back to
+  "Generic \<material\>". Fix: in OrcaSlicer 2.5 or newer, save the preset
+  again as a new preset (it then gets its own ID), export it and import it
+  into the bridge again. The bridge marks affected profiles with a ⚠ in the
+  imported-profiles list and in the slot dropdown (hover for the reason).
+  OrcaSlicer-KX does not need this, it matches by brand and name.
 - The setting applies to the whole bridge, not per slicer. If you switch
   between both slicers, change it before syncing.
 - Click **Save & Restart** to apply the change. The bridge restarts briefly.

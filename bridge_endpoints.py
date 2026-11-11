@@ -265,7 +265,7 @@ class EndpointsMixin:
             profiles = [p for p in profiles if p.get("type", "").upper() == type_filter]
         if vendor_filter:
             profiles = [p for p in profiles if p.get("vendor", "") == vendor_filter]
-        return self._json_cors({"result": profiles})
+        return self._json_cors({"result": self._annotate_id_warnings(profiles)})
 
     async def handle_kx_filament_profiles_user_list(self, request):
         """GET /kx/filament/profiles/user - only the user-imported profiles,
@@ -278,6 +278,10 @@ class EndpointsMixin:
                 user_profiles = json.load(f) or []
         except Exception:
             user_profiles = []
+        user_profiles = self._annotate_id_warnings(
+            [dict(p, _user_list=True) for p in user_profiles])
+        for p in user_profiles:
+            p.pop("_user_list", None)
         return self._json_cors({"result": user_profiles})
 
     async def handle_kx_filament_profiles_import(self, request):
@@ -533,14 +537,58 @@ class EndpointsMixin:
         """Looks up the filament_id for a (vendor,name) tuple in
         orca_filaments.json. Returns '' when not found.
 
-        system_only=True skips custom-imported profiles (`is_user`): their ids
-        exist only in the importing user's OrcaSlicer, never in a stock one."""
-        for p in self._load_orca_filaments():
-            if system_only and p.get("is_user"):
-                continue
+        system_only=True (stock-OrcaSlicer mode) only returns an id a stock
+        OrcaSlicer can act on: a system preset's id, or a custom-imported
+        profile's id when no other profile carries the same one. OrcaSlicer
+        takes the id as the preset directly, so an id shared by several
+        presets (typically user presets that inherited their parent's id,
+        or a pre-2.5 'GF…' id) would select the wrong preset or nothing -
+        better to send none and let OrcaSlicer fall back to the material."""
+        profiles = self._load_orca_filaments()
+        for p in profiles:
             if p.get("vendor") == vendor and p.get("name") == name:
-                return p.get("id", "")
+                fid = p.get("id", "")
+                if system_only and p.get("is_user") and not self._filament_id_unique(fid, profiles):
+                    return ""
+                return fid
         return ""
+
+    @staticmethod
+    def _filament_id_unique(fid: str, profiles: list[dict]) -> bool:
+        if not fid:
+            return False
+        return sum(1 for p in profiles if p.get("id") == fid) == 1
+
+    # Pre-2.5 OrcaSlicer system ids ("GFPETG", "OGFL99"): OrcaSlicer 2.5
+    # re-minted all system ids, so these exist in no current OrcaSlicer.
+    _LEGACY_ID_RE = re.compile(r"^O?GF", re.IGNORECASE)
+
+    def _annotate_id_warnings(self, profiles: list[dict]) -> list[dict]:
+        """Adds `id_warning` to custom-imported profiles whose preset id a
+        stock OrcaSlicer cannot act on: "duplicate" (another profile carries
+        the same id - typically a user preset that inherited its parent's id)
+        or "legacy" (a pre-2.5 system id). Such a slot syncs as "Generic" in
+        stock OrcaSlicer; the user fixes it by saving the preset as a new one
+        in OrcaSlicer 2.5+ and importing it again."""
+        all_profiles = self._load_orca_filaments()
+        counts: dict[str, int] = {}
+        for p in all_profiles:
+            counts[p.get("id", "")] = counts.get(p.get("id", ""), 0) + 1
+        out = []
+        for p in profiles:
+            if p.get("is_user") or p.get("_user_list"):
+                fid = p.get("id", "")
+                warn = ""
+                if not fid:
+                    warn = "missing"
+                elif counts.get(fid, 0) > 1:
+                    warn = "duplicate"
+                elif self._LEGACY_ID_RE.match(fid):
+                    warn = "legacy"
+                if warn:
+                    p = dict(p, id_warning=warn)
+            out.append(p)
+        return out
 
     async def handle_kx_history(self, request):
         limit  = int(request.rel_url.query.get("limit", 50))

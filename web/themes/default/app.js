@@ -2057,7 +2057,8 @@ function _fillMappingDropdown(slot){
       var o=document.createElement('option');
       o.value=_profileKey(p.vendor,p.name);
       o.dataset.vendor=p.vendor; o.dataset.name=p.name; o.dataset.id=p.id||'';
-      o.textContent=(p.is_user?'★ ':'')+p.name+(p.vendor?' — '+p.vendor:'');
+      o.textContent=(p.is_user?'★ ':'')+p.name+(p.vendor?' — '+p.vendor:'')+(p.id_warning?' ⚠':'');
+      if(p.id_warning)o.title=_idWarnText(p);
       if(o.value===wantKey)o.selected=true;
       g.appendChild(o);
     }
@@ -2150,6 +2151,23 @@ function saveVisibleVendors(){
   }).catch(function(e){clog('Vendor-Filter-Fehler: '+e,'msg-err');});
 }
 
+// Warning marker for custom profiles whose preset id a stock OrcaSlicer cannot
+// act on (duplicate / pre-2.5 / missing id) - see _annotate_id_warnings().
+function _idWarnText(p){
+  if(!p||!p.id_warning)return '';
+  return tr('orca_profile_id_warn_'+p.id_warning)||'';
+}
+function _idWarnMark(p){
+  var t=_idWarnText(p);
+  return t?' <span title="'+t.replace(/"/g,'&quot;')+'" style="color:var(--warn);cursor:help">⚠</span>':'';
+}
+function _idWarnHint(profs){
+  for(var i=0;i<profs.length;i++){ if(profs[i].id_warning){
+    return '<div style="margin-top:8px;font-size:11px;color:var(--warn)">⚠ '+(tr('orca_profile_id_warn_hint')||'')+'</div>';
+  } }
+  return '';
+}
+
 // ── Custom Filament Profile Import (Issue #41) ──
 function refreshUserProfileList(){
   var listEl=document.getElementById('orca-profiles-list');
@@ -2163,11 +2181,11 @@ function refreshUserProfileList(){
     listEl.innerHTML=profs.map(function(p){
       var label=p.vendor+' / '+p.name+' ('+p.type+')';
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid var(--border)">'
-        +'<span>★ '+label+'</span>'
+        +'<span>★ '+label+_idWarnMark(p)+'</span>'
         +'<button onclick="deleteUserProfile(\''+encodeURIComponent(p.vendor)+'\',\''+encodeURIComponent(p.name)+'\')" '
         +'style="background:none;border:none;color:var(--err);cursor:pointer;font-size:14px" title="löschen">🗑</button>'
         +'</div>';
-    }).join('');
+    }).join('')+_idWarnHint(profs);
   }).catch(function(){});
 }
 function deleteUserProfile(vendor, name){
@@ -2200,11 +2218,11 @@ function refreshImportDialogList(){
     el.innerHTML=profs.map(function(p){
       var label=p.vendor+' / '+p.name+' ('+p.type+')';
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border-bottom:1px solid var(--border)">'
-        +'<span>★ '+label+'</span>'
+        +'<span>★ '+label+_idWarnMark(p)+'</span>'
         +'<button onclick="deleteUserProfile(\''+encodeURIComponent(p.vendor)+'\',\''+encodeURIComponent(p.name)+'\')" '
         +'style="background:none;border:none;color:var(--err);cursor:pointer;font-size:14px" title="löschen">🗑</button>'
         +'</div>';
-    }).join('');
+    }).join('')+_idWarnHint(profs);
   }).catch(function(){});
 }
 function doProfileImportUpload(files){
