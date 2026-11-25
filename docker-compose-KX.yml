@@ -133,9 +133,11 @@ services:
     depends_on:
       - obico-ml
       - obico-redis
+    # Site domain: localhost works on this machine only. To open Obico from other
+    # devices, replace localhost below with this host's LAN IP (e.g. 192.168.1.20).
     command: >
       sh -c 'python manage.py migrate &&
-             python manage.py shell -c "from django.contrib.sites.models import Site; s=Site.objects.first(); s.domain=\"192.168.178.204:3334\"; s.name=\"Obico\"; s.save()" &&
+             python manage.py shell -c "from django.contrib.sites.models import Site; s=Site.objects.first(); s.domain=\"localhost:3334\"; s.name=\"Obico\"; s.save()" &&
              python manage.py collectstatic --noinput &&
              daphne -b 0.0.0.0 -p 3334 config.routing:application'
     healthcheck:

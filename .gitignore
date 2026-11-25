@@ -24,3 +24,5 @@ release_lib.sh
 docker-publish-testing.sh
 local-stack/
 AGENT_TOOLS.md
+agents.md
+.claude/

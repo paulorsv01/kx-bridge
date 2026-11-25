@@ -1,46 +1,50 @@
 <p align="center"><img src="knlogo.png" alt="KX-Bridge Logo" width="180"/></p>
 
-# KX-Bridge – Dev Branch
+# KX-Bridge – Entwicklung und Release-Kanäle
 
-> **Achtung:** Dies ist der Entwicklungs-Branch. Builds hier sind experimentell und nicht für den produktiven Einsatz geeignet.
-> Für stabile Releases → [KX-Bridge-Release](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases)
-
----
-
-## Versionsschema
-
-Dev-Builds verwenden das Format:
-
-```
-<basis-version>-dev+<git-hash>
-```
-
-**Beispiel:** `0.9.1-dev+04a6a20`
-
-- `0.9.1` – Basis der aktuellen stabilen Version
-- `-dev` – kennzeichnet den Entwicklungs-Branch
-- `+04a6a20` – 7-stelliger Git-Commit-Hash, eindeutig je Build
+> **Für den produktiven Einsatz** das stabile Release verwenden:
+> [Releases](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases).
+> Nightly- und Testing-Builds sind für Tester gedacht und können unfertige Funktionen enthalten.
 
 ---
 
-## Dev-Binaries testen
+## Kanäle und Versionsschema
 
-Dev-Releases sind auf Gitea als Pre-Releases verfügbar:
-[Dev-Releases](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases)
+| Kanal | Docker-Image | Versionsformat | Zweck |
+|---|---|---|---|
+| Stable | `:latest`, `:<version>` | `1.0.0`, Release Candidate `1.0.0-rc1` | Veröffentlichte Releases (Gitea-Release mit Binaries) |
+| Nightly | `:nightly`, `:nightly-<version>` | `0.9.90-nightly1` | Laufende Entwicklung, Gitea-Vorabversion |
+| Testing | `:testing`, `:testing-<git-hash>` | `testing-04a6a20` | Letzte Station vor einem Release, nur Docker |
+
+Die Version steht in der Datei `VERSION` und wird in der Oberfläche unter Einstellungen → System angezeigt.
+Reihenfolge: `0.9.29` < `1.0.0-rc1` < `1.0.0-rc2` < `1.0.0`.
+
+---
+
+## Update-Kanal
+
+- **Stable:** Einstellungen → System → „Auf Updates prüfen" vergleicht mit dem neuesten stabilen Gitea-Release.
+  Docker-Installationen aktualisieren mit `docker compose pull && docker compose up -d`.
+- **Nightly / Testing:** Updates kommen nur über Docker (`docker compose pull && docker compose up -d`),
+  die Update-Prüfung zeigt dort lediglich „nur Docker" an.
+
+---
+
+## Starten
 
 ### Docker (empfohlen)
 
 ```bash
-git clone <repo-url> -b dev
-cd kobrax
+git clone https://gitea.it-drui.de/viewit/KX-Bridge-Release.git
+cd KX-Bridge-Release
 docker compose up -d
 ```
 
 ### Linux-Binary
 
 ```bash
-# Dev-Release herunterladen (kx-bridge-linux.zip)
-unzip kx-bridge-linux.zip
+# kx-bridge-linux-amd64.zip (oder -arm64) aus dem Release herunterladen
+unzip kx-bridge-linux-amd64.zip
 chmod +x kx-bridge
 ./kx-bridge
 ```
@@ -53,35 +57,11 @@ automatisch importiert.
 ### Windows-EXE
 
 ```
-# Dev-Release herunterladen (kx-bridge-windows.zip)
+# kx-bridge-windows.zip aus dem Release herunterladen
 # kx-bridge.exe starten — config/ und data/ liegen daneben
 ```
 
----
-
-## Update-Kanal
-
-Dev-Versionen prüfen automatisch auf neue **Dev-Releases** — nicht auf stabile Releases.
-Im Settings-Modal → „Auf Updates prüfen" zeigt den neuesten Dev-Build an.
-
----
-
-## Aktive Entwicklung (Stand 2026-05-10)
-
-Stand `dev`-Branch über v0.9.7 hinaus:
-
-| Feature | Status |
-|---------|--------|
-| MMU-Emulation (`/printer/objects/query?mmu`) für OrcaSlicer Filament-Sync | ✅ |
-| GCode Store (SQLite + Thumbnails) | ✅ |
-| Browser-Tab mit Suche/Filter/Sortierung | ✅ |
-| Filament-Dialog: Per-Kanal-Remapping (GCode-Kanal → AMS-Slot) | ✅ |
-| MQTT Print-Payload `ams_settings.ams_box_mapping` (nested) | ✅ |
-| Print-History in SQLite | ✅ |
-| Multi-Printer Support (Drucker-Tab + Header-Dropdown) | ✅ |
-| **Multi-Printer in einer Bridge-Instanz** (ein Prozess, N Listener) | ✅ |
-| Drucker-Emulator (`_archive/tools/kx_printer_emulator.py`) | ✅ |
-| i18n DE/EN für alle neuen UI-Elemente | ✅ |
+Was sich je Version geändert hat, steht in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

@@ -2,10 +2,15 @@
 # Bridge-Manager: start | stop | restart | status | log
 SCRIPT="$(dirname "$0")/kobrax_moonraker_bridge.py"
 LOGFILE="/tmp/bridge.log"
-PRINTER_IP="192.168.178.94"
+# Drucker-IP per Umgebungsvariable setzen:  PRINTER_IP=192.168.x.x ./bridge.sh start
+PRINTER_IP="${PRINTER_IP:-}"
 
 case "${1:-restart}" in
   start)
+    if [ -z "$PRINTER_IP" ]; then
+      echo "PRINTER_IP ist nicht gesetzt – z. B.: PRINTER_IP=192.168.x.x $0 start"
+      exit 1
+    fi
     if ss -tlnp | grep -q 7125; then
       echo "Port 7125 belegt – beende alte Instanz..."
       fuser -k 7125/tcp 2>/dev/null || pkill -f kobrax_moonraker_bridge 2>/dev/null

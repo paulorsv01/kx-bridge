@@ -65,8 +65,8 @@ poll_interval    = 3
 # Beispiel:
 # [printer_1]
 # name         = Kobra X Links
-# bridge_url   = http://192.168.178.95:7125
-# printer_ip   = 192.168.178.95
+# bridge_url   = http://192.168.1.20:7125
+# printer_ip   = 192.168.1.20
 # mqtt_port    = 9883
 # username     = userXXXXXXXXXX
 # password     = XXXXXXXXXXXXXXX
@@ -75,8 +75,8 @@ poll_interval    = 3
 #
 # [printer_2]
 # name         = Kobra X Rechts
-# bridge_url   = http://192.168.178.96:7125
-# printer_ip   = 192.168.178.96
+# bridge_url   = http://192.168.1.21:7125
+# printer_ip   = 192.168.1.21
 # mqtt_port    = 9883
 # username     = userYYYYYYYYYY
 # password     = YYYYYYYYYYYYYYY

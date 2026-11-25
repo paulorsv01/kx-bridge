@@ -63,13 +63,14 @@ The PR template will be pre-filled. Set the target branch to **`nightly`**.
 ## Branch model
 
 ```
-master    ← stable releases only (merged by maintainer)
+master    ← stable releases only (published by the maintainer)
+testing   ← maintainer's pre-release line (Docker image :testing)
 nightly   ← integration branch — PRs go here
 feature/* ← your feature branch (in your fork)
 fix/*     ← your bugfix branch (in your fork)
 ```
 
-Your PR always targets `nightly`. The maintainer periodically merges `nightly → master` for a new stable release.
+Your PR always targets `nightly`. The maintainer takes accepted changes through `testing` into a stable release on `master`.
 
 ---
 

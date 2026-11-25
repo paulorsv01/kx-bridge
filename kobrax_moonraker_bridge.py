@@ -4,7 +4,7 @@ kobrax_moonraker_bridge.py - Moonraker-compatible HTTP/WebSocket bridge for the 
 Emulates the Moonraker/Klipper API so OrcaSlicer can control the Kobra X directly.
 
 Verwendung:
-  python kobrax_moonraker_bridge.py --printer-ip 192.168.178.94
+  python kobrax_moonraker_bridge.py --printer-ip <printer-ip>
 
 OrcaSlicer-Konfiguration:
   Drucker-Typ: Klipper  |  Host: 127.0.0.1  |  Port: 7125
