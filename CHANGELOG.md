@@ -2,6 +2,74 @@
 
 ## [Unreleased]
 
+---
+
+## [1.0.0-rc1] – 2026-11-25
+
+First release candidate for 1.0. The big changes since 0.9.29: a real plugin system, support for firmware 2.0.x, and AMS filament sync that now works with unmodified OrcaSlicer 2.5.
+
+### Upgrading
+
+- **Docker:** `docker compose pull && docker compose up -d`. Your `config.ini` and data stay as they are, existing Spoolman settings are picked up automatically.
+- **Standalone binaries:** download the new ZIP for your platform. The in-app updater does not replace binaries.
+- **Running from source:** update with `git pull`. The built-in updater of 0.9.x downloads only four files and cannot update to this version.
+- The optional KXGauge display integration, which existed only in nightly builds, is not part of this release. An old `[kxgauge]` section in `config.ini` is ignored.
+
+### New
+
+**Stock OrcaSlicer mode.** AMS sync used to need the OrcaSlicer-KX build to match each slot to a brand preset. With Settings → Filament → "Stock OrcaSlicer mode", the unmodified OrcaSlicer 2.5 gets it right too: the bridge additionally sends the ID of the matching OrcaSlicer preset. Turn it on for stock OrcaSlicer and leave it off for OrcaSlicer-KX. Assign a brand to each slot first, a slot without one is reported as "Generic". Your own imported profiles work when each has a unique preset ID, otherwise they get a ⚠ in the profile list and the slot dropdown with the reason. Details in the manual.
+
+**Plugin system.** Spoolman and Obico are no longer hard-wired into the core, they are plugins like any third-party plugin dropped into the plugins folder.
+- Plugins get their own settings, a stable bridge API, namespaced routes, their own translations, and can add UI to the Settings page, the dashboard, each AMS slot card, the print-start dialog and the header.
+- Settings → Plugins is a compact list now, a plugin's settings open in a dialog and are saved per plugin.
+- A plugin whose settings are broken shows a red error banner instead of failing silently.
+- New MQTT debug console plugin: send raw Anycubic MQTT commands and watch the live packet log.
+- See `PLUGIN_DEVELOPMENT.md`. Plugin JavaScript runs unsandboxed in the main page, so installing a plugin is a full-trust operation.
+
+**Firmware 2.0.x.** Verified on a Kobra X with firmware 2.0.2.2. The nine preparation phases this firmware reports (heating, wiping, purging, filament feed, calibration) are known now, so the print state no longer flickers between "printing" and "standby" mid-print, and Spoolman usage tracking keeps counting. All phase labels are translated.
+
+**Smart-plug power switch** (#103, thanks @ok24). Switch a printer through an external plug (e.g. Tasmota) from the header: set a power-on, power-off and status URL per printer. A setting lets the button show the current state instead of the action.
+
+**More**
+- Setting "Delete file from printer after successful print" (off by default). It only touches files uploaded through the bridge, so a copy always remains.
+- Prints started directly from Anycubic Slicer Next now report real size, estimated time and layer count in the file metadata (#102, thanks @fmontagna). The printer's storage usage appears in `/api/state`.
+- Spoolman: optional attribution of purge and toolchange material to the newly loaded spool.
+- Moonraker API for OrcaSlicer 2.5: `lane_data` in the format OrcaSlicer actually reads, `gate_vendor` and `active_filament` in the Happy-Hare `mmu` object, and `/server/files/directory`. Without that endpoint OrcaSlicer 2.5's device print dialog could refuse to print with "No SD card".
+- The bundled OrcaSlicer filament list is regenerated from OrcaSlicer 2.5.0 (460 profiles, unique IDs).
+- User manual, API reference and plugin guide are part of the repository.
+
+### Changed
+
+- The bridge core is split into focused modules (Spoolman, MQTT callbacks, AMS handling, Moonraker API, endpoints, camera, credentials). No behaviour change by itself.
+- `lane_data` no longer carries a `filament_id` unless Stock OrcaSlicer mode is on: OrcaSlicer takes that ID as the preset directly and then skips name matching. OrcaSlicer 2.5 also re-minted every filament ID, the old ones such as `OGFSNL08` no longer exist.
+- Smaller Docker image: the apt ffmpeg package is only installed on 32-bit ARM, everything else uses the bundled one.
+- The update check ranks release candidates correctly: 0.9.29 < 1.0.0-rc1 < 1.0.0.
+
+### Fixed
+
+- After a printer disconnect the bridge could loop in reconnect attempts forever and needed a container restart. It now reconnects on its own (#105, thanks @p2l).
+- The dashboard could keep showing an unplugged printer as online. A powered-off printer is now detected within about 15 seconds.
+- The update check on the stable channel only looked at the newest release of any kind and reported "no stable releases found" (#104, thanks @Nerdinat0r).
+- ACE-RFID tags such as "GEEETECH PLA Bas" are matched to your imported profiles on the dashboard, in the Happy-Hare data and in the slicer sync, including variant names like "Bas" vs. "Matte" (#101, thanks @Blaim).
+- Spoolman no longer deducts filament from spools that are not used in the print, which could drift a spool's remaining weight by 100 g or more over many prints.
+- The "Connect" button could fail with a 500 error on long-running bridges because an internal packet counter overflowed.
+- The generated Generic ABS, PETG, PA, PC and TPU presets were listed under the vendor "FlyingBear", so those materials had no working Generic default.
+- Camera on 32-bit ARM boards (Odroid, older Raspberry Pi OS), a camera process race, a leaked ffmpeg process after a printer reboot, and `docker logs` sometimes staying empty.
+- A malformed MQTT message could block the receive buffer, concurrent requests could receive each other's answers, a typo in a numeric `config.ini` value could stop the bridge from starting, and a malformed request body to `/api/settings` or `/api/update/apply` caused a server error instead of a clean "invalid request".
+- A literal `%` in `config.ini` values, such as Tasmota's `cmnd=Power%20on` URLs, was corrupted.
+
+### Known issues
+
+- OrcaSlicer 2.5 can drop the port from a saved Moonraker printer after an update from 2.4, so stock OrcaSlicer never reaches the bridge. This is an OrcaSlicer bug that OrcaSlicer-KX repairs by itself. For stock OrcaSlicer, set the printer's `dev_ip` to `<bridge-ip>:7125` in `OrcaSlicer.conf`, or delete that file and set the printer up again. The manual has the steps.
+- The ACE dryer card cannot be moved or resized in "Customize dashboard" (#108).
+
+Thanks to @Chaos4669 for testing the Stock OrcaSlicer mode and to everyone who reported issues.
+
+---
+
+## [0.9.29] – 2026-07-27
+
+Only the fixes that were still listed under *Unreleased* are recorded here; the release notes of 0.9.27 and 0.9.29 on Gitea list everything else.
 ### Fixed
 - **Slot kept showing/printing a stale filament type after a spool swap.** The
   per-slot profile override (config.ini `[filament_profiles]`) stores only
@@ -26,6 +94,8 @@
   names cross-instance from the local origin. The links now point at each
   printer's own `bridge_url`, so every printer is viewed same-origin on its own
   port.
+
+---
 
 ## [0.9.26] – 2026-06-21
 

@@ -231,6 +231,26 @@ Things to know:
   between both slicers, change it before syncing.
 - Click **Save & Restart** to apply the change. The bridge restarts briefly.
 
+**Unmodified OrcaSlicer 2.5 cannot connect to the bridge.** After an update
+from OrcaSlicer 2.4, stock OrcaSlicer 2.5 can lose the port of a saved
+Moonraker printer and talk to port 80 instead of 7125, so the sync and the
+printer status never reach the bridge (printing from the slicer may still
+work). This is an OrcaSlicer bug, OrcaSlicer-KX repairs it by itself. Fix for
+stock OrcaSlicer:
+
+1. Close OrcaSlicer and rename its `OrcaSlicer.conf` (Windows:
+   `%APPDATA%\OrcaSlicer\`, Linux: `~/.config/OrcaSlicer/`), for example to
+   `OrcaSlicer.conf.old`. Rename instead of deleting: the file also holds some
+   of your general OrcaSlicer settings. A smaller fix is to open it in an
+   editor and change `"dev_ip": "<bridge-ip>"` to `"dev_ip": "<bridge-ip>:7125"`
+   for your printer under `local_machines`.
+2. Start OrcaSlicer and set the printer up again: Host Type **Moonraker**,
+   hostname with the port, e.g. `192.168.1.20:7125`.
+3. Open the printer settings, switch to **Expert** mode (toggle at the top
+   right) and check under Basic information → Advanced that **Printer Agent**
+   is set to **Moonraker**. If it is not, the filament sync never talks to the
+   bridge.
+
 ### Spoolman integration
 
 Configure the Spoolman server URL under **Settings → Integrations →
