@@ -1,7 +1,7 @@
 """Regression: settings POSTs must land in the plugin's own [plugin:<id>]
 config.ini section (bridge_plugin_config.PluginConfig), the section every
 plugin - bundled or third-party - now shares uniformly. Bundled plugins'
-pre-v2 [spoolman]/[kxgauge] sections stay in place as a read fallback (see
+pre-v2 [spoolman] sections stay in place as a read fallback (see
 PluginConfig's legacy_section - test_plugin_config.py covers that migration
 in isolation) but are never written to again."""
 import pathlib
@@ -24,10 +24,11 @@ async def test_settings_post_writes_plugin_namespaced_sections(client):
             "spoolman_server": "http://spoolman.local:7912",
             "spoolman_sync_rate": 45,
             "spoolman_purge_to_new_slot": 1,
+            # A browser tab from an older build may still post kxgauge_*
+            # keys - the plugin is not part of this release line, so they
+            # must be ignored rather than fail or create a config section.
             "kxgauge_url": "http://kxgauge.local",
             "kxgauge_enabled": 1,
-            "kxgauge_heat_peak": 220,
-            "kxgauge_mapping": {"printing": "happy", "error": "furious"},
         })
         assert resp.status == 200
 
@@ -39,14 +40,7 @@ async def test_settings_post_writes_plugin_namespaced_sections(client):
     assert "sync_rate = 45" in content
     assert "purge_to_new_slot = 1" in content
 
-    # KXGauge: [plugin:kxgauge], not the old [kxgauge]/[kxgauge_mapping] split -
-    # the mapping now lives as map_<state> options in the same section.
-    assert "[plugin:kxgauge]" in content
-    assert "url = http://kxgauge.local" in content
-    assert "enabled = 1" in content
-    assert "heat_peak = 220.0" in content
-    assert "map_printing = happy" in content
-    assert "map_error = furious" in content
+    assert "kxgauge" not in content
 
 
 @pytest.mark.asyncio
@@ -55,9 +49,9 @@ async def test_settings_get_returns_all_legacy_flat_keys(client):
 
     data = await (await c.get("/api/settings")).json()
 
-    for key in ("spoolman_server", "spoolman_sync_rate", "spoolman_purge_to_new_slot",
-                "kxgauge_url", "kxgauge_enabled", "kxgauge_heat_peak", "kxgauge_mapping"):
+    for key in ("spoolman_server", "spoolman_sync_rate", "spoolman_purge_to_new_slot"):
         assert key in data, f"missing legacy key: {key}"
+    assert not any(k.startswith("kxgauge_") for k in data)
 
 
 @pytest.mark.asyncio

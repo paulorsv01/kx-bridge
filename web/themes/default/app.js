@@ -475,37 +475,12 @@ function _kxRunPluginScript(pluginId,widgetId,js,html){
 // Bridge-shipped custom widgets, dispatched by id declared in a plugin's
 // settings_widgets(). Never third-party code - an unknown widget id just
 // renders a small unsupported-note instead of breaking the card.
-// Both widgets read their own strings via KX.plugin(id).t(key, fallback) -
+// These widgets read their own strings via KX.plugin(id).t(key, fallback) -
 // their plugin's own lang/<code>.json, not the core's window.T - same as any
-// third-party registerSlot widget's `plugin.t()`. These two stay bundled-JS
+// third-party registerSlot widget's `plugin.t()`. They stay bundled-JS
 // (not a widgets/<id>/script.js file) only because they need the core's own
-// DOM helpers (post()) rather than the sandboxed registerSlot `ctx`.
+// DOM helpers rather than the sandboxed registerSlot `ctx`.
 var PLUGIN_WIDGETS={
-  kxgauge_test:function(card, plugin){
-    var handle=KX.plugin(plugin.id);
-    var row=document.createElement('div');
-    row.className='set-row';
-    var btn=document.createElement('button');
-    btn.type='button';
-    btn.textContent=handle.t('settings_kxgauge_test','Test connection');
-    var statusRow=document.createElement('div');
-    statusRow.id='kxgauge-status-row-plugin';
-    statusRow.style.marginTop='6px';statusRow.style.fontSize='12px';statusRow.style.color='var(--txt2)';
-    var dot=document.createElement('span');dot.id='kxgauge-status-dot-plugin';dot.textContent='●';dot.style.color='var(--txt2)';
-    var lbl=document.createElement('span');lbl.id='kxgauge-status-lbl-plugin';
-    statusRow.appendChild(dot);statusRow.appendChild(lbl);
-    btn.onclick=function(){
-      var url=(document.getElementById('s-plug-kxgauge-kxgauge_url')||{}).value||'';
-      lbl.textContent='…';
-      post('/api/kxgauge/test',{url:url}).then(function(r){return r.json()}).then(function(d){
-        if(d.error){dot.style.color='var(--err)';lbl.textContent=d.error;return;}
-        dot.style.color='var(--ok)';lbl.textContent=handle.t('lbl_kxgauge_connected','connected')+(d.emotion?' ('+d.emotion+')':'');
-      }).catch(function(){dot.style.color='var(--err)';lbl.textContent=handle.t('lbl_kxgauge_unreachable','unreachable');});
-    };
-    row.appendChild(btn);
-    card.appendChild(row);
-    card.appendChild(statusRow);
-  },
   obico_info:function(card, plugin){
     var handle=KX.plugin(plugin.id);
     var box=document.createElement('div');

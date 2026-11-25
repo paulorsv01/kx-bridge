@@ -28,7 +28,6 @@ COPY env_loader.py .
 COPY kobrax_client.py .
 COPY orca_filaments.py .
 COPY spoolman_client.py .
-COPY kxgauge_client.py .
 COPY gcode_store.py .
 COPY gcode_meta.py .
 COPY camera.py .

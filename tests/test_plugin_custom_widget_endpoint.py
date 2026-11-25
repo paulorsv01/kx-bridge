@@ -107,8 +107,8 @@ async def test_kx_plugins_passes_through_builtin_widget_types_unchanged(client):
 
     data = await (await c.get("/kx/plugins")).json()
 
-    # Spoolman migrated to custom (slot-based) widgets - kxgauge_test is the
+    # Spoolman migrated to custom (slot-based) widgets - obico_info is the
     # remaining built-in widget type with no plugin-provided html/js.
-    kxgauge = next(p for p in data["plugins"] if p["id"] == "kxgauge")
-    widget = next(w for w in kxgauge["widgets"] if w["type"] == "kxgauge_test")
+    obico = next(p for p in data["plugins"] if p["id"] == "obico")
+    widget = next(w for w in obico["widgets"] if w["type"] == "obico_info")
     assert "html" not in widget  # built-in widgets are rendered by fixed bridge JS, not html/js payload

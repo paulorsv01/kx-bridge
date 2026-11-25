@@ -13,7 +13,7 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_list_returns_all_three_bundled_plugins(client):
+async def test_list_returns_all_bundled_plugins(client):
     c, bridge = client
 
     resp = await c.get("/kx/plugins")
@@ -21,7 +21,8 @@ async def test_list_returns_all_three_bundled_plugins(client):
 
     assert resp.status == 200
     ids = {p["id"] for p in data["plugins"]}
-    assert {"spoolman", "kxgauge", "obico"} <= ids
+    assert {"spoolman", "obico"} <= ids
+    assert "kxgauge" not in ids
     for p in data["plugins"]:
         assert p["source"] == "bundled"
         assert p["state"] == "ok"

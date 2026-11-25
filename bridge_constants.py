@@ -59,24 +59,3 @@ PREPARATION_STATES = (
 
 MOONRAKER_VERSION = "v0.9.3-1"
 KLIPPER_VERSION   = "v0.12.0-1"
-
-# Default kobra_state -> KXGauge emotion mapping (used when [kxgauge_mapping]
-# is absent or incomplete in config.ini).
-DEFAULT_KXGAUGE_MAPPING = {
-    "free":     "neutral",
-    "printing": "happy",
-    "paused":   "worried",
-    "pause":    "worried",
-    "finished": "glee",
-    "error":    "scared",
-    "offline":  "tired",
-}
-
-# Valid KXGauge emotion names (see kxgauge/API.md) - used to reject garbage
-# values coming in through the settings save.
-KXGAUGE_VALID_EMOTIONS = {
-    "neutral", "happy", "angry", "tired", "surprised", "curious", "confused",
-    "sleepy", "love", "dizzy", "crying", "focused", "glee", "sad", "worried",
-    "annoyed", "skeptic", "frustrated", "unimpressed", "suspicious", "squint",
-    "furious", "scared", "awe",
-}

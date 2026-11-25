@@ -2,7 +2,7 @@
 
 Dieses Dokument beschreibt, wie ein Plugin für KX-Bridge aufgebaut ist:
 Backend (Python) und Frontend (JS im Browser/OrcaSlicer-Webview). Es
-richtet sich an alle, die eine neue Integration (wie Spoolman, KXGauge,
+richtet sich an alle, die eine neue Integration (wie Spoolman,
 Obico) hinzufügen wollen, ohne den Bridge-Kern anzufassen.
 
 **Sicherheitsmodell:** Plugins laufen mit vollem Vertrauen — sowohl der
@@ -118,7 +118,7 @@ Settings→Plugins-Seite zeigt beides sichtbar an, nie nur im Server-Log.
 ### 3.1 Basisklassen
 
 **`ServicePlugin`** — für Plugins mit eigenem Lebenszyklus (Polling,
-Hintergrundaufgaben, eigene Settings), z. B. Spoolman, KXGauge:
+Hintergrundaufgaben, eigene Settings), z. B. Spoolman:
 
 ```python
 from bridge_plugins import ServicePlugin
@@ -230,9 +230,9 @@ lädt HTML/JS von dort und reichert die Liste beim Discovery-Lauf mit
 alles in einer `GET /kx/plugins`-Antwort, ohne Zusatzrequest pro Widget.
 
 `"type": "custom"` ist der Regelfall für jedes neue Plugin. Es gibt
-zusätzlich zwei fest verdrahtete Bridge-Widget-Typen (`kxgauge_test`,
-`obico_info`) — die sind ausschließlich für die beiden bundled Plugins
-reserviert, die sie nutzen, kein Muster für neue Plugins.
+zusätzlich fest verdrahtete Bridge-Widget-Typen (z. B. `obico_info`) —
+die sind ausschließlich für die bundled Plugins reserviert, die sie nutzen,
+kein Muster für neue Plugins.
 
 ### 3.4 Routen: `register_routes()` und `legacy_routes`
 
@@ -297,8 +297,8 @@ Boot, dann per Marker `_migrated` nie wieder) → `default`.
 Optionaler Hook, läuft einmal direkt nachdem `/api/settings` dieses
 Plugins Felder geschrieben hat und `self.cfg` bereits neu geladen wurde.
 Nur nötig, wenn ein Plugin einen Settings-Wert zusätzlich im
-Instanz-Zustand cacht (z. B. KXGauges live gehaltene
-Zustand→Emotion-Zuordnung) statt ihn bei Bedarf frisch aus `self.cfg` zu
+Instanz-Zustand cacht (z. B. eine live gehaltene
+Zuordnungstabelle) statt ihn bei Bedarf frisch aus `self.cfg` zu
 lesen.
 
 ---
@@ -569,8 +569,7 @@ JSON-Payload wie die Core-Felder — es gibt (noch) kein
 {
   "printer_ip": "192.168.1.50",
   "spoolman_server": "http://192.168.1.60:7912",
-  "spoolman_sync_rate": 30,
-  "kxgauge_url": ""
+  "spoolman_sync_rate": 30
 }
 ```
 

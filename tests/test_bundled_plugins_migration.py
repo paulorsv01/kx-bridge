@@ -1,10 +1,10 @@
-"""Regression: Spoolman/KXGauge/Obico now ship as plugins/<id>/ packages,
+"""Regression: Spoolman/Obico now ship as plugins/<id>/ packages,
 discovered through the same PluginRegistry.discover() path as any
 third-party plugin (dogfooding) instead of being constructed directly in
 KobraXBridge.__init__.
 
-Covers: the three bundled plugins load from the real repo plugins/
-directory, bridge._spoolman_plugin/_kxgauge_plugin/_obico_plugin are None
+Covers: the bundled plugins load from the real repo plugins/
+directory, bridge._spoolman_plugin/_obico_plugin are None
 (not a crash) when a plugin is disabled via config.ini, and the
 null-object call sites (lane_data gate_spool_id, the obico database
 namespace) degrade gracefully rather than raising.
@@ -22,15 +22,16 @@ def test_bundled_plugins_load_from_real_plugins_directory():
     bridge = KobraXBridge(make_mock_client(), args=make_args())
 
     ids = {lp.id for lp in bridge._plugins.all()}
-    assert {"spoolman", "kxgauge", "obico"} <= ids
-    for pid in ("spoolman", "kxgauge", "obico"):
+    assert {"spoolman", "obico"} <= ids
+    assert "kxgauge" not in ids  # not part of the 1.0 release line
+    for pid in ("spoolman", "obico"):
         lp = bridge._plugins.get(pid)
         assert lp.state == "ok", f"{pid}: {lp.error}"
 
 
 def test_disabled_plugin_ids_reads_plugins_section(monkeypatch, tmp_path):
     cfg_path = tmp_path / "config.ini"
-    cfg_path.write_text("[plugins]\nspoolman = 0\nkxgauge = 1\n", encoding="utf-8")
+    cfg_path.write_text("[plugins]\nspoolman = 0\nobico = 1\n", encoding="utf-8")
 
     import config_loader
     monkeypatch.setattr(config_loader, "find_config_path", lambda: cfg_path)
@@ -58,8 +59,7 @@ def test_spoolman_plugin_is_none_when_disabled(monkeypatch, tmp_path):
 
     assert bridge._spoolman_plugin is None
     assert bridge._plugins.get("spoolman").state == "disabled"
-    # kxgauge/obico unaffected by spoolman being disabled
-    assert bridge._kxgauge_plugin is not None
+    # obico unaffected by spoolman being disabled
     assert bridge._obico_plugin is not None
 
 
@@ -98,3 +98,25 @@ async def test_obico_database_namespace_returns_empty_value_when_disabled(monkey
         data = await resp.json()
         assert data["result"]["namespace"] == "obico"
         assert data["result"]["value"] is None
+
+
+def test_leftover_kxgauge_config_from_an_older_install_is_ignored(monkeypatch, tmp_path):
+    """Upgrading from a build that shipped KXGauge: the old [kxgauge],
+    [kxgauge_mapping] and [plugin:kxgauge] sections and a [plugins] kxgauge
+    line stay in config.ini. They must be ignored - no crash, no error state
+    for the plugins that are still there."""
+    cfg_path = tmp_path / "config.ini"
+    cfg_path.write_text(
+        "[plugins]\nkxgauge = 1\n"
+        "[kxgauge]\nurl = http://192.168.1.50\nenabled = 1\nheat_peak = 240\n"
+        "[kxgauge_mapping]\nprinting = happy\n"
+        "[plugin:kxgauge]\nurl = http://192.168.1.50\nenabled = 1\n",
+        encoding="utf-8")
+    import config_loader
+    monkeypatch.setattr(config_loader, "find_config_path", lambda: cfg_path)
+
+    bridge = KobraXBridge(make_mock_client(), args=make_args())
+
+    assert bridge._plugins.get("kxgauge") is None
+    for pid in ("spoolman", "obico"):
+        assert bridge._plugins.get(pid).state == "ok"

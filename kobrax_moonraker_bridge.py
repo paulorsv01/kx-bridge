@@ -65,7 +65,6 @@ from kobrax_client import KobraXClient
 # Extracted modules, re-exported here so existing imports (tests, callers)
 # keep working against kobrax_moonraker_bridge unchanged.
 from spoolman_client import SpoolmanClient
-from kxgauge_client import KXGaugeClient
 from gcode_store import GCodeStore
 from gcode_meta import (
     _parse_gcode_estimated_time,
@@ -108,7 +107,6 @@ from bridge_logging import (
 
 from bridge_constants import (
     KOBRA_TO_KLIPPER_STATE, MOONRAKER_VERSION, KLIPPER_VERSION,
-    DEFAULT_KXGAUGE_MAPPING,
 )
 
 
@@ -299,11 +297,10 @@ class KobraXBridge(MqttCallbacksMixin, AmsFilamentMixin,
             p for p in (self._service_plugins + self._shim_plugins)
             if getattr(p, "cfg", None) is not None
         ]
-        # Back-compat accessors for the three bundled plugins - None when
+        # Back-compat accessors for the bundled plugins - None when
         # disabled or failed to load; call sites using these directly (not
         # via _service_plugins/_shim_plugins) must handle that.
         self._spoolman_plugin = self._plugins.get_instance("spoolman")
-        self._kxgauge_plugin = self._plugins.get_instance("kxgauge")
         self._obico_plugin = self._plugins.get_instance("obico")
 
         # Validate theme name (no special characters or umlauts)
@@ -1427,11 +1424,6 @@ def main():
     parser.add_argument("--spoolman-purge-to-new-slot", dest="spoolman_purge_to_new_slot",
                         type=int, default=env_loader.SPOOLMAN_PURGE_TO_NEW_SLOT,
                         help="Attribute toolchange purge material to the newly-loaded slot instead of discarding it")
-    parser.add_argument("--kxgauge-url",        default=env_loader.KXGAUGE_URL,
-                        help="KXGauge display base URL (e.g. http://192.168.x.x); leave empty to disable")
-    parser.add_argument("--kxgauge-enabled",    type=int, default=env_loader.KXGAUGE_ENABLED)
-    parser.add_argument("--kxgauge-heat-peak",  type=float, default=env_loader.KXGAUGE_HEAT_PEAK,
-                        help="Target temperature (°C) the KXGauge heat-ring scale maxes out at")
     parser.add_argument("--poll-interval", type=int, default=env_loader.POLL_INTERVAL,
                         help="Printer poll interval in seconds")
     parser.add_argument("--verbose-http-log", type=int, default=env_loader.VERBOSE_HTTP_LOG,

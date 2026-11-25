@@ -1,8 +1,6 @@
-"""Spoolman/KXGauge/Obico declare settings_widgets() for the UI pieces a
-declarative field can't express (Spoolman's live AMS slot->spool dropdown,
-KXGauge's state->emotion mapping table renders via the generic 'mapping'
-field type but still needs its "test connection" button as a widget, and
-Obico's static info text). GET /kx/plugins must surface both fields and
+"""Spoolman/Obico declare settings_widgets() for the UI pieces a
+declarative field can't express (Spoolman's live AMS slot->spool dropdown
+and Obico's static info text). GET /kx/plugins must surface both fields and
 widgets so the frontend can render a plugin's card without any
 plugin-specific knowledge baked into app.js.
 """
@@ -27,20 +25,22 @@ async def test_spoolman_declares_slots_widget(client):
 
 
 @pytest.mark.asyncio
-async def test_kxgauge_declares_test_widget_and_mapping_field(client):
+async def test_example_plugin_declares_widgets_and_a_mapping_field(client):
+    """The generic 'mapping' field type (a table of key -> choice, rendered by
+    the frontend without plugin-specific code) is exercised through the
+    reference plugin, which declares one field of every type."""
     c, bridge = client
 
     data = await (await c.get("/kx/plugins")).json()
 
-    kxgauge = next(p for p in data["plugins"] if p["id"] == "kxgauge")
-    widget_types = [w["type"] for w in kxgauge["widgets"]]
-    assert "kxgauge_test" in widget_types
+    example = next(p for p in data["plugins"] if p["id"] == "_example_widget")
+    assert {w["id"] for w in example["widgets"] if w["type"] == "custom"} >= {"temp_display", "slot_badge"}
 
-    mapping_fields = [f for f in kxgauge["fields"] if f["type"] == "mapping"]
+    mapping_fields = [f for f in example["fields"] if f["type"] == "mapping"]
     assert len(mapping_fields) == 1
-    assert mapping_fields[0]["key"] == "kxgauge_mapping"
-    assert "printing" in mapping_fields[0]["keys"]
-    assert "happy" in mapping_fields[0]["value_options"]
+    assert mapping_fields[0]["key"] == "example_mapping"
+    assert mapping_fields[0]["keys"] == ["x", "y"]
+    assert mapping_fields[0]["value_options"] == ["low", "high"]
 
 
 @pytest.mark.asyncio
@@ -56,51 +56,46 @@ async def test_obico_declares_info_widget_and_no_fields(client):
 
 
 @pytest.mark.asyncio
-async def test_kxgauge_mapping_field_value_reflects_current_mapping(client):
+async def test_mapping_field_value_reflects_current_mapping(client):
     c, bridge = client
 
     data = await (await c.get("/kx/plugins")).json()
 
-    kxgauge = next(p for p in data["plugins"] if p["id"] == "kxgauge")
-    assert kxgauge["values"]["kxgauge_mapping"]["free"] == "neutral"
+    example = next(p for p in data["plugins"] if p["id"] == "_example_widget")
+    assert example["values"]["example_mapping"] == {"x": "low", "y": "low"}
 
 
-@pytest.mark.asyncio
-async def test_settings_post_via_generic_mapping_field_updates_plugin_state(client):
-    """apply_settings for kxgauge_mapping goes through the generic 'mapping'
-    coercion path now (bridge_plugin_schema.apply_schema), not a hand-written
-    branch - confirm it still updates the live plugin instance."""
-    c, bridge = client
+async def _post_mapping(c, bridge, mapping):
     import pathlib, tempfile
     with tempfile.TemporaryDirectory() as tmpdir:
         config_path = pathlib.Path(tmpdir) / "config.ini"
         bridge._find_config_path = lambda: config_path
         bridge._restart_bridge = lambda: None
-
         resp = await c.post("/api/settings", json={
             "printer_ip": "192.168.1.50", "mqtt_port": 9883,
-            "kxgauge_mapping": {"printing": "love", "error": "furious"},
+            "example_mapping": mapping,
         })
         assert resp.status == 200
-
-    assert bridge._kxgauge_plugin.mapping["printing"] == "love"
-    assert bridge._kxgauge_plugin.mapping["error"] == "furious"
+        return config_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio
-async def test_settings_post_rejects_invalid_emotion_via_generic_mapping(client):
+async def test_settings_post_via_generic_mapping_field_is_written(client):
+    """A 'mapping' field goes through the generic coercion path
+    (bridge_plugin_schema.apply_schema), not a hand-written branch."""
     c, bridge = client
-    import pathlib, tempfile
-    with tempfile.TemporaryDirectory() as tmpdir:
-        config_path = pathlib.Path(tmpdir) / "config.ini"
-        bridge._find_config_path = lambda: config_path
-        bridge._restart_bridge = lambda: None
-        before = dict(bridge._kxgauge_plugin.mapping)
 
-        resp = await c.post("/api/settings", json={
-            "printer_ip": "192.168.1.50", "mqtt_port": 9883,
-            "kxgauge_mapping": {"printing": "not_a_real_emotion"},
-        })
-        assert resp.status == 200
+    content = await _post_mapping(c, bridge, {"x": "high", "y": "low"})
 
-    assert bridge._kxgauge_plugin.mapping["printing"] == before["printing"]
+    assert "[plugin:_example_widget]" in content
+    assert "mapping_field_x = high" in content
+    assert "mapping_field_y = low" in content
+
+
+@pytest.mark.asyncio
+async def test_settings_post_rejects_value_outside_the_allowed_choices(client):
+    c, bridge = client
+
+    content = await _post_mapping(c, bridge, {"x": "not_a_real_choice"})
+
+    assert "not_a_real_choice" not in content
