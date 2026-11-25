@@ -2381,18 +2381,32 @@ class EndpointsMixin:
                 return
         (pathlib.Path(_BASE) / "VERSION").write_text(version + "\n", encoding="utf-8")
 
+    # Pre-release labels, lowest first. A version without a label is the final
+    # release and ranks above all of them: 1.0.0-rc1 < 1.0.0-rc2 < 1.0.0.
+    _PRE_RANK = {"dev": 0, "alpha": 1, "a": 1, "beta": 2, "b": 2,
+                 "pre": 3, "preview": 3, "rc": 3}
+    _FINAL_RANK = 9
+
     @staticmethod
     def _parse_version(v: str) -> "tuple[int, ...]":
-        """'v0.9.1-beta1' -> (0, 9, 1)  -  only numeric parts before the first '-'"""
-        v = v.lstrip("v").split("-")[0]
-        parts = re.split(r"[.\s]+", v)
-        result = []
-        for p in parts:
-            try:
-                result.append(int(p))
-            except ValueError:
-                break
-        return tuple(result) or (0,)
+        """Sortable key for a version string or release tag.
+
+        'v0.9.29' -> (0, 9, 29, 9, 0), '1.0.0-rc1' -> (1, 0, 0, 3, 1),
+        '1.0.0' -> (1, 0, 0, 9, 0). So 0.9.29 < 1.0.0-rc1 < 1.0.0-rc2 < 1.0.0.
+        A leading 'v', letter case and '1.0' vs '1.0.0' do not matter. Before
+        the rc support everything after the first '-' was dropped, which made
+        1.0.0-rc1 equal to 1.0.0: release-candidate users would never have
+        been offered the final release."""
+        m = re.match(r"\s*v?(\d+(?:[.\s]+\d+)*)(?:[-._\s]*([A-Za-z]+)[.\-_]?(\d+)?)?",
+                     v or "", re.IGNORECASE)
+        if not m:
+            return (0, 0, 0, EndpointsMixin._FINAL_RANK, 0)
+        nums = [int(p) for p in re.split(r"[.\s]+", m.group(1))]
+        nums += [0] * (3 - len(nums))
+        label = (m.group(2) or "").lower()
+        rank = (EndpointsMixin._PRE_RANK.get(label, 0) if label
+                else EndpointsMixin._FINAL_RANK)
+        return tuple(nums) + (rank, int(m.group(3) or 0))
 
     async def handle_api_log_stream(self, request):
         """SSE endpoint: streams log entries live to the browser."""
