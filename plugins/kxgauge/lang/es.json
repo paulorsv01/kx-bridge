@@ -1,0 +1,11 @@
+{
+  "modal_sec_kxgauge": "KXGauge",
+  "settings_kxgauge_enabled": "Activado",
+  "settings_kxgauge_heat_peak": "Temperatura objetivo (°C)",
+  "settings_kxgauge_test": "Probar conexión",
+  "settings_kxgauge_url": "URL del dispositivo",
+  "settings_kxgauge_mapping": "Asignación temperatura-emoción",
+  "lbl_kxgauge_connected": "conectado",
+  "lbl_kxgauge_unreachable": "inalcanzable",
+  "settings_kxgauge_text_source": "Pantalla de texto (hora/tiempo restante/progreso)"
+}

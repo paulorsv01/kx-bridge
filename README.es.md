@@ -145,7 +145,9 @@ Para una sincronización de filamento AMS correcta ofrecemos una **versión modi
 
 **Por qué importa:** sin #13719 todas las ranuras AMS caen en `Generic PLA` / `Generic PETG` aunque el puente ya envíe la marca concreta (`name + vendor_name + gate_filament_name`). Con el build KX, OrcaSlicer coincide con tus presets de usuario reales — incluyendo los perfiles que importaste al puente vía [Importa tus propios perfiles de OrcaSlicer](#-características).
 
-OrcaSlicer upstream también funciona para rebanar e imprimir — solo pierdes la coincidencia de vendor por ranura en la sincronización AMS. El material y color por ranura se pueden empujar puente → impresora con cualquier slicer (eso va por MQTT, no por el slicer).
+**¿Usas OrcaSlicer sin modificar (2.5 o posterior)?** Activa **Ajustes → Filamento → Modo OrcaSlicer estándar**. El puente envía además el ID del preset integrado de OrcaSlicer correspondiente, y la sincronización AMS muestra la marca correcta en lugar de «Generic». Asigna antes una marca a cada ranura en el puente; si no, la sincronización muestra «Generic». Tus perfiles importados también funcionan, siempre que cada uno tenga un ID de preset único (ver el manual). Deja el modo **desactivado** con OrcaSlicer-KX; de lo contrario, se omiten tus propios presets. Detalles en el [manual](MANUAL.md#stock-orcaslicer-mode) (en inglés).
+
+El material y color por ranura se pueden empujar puente → impresora con cualquier slicer (eso va por MQTT, no por el slicer).
 
 OrcaSlicer-KX es un build de [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); el código fuente de cada PR upstream está en GitHub, los parches específicos de KX en el repo OrcaSlicer-KX.
 

@@ -1,0 +1,13 @@
+{
+  "id": "acme_thirdparty",
+  "api_version": 2,
+  "name": "Acme Third-Party Plugin",
+  "version": "0.1.0",
+  "author": "Not KX-Bridge contributors",
+  "description": "Fixture proving a fully third-party plugin needs zero core changes.",
+  "icon": "🔌",
+  "kind": "service",
+  "entry": "plugin:AcmePlugin",
+  "homepage": "https://example.invalid/acme",
+  "license": "MIT"
+}

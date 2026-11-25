@@ -44,76 +44,824 @@ var ACE_DRY_PRESETS={
   custom_3:{name:'Custom 3',temp:45,duration_sec:4*3600}
 };
 
-// Spoolman state
-var _spoolmanStatus={configured:false,reachable:false,server:'',sync_rate:0,slot_spools:{}};
-var _spoolmanSpools=[];
-var _slotSpoolMap={};  // {String(global_index): spoolman_spool_id} — last committed assignment
+// Spoolman UI/state now lives entirely in plugins/spoolman/widgets/ - see the KX plugin runtime.
 
-function _loadSpoolmanStatus(){
-  fetch(_apiUrl('/kx/spoolman/status')).then(function(r){return r.json();}).then(function(d){
-    _spoolmanStatus=d;
-    _slotSpoolMap=d.slot_spools||{};
-    _updateSpoolmanStatusDot();
-    _buildSpoolmanSection();
-    renderSpoolmanSlotCard();
-    if(d.configured){
-      fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}).then(function(sd){
-        _spoolmanSpools=sd.spools||[];
-      });
-    }
-  }).catch(function(){});
+// ── Generic plugin settings cards (Settings -> Plugins page) ───────────────
+// Every plugin - Spoolman/KXGauge/Obico included - is a fully generic
+// plugin here: its card is rendered from its declared settings_fields()/
+// settings_widgets(), there is no hardcoded HTML for any specific plugin in
+// the main program. Custom widgets (a live AMS slot->spool dropdown, a
+// state->emotion mapping table, a "test connection" button, static info
+// text) are still bridge-shipped code - never third-party JS - dispatched
+// by a fixed widget-id table below, exactly like a <select> or checkbox is
+// a fixed field type.
+var _pluginFields=[]; // [{pluginId,key,type,domId}] populated by rendering, read by collectPluginFields
+
+function _pluginFieldLabel(pluginId, field){
+  if(field.label && typeof field.label==='object'){
+    var lang=(currentLang||'en').toLowerCase();
+    return field.label[lang]||field.label.en||field.key;
+  }
+  if(typeof field.label==='string')return field.label;
+  if(field.label_key){
+    var handle=_kxPluginHandles[pluginId];
+    if(handle)return handle.t(field.label_key, field.key);
+  }
+  return field.label_key?tr(field.label_key,field.label_key):field.key;
 }
-function _updateSpoolmanStatusDot(){
-  var dot=document.getElementById('spoolman-status-dot');
-  var lbl=document.getElementById('spoolman-status-lbl');
-  if(!dot||!lbl)return;
-  if(!_spoolmanStatus.configured){
-    dot.style.color='var(--txt2)';lbl.textContent='nicht konfiguriert';
-  } else if(_spoolmanStatus.reachable){
-    dot.style.color='var(--ok)';lbl.textContent=_spoolmanStatus.server||'verbunden';
-  } else {
-    dot.style.color='var(--err)';lbl.textContent=(_spoolmanStatus.server||'')+' (nicht erreichbar)';
+
+function _renderPluginField(card, pluginId, field, value, measureOnly){
+  var row=document.createElement('div');
+  row.className='set-row';
+  if(field.type==='bool'){row.style.alignItems='center';row.style.gap='10px';}
+  var domId='s-plug-'+pluginId+'-'+field.key;
+  var label=document.createElement('label');
+  label.textContent=_pluginFieldLabel(pluginId, field);
+  label.setAttribute('for',domId);
+  var input;
+  if(field.type==='bool'){
+    input=document.createElement('input');
+    input.type='checkbox';
+    input.checked=!!value;
+  }else if(field.type==='enum'){
+    input=document.createElement('select');
+    (field.options||[]).forEach(function(opt){
+      var o=document.createElement('option');
+      o.value=opt;o.textContent=opt;
+      if(opt===value)o.selected=true;
+      input.appendChild(o);
+    });
+  }else if(field.type==='mapping'){
+    // Rendered as its own sub-table (fixed left-hand keys, a <select> of
+    // value_options per row) rather than a single input - state stored in
+    // a hidden JSON blob so collectPluginFields can read it back as one value.
+    input=document.createElement('div');
+    input.dataset.mappingValue=JSON.stringify(value||field.default||{});
+    var mapVal=value||field.default||{};
+    (field.keys||[]).forEach(function(k){
+      var mrow=document.createElement('div');
+      mrow.style.display='flex';mrow.style.justifyContent='space-between';mrow.style.gap='8px';mrow.style.marginTop='4px';
+      var mlbl=document.createElement('span');
+      mlbl.style.fontSize='12px';mlbl.style.color='var(--txt2)';
+      mlbl.textContent=k;
+      var msel=document.createElement('select');
+      (field.value_options||[]).forEach(function(opt){
+        var o=document.createElement('option');
+        o.value=opt;o.textContent=opt;
+        if((mapVal[k]||'')===opt)o.selected=true;
+        msel.appendChild(o);
+      });
+      msel.onchange=function(){
+        var cur=JSON.parse(input.dataset.mappingValue||'{}');
+        cur[k]=msel.value;
+        input.dataset.mappingValue=JSON.stringify(cur);
+      };
+      mrow.appendChild(mlbl);mrow.appendChild(msel);
+      input.appendChild(mrow);
+    });
+  }else{
+    input=document.createElement('input');
+    input.type=(field.type==='int'||field.type==='float')?'number':(field.type==='password'?'password':'text');
+    input.value=(value!==undefined&&value!==null)?value:(field.default!==undefined?field.default:'');
+    if(field.min!==undefined)input.min=field.min;
+    if(field.max!==undefined)input.max=field.max;
+  }
+  input.id=domId;
+  if(field.type!=='mapping'){row.appendChild(label);}else{
+    var wrapLbl=document.createElement('div');
+    wrapLbl.style.fontSize='12px';wrapLbl.style.color='var(--txt2)';wrapLbl.style.marginBottom='4px';
+    wrapLbl.textContent=_pluginFieldLabel(pluginId, field);
+    row.appendChild(wrapLbl);
+  }
+  row.appendChild(input);
+  card.appendChild(row);
+  // Only the real (second) pass's fields should be collectible by
+  // collectPluginFields() on save - the off-screen measuring pass renders
+  // the same field twice with the same domId, which would otherwise
+  // register it in _pluginFields twice too.
+  if(!measureOnly)_pluginFields.push({pluginId:pluginId,key:field.key,type:field.type,domId:domId});
+}
+
+// ══ KX plugin runtime ══════════════════════════════════════════════════════
+// The public JS API a plugin's widget script talks to. A plugin registers
+// render functions for named UI slots and handlers for lifecycle events;
+// the bridge calls them later, possibly many times. Everything a plugin
+// hands us is invoked through _kxSafeCall, so a throwing plugin can never
+// stall the dashboard poll loop or block a print - it just gets dropped
+// after repeated failures, mirroring PluginRegistry.dispatch() on the
+// Python side (bridge_plugin_loader.py).
+//
+// Deliberately ES5: this runs in OrcaSlicer's embedded webview, whose JS
+// engine is old enough that the rest of app.js avoids arrow functions,
+// const/let, template literals and async/await. Keep it that way here.
+
+// Slots the bridge implements. A widget declaring an unknown slot is a
+// no-op with one warning, never an error - so a plugin written against a
+// newer bridge still loads on an older one.
+var KX_SLOTS=['settings','dashboard','ams-slot','print-dialog','header'];
+// Reserved names, not implemented yet - documented so third parties don't
+// squat them and then break when we do implement them.
+var KX_SLOTS_RESERVED=['sidebar-nav','file-row','print-controls'];
+
+var _kxPluginHandles={};   // pluginId -> handle (memoised; scripts re-run)
+var _kxSlotRegs={};        // slot -> [{pluginId,widgetId,fn}]
+var _kxEventRegs={};       // event -> [{pluginId,widgetId,fn}]
+var _kxUnloadRegs={};      // pluginId -> [fn]
+var _kxTimers={};          // pluginId -> [intervalId]
+var _kxFailures={};        // "pluginId:what" -> consecutive failure count
+var _kxPluginErrors={};    // pluginId -> last error message (shown in Settings)
+var _kxCurrentScript=null;     // "pluginId:widgetId" while a plugin script runs
+var _kxCurrentScriptHtml=null; // that widget's template.html content, while it runs
+var KX_MAX_FAILURES=10;    // matches _MAX_CONSECUTIVE_HOOK_FAILURES
+
+// Every call into plugin code goes through here. Returns `fallback` when the
+// plugin throws, and retires the registration after KX_MAX_FAILURES in a row
+// so one broken plugin doesn't log once per poll forever.
+function _kxSafeCall(pluginId, what, fn, args, fallback){
+  var key=pluginId+':'+what;
+  if(_kxFailures[key]>=KX_MAX_FAILURES)return fallback;
+  try{
+    var out=fn.apply(null,args||[]);
+    _kxFailures[key]=0;
+    return out;
+  }catch(e){
+    _kxFailures[key]=(_kxFailures[key]||0)+1;
+    _kxPluginErrors[pluginId]=what+': '+(e&&e.message?e.message:e);
+    if(_kxFailures[key]>=KX_MAX_FAILURES){
+      console.error('[KX] plugin "'+pluginId+'" disabled after '+KX_MAX_FAILURES+' consecutive failures in '+what,e);
+    }else{
+      console.warn('[KX] plugin "'+pluginId+'" failed in '+what,e);
+    }
+    return fallback;
   }
 }
 
-function _buildSpoolmanSection(){
-  var sec=document.getElementById('fd-spoolman-section');
-  var rows=document.getElementById('fd-spoolman-rows');
-  var loading=document.getElementById('fd-spoolman-loading');
-  if(!sec||!rows)return;
-  if(!_spoolmanStatus.configured){sec.style.display='none';return;}
-  sec.style.display='';
-  rows.innerHTML='';
-  if(loading)loading.style.display='';
+function _kxDropRegs(pluginId, widgetId){
+  function strip(map){
+    for(var k in map){
+      if(!map.hasOwnProperty(k))continue;
+      map[k]=map[k].filter(function(r){
+        return !(r.pluginId===pluginId&&(widgetId==null||r.widgetId===widgetId));
+      });
+    }
+  }
+  strip(_kxSlotRegs);
+  strip(_kxEventRegs);
+}
 
-  var usedSlots={};
-  (_amsSlots||[]).forEach(function(slot){
-    usedSlots[slot.slot_index]=slot;
+// Plugin-owned translations: plugins/<id>/lang/<code>.json, fetched via
+// GET /kx/plugins/<id>/lang/<code>.json. Cached per (pluginId, lang) so a
+// widget re-render doesn't refetch. Falls back to English, then to the raw
+// key/fallback string - a plugin missing a translation file is never fatal,
+// it's just visibly untranslated (the same "still readable" fallback the
+// core tr() already uses for missing core keys).
+var _kxLangCache={};   // "pluginId:lang" -> {key: string} (resolved data only, never a Promise)
+function _kxLoadPluginLang(pluginId, lang){
+  var key=pluginId+':'+lang;
+  if(_kxLangCache[key])return Promise.resolve(_kxLangCache[key]);
+  return fetch(_apiUrl('/kx/plugins/'+encodeURIComponent(pluginId)+'/lang/'+lang+'.json'))
+    .then(function(r){return r.ok?r.json():{};})
+    .catch(function(){return {};})
+    .then(function(data){
+      // Only cache a genuine (non-empty) result - a transient fetch failure
+      // (e.g. a request racing bridge startup) must not lock this plugin's
+      // language into a permanent empty-object cache entry; the next caller
+      // (a re-render, a language switch) gets to retry instead.
+      if(data&&Object.keys(data).length)_kxLangCache[key]=data;
+      return data;
+    });
+}
+// Loads the active language plus the English fallback for one plugin, once.
+// Called when the plugin's runtime loads and again whenever the language
+// changes (see setLanguage's KX._emit('plugins:reloaded', ...) - no, language
+// change re-emits via KX._onLanguageChanged below).
+function _kxEnsurePluginLangLoaded(pluginId){
+  var lang=currentLang||'en';
+  return Promise.all([
+    _kxLoadPluginLang(pluginId,lang),
+    lang!=='en'?_kxLoadPluginLang(pluginId,'en'):Promise.resolve({}),
+  ]).then(function(res){
+    var handle=_kxPluginHandles[pluginId];
+    if(handle){handle._lang=res[0]||{}; handle._langEn=res[1]||{};}
   });
+}
 
-  fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}).then(function(d){
-    if(loading)loading.style.display='none';
-    _spoolmanSpools=d.spools||[];
-    var slotKeys=Object.keys(usedSlots).map(Number).sort(function(a,b){return a-b;});
-    if(!slotKeys.length){rows.innerHTML='<span style="font-size:11px;color:var(--txt2)">–</span>';return;}
-    rows.innerHTML=slotKeys.map(function(idx){
-      var slot=usedSlots[idx];
-      var col=(slot.color_hex||'#888');
-      var currentSpool=_slotSpoolMap[String(idx)]||'';
-      var opts='<option value="">–</option>'+_spoolmanSpools.map(function(sp){
-        var rem=sp.remaining_weight!=null?' ('+sp.remaining_weight.toFixed(0)+'g)':'';
-        var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-        var name=sp.filament&&sp.filament.name?sp.filament.name:'Spool';
-        return '<option value="'+sp.id+'"'+(sp.id==currentSpool?' selected':'')+'>'+
-               escHtml('#'+sp.id+' '+vendor+name+rem)+'</option>';
-      }).join('');
-      return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'+
-        '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'+
-        '<span style="color:var(--txt2);min-width:46px">Slot '+(idx+1)+'</span>'+
-        '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+
-        opts+'</select></div>';
-    }).join('');
-  }).catch(function(){if(loading)loading.style.display='none';});
+var KX={
+  version:1,
+  slots:KX_SLOTS,
+  escHtml:function(s){return escHtml(String(s==null?'':s));},
+  apiUrl:function(p){return _apiUrl(p);},
+  fetchJSON:function(path,opts){
+    return fetch(_apiUrl(path),opts).then(function(r){return r.json();});
+  },
+  post:function(path,body){return post(path,body);},
+  t:function(key,fallback){return (window.T&&T[key])||fallback;},
+  // Re-fetches every loaded plugin's translations for the now-current
+  // language. Called from setLanguage() so switching language in the core
+  // UI also re-translates plugin widgets already on screen - callers should
+  // re-render after this resolves (or listen for KX._emit('lang:changed')).
+  _reloadPluginLangs:function(){
+    var ids=Object.keys(_kxPluginHandles);
+    return Promise.all(ids.map(_kxEnsurePluginLangLoaded)).then(function(){
+      KX._emit('lang:changed',{lang:currentLang});
+    });
+  },
+
+  // Memoised per-plugin handle. Widget scripts may run more than once
+  // (a card re-render re-executes them), so this must return the same
+  // object each time - plugin state hangs off it.
+  plugin:function(pluginId){
+    if(_kxPluginHandles[pluginId])return _kxPluginHandles[pluginId];
+    // A relative path (no leading "/") is namespaced to this plugin's own
+    // /kx/plugin/<id>/ prefix automatically - a widget script never has to
+    // spell out its own plugin id in every fetch call. An absolute path
+    // (leading "/", e.g. a bundled plugin's still-supported legacy URL, or
+    // a genuine cross-plugin/core call) passes through unchanged.
+    function _pluginPath(p){
+      return (typeof p==='string'&&p.charAt(0)!=='/')
+        ? '/kx/plugin/'+encodeURIComponent(pluginId)+'/'+p
+        : p;
+    }
+    var h={
+      id:pluginId,
+      values:{},
+      state:{},   // free-form, for the plugin's own cross-widget state
+      escHtml:KX.escHtml,
+      apiUrl:function(p){return KX.apiUrl(_pluginPath(p));},
+      fetchJSON:function(p,opts){return KX.fetchJSON(_pluginPath(p),opts);},
+      post:function(p,body){return KX.post(_pluginPath(p),body);},
+      _lang:{},     // active-language strings for this plugin, loaded async
+      _langEn:{},   // English fallback strings, loaded async
+      // Plugin-owned translation lookup: active language -> English ->
+      // caller-supplied fallback -> the raw key itself, so a widget never
+      // shows a blank label just because a translation is missing.
+      t:function(key,fallback){
+        var v=h._lang&&h._lang[key];
+        if(typeof v==='string'&&v.length)return v;
+        v=h._langEn&&h._langEn[key];
+        if(typeof v==='string'&&v.length)return v;
+        return fallback!==undefined?fallback:key;
+      },
+      log:function(){
+        var a=Array.prototype.slice.call(arguments);
+        a.unshift('[KX:'+pluginId+']');
+        console.log.apply(console,a);
+      },
+      warn:function(){
+        var a=Array.prototype.slice.call(arguments);
+        a.unshift('[KX:'+pluginId+']');
+        console.warn.apply(console,a);
+      },
+      registerSlot:function(slot,widgetId,fn){
+        if(KX_SLOTS.indexOf(slot)<0){
+          console.warn('[KX] plugin "'+pluginId+'" registered unknown slot "'+slot+'"'+
+            (KX_SLOTS_RESERVED.indexOf(slot)>=0?' (reserved, not implemented yet)':''));
+          return;
+        }
+        if(!_kxSlotRegs[slot])_kxSlotRegs[slot]=[];
+        // Replace any prior registration for the same (plugin,widget,slot) -
+        // scripts re-run, and we must not accumulate duplicates.
+        _kxSlotRegs[slot]=_kxSlotRegs[slot].filter(function(r){
+          return !(r.pluginId===pluginId&&r.widgetId===widgetId);
+        });
+        // html comes from _kxCurrentScriptHtml (set by _kxRunPluginScript
+        // right before running this widget's script, from its widget.json's
+        // template.html) - _renderRegionSlot writes it into ctx.container
+        // before calling fn, so a widget with a template never needs to
+        // build its own markup by hand, but one that only calls
+        // ctx.container.innerHTML=... itself still works identically (html
+        // is simply empty/unused then).
+        _kxSlotRegs[slot].push({pluginId:pluginId,widgetId:widgetId,fn:fn,html:_kxCurrentScriptHtml||''});
+      },
+      on:function(evt,fn){
+        if(!_kxEventRegs[evt])_kxEventRegs[evt]=[];
+        // _kxCurrentScript is "pluginId:widgetId" (see _kxRunPluginScript) -
+        // strip the "pluginId:" prefix so this matches the plain widgetId
+        // _kxDropRegs compares against on a re-run. Storing the raw
+        // "pluginId:widgetId" string here left every re-run's handler stuck
+        // alongside all previous ones instead of replacing them (stale
+        // handlers kept firing against DOM nodes from earlier renders).
+        var wid=_kxCurrentScript&&_kxCurrentScript.indexOf(':')>=0
+          ?_kxCurrentScript.slice(_kxCurrentScript.indexOf(':')+1):_kxCurrentScript;
+        _kxEventRegs[evt].push({pluginId:pluginId,widgetId:wid,fn:fn});
+        return function(){ h.off(evt,fn); };
+      },
+      off:function(evt,fn){
+        if(!_kxEventRegs[evt])return;
+        _kxEventRegs[evt]=_kxEventRegs[evt].filter(function(r){return r.fn!==fn;});
+      },
+      // setInterval bound to the plugin: cleared automatically when the
+      // plugin is unloaded, so a disabled plugin can't leave a timer running.
+      setInterval:function(fn,ms){
+        var id=setInterval(function(){_kxSafeCall(pluginId,'interval',fn,[]);},ms);
+        if(!_kxTimers[pluginId])_kxTimers[pluginId]=[];
+        _kxTimers[pluginId].push(id);
+        return id;
+      },
+      onUnload:function(fn){
+        if(!_kxUnloadRegs[pluginId])_kxUnloadRegs[pluginId]=[];
+        _kxUnloadRegs[pluginId].push(fn);
+      },
+      saveField:function(key,value){
+        var body={};body[key]=value;
+        return post('/api/settings',body);
+      },
+    };
+    _kxPluginHandles[pluginId]=h;
+    return h;
+  },
+
+  // ── bridge-internal (underscore-prefixed; not part of the plugin API) ──
+
+  // Region slots: bridge owns a container per plugin, plugin fills it.
+  // `only` (optional {pluginId,widgetId}) restricts rendering to exactly
+  // that one registration instead of every widget registered for `slot` -
+  // used for the "settings" slot, where each plugin's own management card
+  // needs only its own widget, not every plugin's, unlike "header" (one
+  // shared host, every plugin's header widget side by side).
+  _renderRegionSlot:function(slot,host,ctx,only){
+    var regs=_kxSlotRegs[slot]||[];
+    if(only){
+      regs=regs.filter(function(r){return r.pluginId===only.pluginId&&r.widgetId===only.widgetId;});
+    }
+    regs.forEach(function(r){
+      var box=document.createElement('div');
+      box.className='kx-plugin-slot';
+      box.setAttribute('data-plugin',r.pluginId);
+      box.setAttribute('data-widget',r.widgetId);
+      if(r.html)box.innerHTML=r.html;
+      host.appendChild(box);
+      var c={};
+      for(var k in ctx){if(ctx.hasOwnProperty(k))c[k]=ctx[k];}
+      c.container=box;
+      c.pluginId=r.pluginId;
+      _kxSafeCall(r.pluginId,'slot:'+slot,r.fn,[c]);
+    });
+  },
+
+  // Fragment slots: plugin returns an HTML string spliced into a larger
+  // string the bridge is already building. Must be pure and synchronous -
+  // this runs once per AMS slot per poll.
+  _renderFragmentSlot:function(slot,ctx){
+    var regs=_kxSlotRegs[slot]||[];
+    var out='';
+    regs.forEach(function(r){
+      var frag=_kxSafeCall(r.pluginId,'slot:'+slot,r.fn,[ctx],'');
+      if(frag)out+=frag;
+    });
+    return out;
+  },
+
+  _emit:function(evt,payload){
+    var regs=_kxEventRegs[evt]||[];
+    var results=[];
+    regs.forEach(function(r){
+      var out=_kxSafeCall(r.pluginId,'on:'+evt,r.fn,[payload]);
+      if(out&&typeof out.then==='function')results.push(out);
+    });
+    return results;   // promises, for events that await (print:before-start)
+  },
+
+  _hasRegistrations:function(slot){
+    return !!(_kxSlotRegs[slot]&&_kxSlotRegs[slot].length);
+  },
+
+  _pluginError:function(pluginId,widgetId,e){
+    _kxPluginErrors[pluginId]='load: '+(e&&e.message?e.message:e);
+    console.error('[KX] plugin "'+pluginId+'" widget "'+widgetId+'" failed to load',e);
+  },
+
+  _errorFor:function(pluginId){return _kxPluginErrors[pluginId]||null;},
+
+  _unloadPlugin:function(pluginId){
+    (_kxUnloadRegs[pluginId]||[]).forEach(function(fn){
+      _kxSafeCall(pluginId,'onUnload',fn,[]);
+    });
+    delete _kxUnloadRegs[pluginId];
+    (_kxTimers[pluginId]||[]).forEach(function(id){clearInterval(id);});
+    delete _kxTimers[pluginId];
+    _kxDropRegs(pluginId,null);
+    delete _kxPluginHandles[pluginId];
+  },
+};
+window.KX=KX;
+
+// Executes one plugin widget's JS exactly once per (re)load. new Function
+// gives a clean scope and lets us catch load-time errors - an injected
+// <script> element rethrows globally instead, so we could not isolate it.
+// (No external <script src>: OrcaSlicer's webview ignores those, which is
+// why handle_index inlines everything - see bridge_endpoints.py.)
+//
+// This is the ONLY execution path for plugin widget scripts (the old
+// <script>-tag-injection path, _renderCustomPluginWidget, is gone as of
+// the plugin API v2 frontend unification - a widget with a `plugin`-using
+// script used to throw "plugin is not defined" there, silently, because
+// that path never passed a `plugin` argument at all).
+function _kxRunPluginScript(pluginId,widgetId,js,html){
+  _kxCurrentScript=pluginId+':'+widgetId;
+  _kxCurrentScriptHtml=html||'';
+  _kxDropRegs(pluginId,widgetId);   // re-run replaces prior registrations
+  try{
+    var fn=new Function('KX','plugin',js);
+    var handle=KX.plugin(pluginId);
+    fn(KX,handle);
+  }catch(e){
+    KX._pluginError(pluginId,widgetId,e);
+  }
+  _kxCurrentScript=null;
+  _kxCurrentScriptHtml=null;
+}
+
+// Bridge-shipped custom widgets, dispatched by id declared in a plugin's
+// settings_widgets(). Never third-party code - an unknown widget id just
+// renders a small unsupported-note instead of breaking the card.
+// Both widgets read their own strings via KX.plugin(id).t(key, fallback) -
+// their plugin's own lang/<code>.json, not the core's window.T - same as any
+// third-party registerSlot widget's `plugin.t()`. These two stay bundled-JS
+// (not a widgets/<id>/script.js file) only because they need the core's own
+// DOM helpers (post()) rather than the sandboxed registerSlot `ctx`.
+var PLUGIN_WIDGETS={
+  kxgauge_test:function(card, plugin){
+    var handle=KX.plugin(plugin.id);
+    var row=document.createElement('div');
+    row.className='set-row';
+    var btn=document.createElement('button');
+    btn.type='button';
+    btn.textContent=handle.t('settings_kxgauge_test','Test connection');
+    var statusRow=document.createElement('div');
+    statusRow.id='kxgauge-status-row-plugin';
+    statusRow.style.marginTop='6px';statusRow.style.fontSize='12px';statusRow.style.color='var(--txt2)';
+    var dot=document.createElement('span');dot.id='kxgauge-status-dot-plugin';dot.textContent='●';dot.style.color='var(--txt2)';
+    var lbl=document.createElement('span');lbl.id='kxgauge-status-lbl-plugin';
+    statusRow.appendChild(dot);statusRow.appendChild(lbl);
+    btn.onclick=function(){
+      var url=(document.getElementById('s-plug-kxgauge-kxgauge_url')||{}).value||'';
+      lbl.textContent='…';
+      post('/api/kxgauge/test',{url:url}).then(function(r){return r.json()}).then(function(d){
+        if(d.error){dot.style.color='var(--err)';lbl.textContent=d.error;return;}
+        dot.style.color='var(--ok)';lbl.textContent=handle.t('lbl_kxgauge_connected','connected')+(d.emotion?' ('+d.emotion+')':'');
+      }).catch(function(){dot.style.color='var(--err)';lbl.textContent=handle.t('lbl_kxgauge_unreachable','unreachable');});
+    };
+    row.appendChild(btn);
+    card.appendChild(row);
+    card.appendChild(statusRow);
+  },
+  obico_info:function(card, plugin){
+    var handle=KX.plugin(plugin.id);
+    var box=document.createElement('div');
+    box.style.fontSize='12px';box.style.color='var(--txt2)';box.style.lineHeight='1.6';
+    box.innerHTML=handle.t('obico_info_text','Obico is configured via the <code>moonraker-obico</code> container.');
+    card.appendChild(box);
+  }
+};
+
+// `measureOnly` (used by renderPluginsPage's off-screen height-measuring
+// pass) skips every side-effecting call - registerSlot callbacks (which may
+// fetch, start timers, register event handlers), and _pluginFields.push -
+// and renders a same-sized placeholder instead, so the height measurement
+// never doubles up a widget's network calls/subscriptions. Real content
+// only ever renders once, in the actual (second) pass.
+function _renderPluginCard(plugin, measureOnly){
+  var card=document.createElement('div');
+  card.className='card';
+  card.style.marginTop='8px';
+  var title=document.createElement('div');
+  title.className='card-title';
+  title.innerHTML='<span>'+(plugin.icon||'🧩')+'</span> <span></span>';
+  title.querySelector('span:last-child').textContent=plugin.name||plugin.id;
+  card.appendChild(title);
+
+  // A manifest/settings_fields() schema error suppresses the settings card
+  // (backend already left plugin.fields/values empty) but not the plugin's
+  // widgets or lifecycle hooks - visible here as a red banner instead of a
+  // silent gap, so a plugin developer's mistake shows up somewhere.
+  if((plugin.settings_errors||[]).length){
+    var errBanner=document.createElement('div');
+    errBanner.style.fontSize='11px';errBanner.style.color='var(--err)';
+    errBanner.style.marginBottom='8px';errBanner.style.whiteSpace='pre-line';
+    errBanner.textContent='Settings schema error:\n'+plugin.settings_errors.join('\n');
+    card.appendChild(errBanner);
+  }
+
+  (plugin.fields||[]).forEach(function(field){
+    _renderPluginField(card, plugin.id, field, (plugin.values||{})[field.key], measureOnly);
+  });
+  (plugin.widgets||[]).forEach(function(w){
+    if(w.type==='custom'){
+      // Widgets targeting a different region (ams-slot/print-dialog/header)
+      // don't get a card here.
+      var slot=w.slot||'settings';
+      if(slot!=='settings')return;
+      if(w.error){
+        var errNote=document.createElement('div');
+        errNote.style.fontSize='11px';errNote.style.color='var(--err)';
+        errNote.textContent='Widget "'+(w.id||'?')+'" konnte nicht geladen werden: '+w.error;
+        card.appendChild(errNote);
+        return;
+      }
+      // A widget with markup (as opposed to a pure event/hook handler) can
+      // be opted into the main dashboard too - the checkbox lives on the
+      // settings card, the dashboard card itself stays plain (icon+content
+      // only, no settings control) - see _dashBuildPluginWidgetCards().
+      if(w.html){
+        var dashRow=document.createElement('div');
+        dashRow.style.display='flex';dashRow.style.alignItems='center';dashRow.style.gap='6px';
+        dashRow.style.fontSize='11px';dashRow.style.color='var(--txt2)';dashRow.style.marginBottom='6px';
+        var dashCb=document.createElement('input');
+        dashCb.type='checkbox';
+        dashCb.checked=!!_dashPluginWidgetsEnabled()[_dashPluginWidgetKey(plugin.id,w.id)];
+        dashCb.onchange=function(){
+          _dashSetPluginWidgetEnabled(plugin.id, w.id, dashCb.checked);
+        };
+        var dashLbl=document.createElement('label');
+        dashLbl.textContent=(window.T&&T.plugins_widget_show_on_dashboard)||'Auf Dashboard anzeigen';
+        dashRow.appendChild(dashCb);dashRow.appendChild(dashLbl);
+        card.appendChild(dashRow);
+      }
+      if(measureOnly){
+        // Placeholder of roughly the same footprint as the real widget.html
+        // markup, without running registerSlot's callback (no fetch/timer/
+        // event-subscription side effects during measurement).
+        var ph=document.createElement('div');
+        ph.innerHTML=w.html||'';
+        card.appendChild(ph);
+        return;
+      }
+      // A handler-only widget (registers a lifecycle event, no UI) never
+      // calls registerSlot('settings',...) at all - _renderRegionSlot's
+      // `only` filter then simply finds nothing to render, no empty box
+      // left behind. (Widgets ARE guaranteed already registered here: the
+      // runtime load that calls _kxRunPluginScript for every widget always
+      // finishes - langPromises are awaited - before renderPluginsPage,
+      // which builds this card, ever runs; see loadPluginsPage().)
+      //
+      // Attach directly to `card` (already attached to the real DOM tree
+      // by the time this runs, both on the off-screen measuring pass and
+      // the real pass) BEFORE calling _renderRegionSlot, not to a detached
+      // scratch element that gets appended afterwards - a widget callback
+      // that does el.closest('.card') to reach a sibling field (Spoolman's
+      // settings_slots does, for its "Test connection" button) needs the
+      // container to already be part of the card's DOM tree while it runs.
+      KX._renderRegionSlot('settings', card, {}, {pluginId:plugin.id, widgetId:w.id});
+      return;
+    }
+    var fn=PLUGIN_WIDGETS[w.type];
+    if(fn){fn(card, plugin);}
+    else{
+      var note=document.createElement('div');
+      note.style.fontSize='11px';note.style.color='var(--txt2)';
+      note.textContent='(unbekanntes Widget: '+w.type+')';
+      card.appendChild(note);
+    }
+  });
+  return card;
+}
+
+// ── Plugin-provided custom widgets (own HTML/JS, no sandboxing) ────────────
+// A plugin's widget.js always runs through _kxRunPluginScript (registerSlot)
+// now - there is no separate <script>-tag-injection path any more. Full
+// DOM/fetch access, same trust model as the Python plugin code itself
+// (filesystem access = trust; there is no upload path, only local
+// installation) - this was never a security boundary, only a convenience
+// API surface (KX.plugin(id) / ctx.container).
+// Which plugin widgets the user opted into showing on the main dashboard,
+// in addition to their normal spot on the Settings -> Plugins page - a
+// simple {"pluginId:widgetId": true} map, browser-local like the dashboard
+// layout itself (no backend persistence, no restart needed to toggle).
+var DASH_PLUGIN_WIDGETS_KEY='dashPluginWidgets';
+function _dashPluginWidgetKey(pluginId, widgetId){return pluginId+':'+widgetId;}
+function _dashPluginWidgetsEnabled(){
+  try{return JSON.parse(localStorage.getItem(DASH_PLUGIN_WIDGETS_KEY)||'{}')||{};}catch(e){return {};}
+}
+function _dashSetPluginWidgetEnabled(pluginId, widgetId, enabled){
+  var m=_dashPluginWidgetsEnabled();
+  var key=_dashPluginWidgetKey(pluginId, widgetId);
+  if(enabled)m[key]=true; else delete m[key];
+  localStorage.setItem(DASH_PLUGIN_WIDGETS_KEY,JSON.stringify(m));
+}
+
+function collectPluginFields(body, filterPluginId){
+  _pluginFields.forEach(function(f){
+    if(filterPluginId&&f.pluginId!==filterPluginId)return;
+    var el=document.getElementById(f.domId);
+    if(!el)return;
+    if(f.type==='bool'){
+      body[f.key]=el.checked?1:0;
+    }else if(f.type==='int'){
+      body[f.key]=parseInt(el.value||'0',10);
+    }else if(f.type==='float'){
+      body[f.key]=parseFloat(el.value||'0');
+    }else if(f.type==='mapping'){
+      body[f.key]=JSON.parse(el.dataset.mappingValue||'{}');
+    }else{
+      body[f.key]=el.value;
+    }
+  });
+}
+
+// ── Settings -> Plugins management page ─────────────────────────────────────
+// Loads every enabled plugin's slot-based widget JS once, at page start -
+// independent of whether any card is rendered. A plugin contributing an
+// ams-slot fragment or a print:before-start handler has to be live even if
+// the user never opens Settings. Every custom widget (settings included)
+// registers itself here via registerSlot() - there is no other path any
+// more; the actual DOM only shows up later when the owning slot is
+// rendered (header/print-dialog immediately below, "settings" per-card in
+// _renderPluginCard, "ams-slot" per poll via _renderFragmentSlot).
+var _kxRuntimeLoaded=false;
+function _kxLoadPluginRuntimes(plugins){
+  var seen={};
+  var langPromises=[];
+  (plugins||[]).forEach(function(p){
+    if(p.state!=='ok')return;
+    seen[p.id]=true;
+    var handle=KX.plugin(p.id);
+    handle.values=p.values||{};
+    // Fetch this plugin's translations before running its script - widget
+    // scripts typically call plugin.t() synchronously inside the render
+    // function they register, and that function tends to fire almost
+    // immediately after registration (e.g. Settings is already open).
+    // Waiting here keeps the very first render already translated instead
+    // of showing English/fallback text for one tick.
+    langPromises.push(_kxEnsurePluginLangLoaded(p.id));
+  });
+  var done=Promise.all(langPromises).then(function(){
+    (plugins||[]).forEach(function(p){
+      if(p.state!=='ok')return;
+      (p.widgets||[]).forEach(function(w){
+        if(w.type!=='custom'||w.error||!w.js||!w.slot)return;
+        _kxRunPluginScript(p.id,w.id,w.js,w.html);
+      });
+    });
+    // Header slot is mounted once per runtime load; its content is then
+    // kept current by the plugin itself via status:updated.
+    var headerHost=document.getElementById('kx-header-slots');
+    if(headerHost){
+      headerHost.innerHTML='';
+      KX._renderRegionSlot('header',headerHost,{});
+    }
+    KX._emit('plugins:reloaded',{plugins:plugins||[]});
+  });
+  // Drop plugins that vanished or stopped being ok (disabled/errored), so
+  // their slots empty out and their timers stop without a page reload.
+  for(var pid in _kxPluginHandles){
+    if(_kxPluginHandles.hasOwnProperty(pid)&&!seen[pid])KX._unloadPlugin(pid);
+  }
+  _kxRuntimeLoaded=true;
+  return done;
+}
+
+function _kxRefreshPlugins(){
+  return fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    // Wait for _kxLoadPluginRuntimes' own promise (langPromises + the
+    // registerSlot calls) before resolving - a caller that then renders a
+    // "settings" widget (e.g. _dashBuildPluginWidgetCards) needs every
+    // widget script to have actually run and registered itself first, not
+    // just the raw /kx/plugins list to be in hand.
+    return Promise.resolve(_kxLoadPluginRuntimes(d.plugins||[])).then(function(){
+      return d.plugins||[];
+    });
+  }).catch(function(){return [];});
+}
+
+// Plugins the last /kx/plugins response listed, keyed by id - the
+// settings dialog reads from this cache instead of re-fetching, so
+// opening it is instant and uses the exact same data the list row shows.
+var _pluginsById={};
+
+function loadPluginsPage(){
+  fetch(_apiUrl('/kx/plugins')).then(function(r){return r.json()}).then(function(d){
+    // Wait for plugin translations to load first, so field labels
+    // (settings_fields label_key) render already-translated instead of
+    // flashing the raw key for one tick.
+    Promise.resolve(_kxLoadPluginRuntimes(d.plugins||[])).then(function(){
+      renderPluginsPage(d.plugins||[]);
+    });
+  }).catch(function(){});
+}
+
+var _pluginsStateColor={ok:'var(--ok)',disabled:'var(--txt2)',error:'var(--err)',incompatible:'var(--warn, orange)'};
+
+// Compact list row: icon, name, version/source, status dot, enable/disable
+// button. Clicking the row (anywhere but the button) opens the full
+// settings (fields + widgets) in #plugin-settings-dialog - see
+// openPluginSettingsDialog(). No GridStack here any more; drag-and-drop
+// layout only ever made sense for the Dashboard's widget grid.
+function _renderPluginListRow(p){
+  var row=document.createElement('div');
+  row.className='plugin-list-row';
+  row.onclick=function(){openPluginSettingsDialog(p.id);};
+
+  var left=document.createElement('span');
+  left.className='plugin-list-left';
+  left.innerHTML='<span>'+(p.icon||'🧩')+'</span> <b></b> <span class="plugin-list-meta"></span>';
+  left.querySelector('b').textContent=p.name||p.id;
+  left.querySelector('.plugin-list-meta').textContent='v'+(p.version||'?')+(p.source==='bundled'?' · bundled':' · user');
+  if(p.error){
+    var errNote=document.createElement('span');
+    errNote.className='plugin-list-meta';
+    errNote.style.color='var(--err)';
+    errNote.textContent=' — '+p.error;
+    left.appendChild(errNote);
+  }
+
+  var right=document.createElement('span');
+  right.className='plugin-list-right';
+  var dot=document.createElement('span');
+  dot.textContent='●';
+  dot.style.color=_pluginsStateColor[p.state]||'var(--txt2)';
+  dot.title=p.state;
+  var btn=document.createElement('button');
+  btn.className='btn btn-sm';
+  var isDisabled=(p.state==='disabled');
+  btn.textContent=isDisabled?'Aktivieren':'Deaktivieren';
+  btn.onclick=function(e){e.stopPropagation();togglePlugin(p.id, isDisabled);};
+  right.appendChild(dot);right.appendChild(btn);
+
+  row.appendChild(left);row.appendChild(right);
+  return row;
+}
+
+function renderPluginsPage(plugins){
+  var list=document.getElementById('plugins-list');
+  if(!list)return;
+  list.innerHTML='';
+  _pluginsById={};
+  plugins.forEach(function(p){
+    _pluginsById[p.id]=p;
+    list.appendChild(_renderPluginListRow(p));
+  });
+}
+
+// Renders this one plugin's settings card (fields + widgets, same
+// _renderPluginCard used everywhere else) into the dialog body and opens
+// it. _pluginFields is scoped to just this plugin first (see
+// closePluginSettingsDialog) so collectPluginFields(body, pluginId) only
+// ever has this plugin's entries to filter, even though the array itself
+// stays global.
+function openPluginSettingsDialog(pluginId){
+  var p=_pluginsById[pluginId];
+  if(!p)return;
+  var body=document.getElementById('psd-body');
+  body.innerHTML='';
+  setText('psd-title',(p.icon||'🧩')+' '+(p.name||p.id));
+  var saveBtn=document.getElementById('psd-save');
+  var hasSettings=p.state==='ok' && ((p.fields&&p.fields.length)||(p.widgets&&p.widgets.length));
+  if(saveBtn)saveBtn.style.display=(p.fields&&p.fields.length)?'':'none';
+  if(hasSettings){
+    // _renderPluginCard already appends its own .card-title/fields/widgets -
+    // wrapping it directly as #psd-body's only child keeps the existing
+    // el.closest('.card') contract intact (#psd-body itself has class
+    // "card" too, so this nests one .card inside another - harmless, CSS
+    // doesn't key off first-child).
+    body.appendChild(_renderPluginCard(p));
+  }else if(p.description){
+    var desc=document.createElement('div');
+    desc.style.fontSize='12px';desc.style.color='var(--txt2)';
+    desc.textContent=p.description;
+    body.appendChild(desc);
+  }
+  document.getElementById('plugin-settings-dialog').classList.add('open');
+  document.getElementById('plugin-settings-dialog').dataset.pluginId=pluginId;
+}
+
+function closePluginSettingsDialog(){
+  document.getElementById('plugin-settings-dialog').classList.remove('open');
+  document.getElementById('psd-body').innerHTML='';
+  // Drop this plugin's field registrations - a re-open re-renders (and
+  // re-registers) them fresh, same idempotency guarantee registerSlot()
+  // already relies on elsewhere (_kxDropRegs).
+  var pluginId=document.getElementById('plugin-settings-dialog').dataset.pluginId;
+  if(pluginId)_pluginFields=_pluginFields.filter(function(f){return f.pluginId!==pluginId;});
+}
+
+function savePluginSettings(){
+  var pluginId=document.getElementById('plugin-settings-dialog').dataset.pluginId;
+  if(!pluginId)return;
+  var btn=document.getElementById('psd-save');
+  btn.disabled=true;btn.textContent='…';
+  var body={};
+  collectPluginFields(body, pluginId);
+  post('/api/settings', body).then(function(){
+    btn.textContent=T.update_restarting;
+    setTimeout(function(){
+      btn.disabled=false;
+      setText('psd-save',T.settings_save);
+      closePluginSettingsDialog();
+      loadPluginsPage();
+    },4000);
+  }).catch(function(e){
+    btn.disabled=false;setText('psd-save',T.settings_save);
+    clog('Plugin-Settings-Fehler: '+e,'msg-err');
+  });
+}
+
+function togglePlugin(id, enable){
+  post('/kx/plugins/'+encodeURIComponent(id)+'/'+(enable?'enable':'disable'),{}).then(function(r){return r.json()}).then(function(d){
+    if(d.restart_required){
+      setTimeout(loadPluginsPage, 4000); // bridge restarts (execv) - give it a moment
+    }
+  });
 }
 
 function _aceAutoRefillGet(aceId){return !!aceAutoRefillPrefs[String(aceId)];}
@@ -249,6 +997,16 @@ async function setLanguage(lang){
   if(sLangSel)sLangSel.value=l;
   document.documentElement.setAttribute('lang',l);
   applyLang();
+  // Re-fetch every loaded plugin's translations for the new language, then
+  // re-render whatever plugin UI is currently on screen so it picks up the
+  // new strings without needing a full page reload.
+  if(typeof KX!=='undefined'){
+    KX._reloadPluginLangs().then(function(){
+      if(document.getElementById('setgrp-plugins')&&document.getElementById('setgrp-plugins').classList.contains('active')){
+        loadPluginsPage();
+      }
+    });
+  }
 }
 
 function setLanguageFromSelect(){
@@ -279,6 +1037,72 @@ function initPrinters(){
     renderPrinterDropdown();
   }).catch(function(){});
 }
+
+// ── Header Power Switch (Issue: hard to find + poorly visible in the
+// Printers tab; mirrors togglePrinterPower()/​_refreshPrinterPowerIcon() for
+// the currently active printer, right next to its name/status in the header
+// so it works the same in single- and multi-printer setups - switching the
+// active printer via the dropdown re-evaluates has_power_control for the
+// newly active one instead of a fixed dashboard card tied to whichever
+// printer happened to be active on page load) ──
+// Single button showing the action a click would perform (not the current
+// state): printer on → button offers "Aus", printer off → button offers
+// "An". _headerPowerState holds the last known actual state ('on'/'off'/
+// null=unknown) so toggleHeaderPower() knows which action to send.
+var _headerPowerState=null;
+function _initHeaderPower(){
+  var btn=document.getElementById('h-power-btn');
+  if(!btn)return;
+  if(!_activePrinter||!_activePrinter.has_power_control){btn.style.display='none';return;}
+  btn.style.display='';
+  _refreshHeaderPower();
+}
+function _applyHeaderPowerState(state){
+  _headerPowerState=state;
+  var btn=document.getElementById('h-power-btn'), lbl=document.getElementById('h-power-lbl');
+  if(!btn||!lbl)return;
+  // Default: show the action a click would perform (printer on -> offer
+  // "Aus"). With power_status_inverted set (Settings -> Power Switch), show
+  // the actual current state instead (printer on -> show "An") - some users
+  // expect the button to mirror reality, not the available action.
+  var inverted=!!(_activePrinter&&_activePrinter.power_status_inverted);
+  var showOn=inverted?state==='on':state==='off';
+  var showOff=inverted?state==='off':state==='on';
+  if(showOff){
+    btn.classList.remove('h-power-can-on');btn.classList.add('h-power-can-off');
+    lbl.textContent=T.printers_power_off_short||'Aus';
+  }else if(showOn){
+    btn.classList.remove('h-power-can-off');btn.classList.add('h-power-can-on');
+    lbl.textContent=T.printers_power_on_short||'An';
+  }else{
+    btn.classList.remove('h-power-can-on','h-power-can-off');
+    lbl.textContent=T.printers_power_on_short||'An';
+  }
+}
+function _refreshHeaderPower(){
+  if(!_activePrinter||!_activePrinter.has_power_control)return;
+  var bridgeUrl=(_activePrinter.bridge_url||'').replace(/\/+$/,'');
+  fetch(bridgeUrl+'/kx/printers/'+encodeURIComponent(_activePrinter.id)+'/power-status',{signal:AbortSignal.timeout(5000)})
+    .then(function(r){return r.json()})
+    .then(function(d){_applyHeaderPowerState(d.state==='on'||d.state==='off'?d.state:null);})
+    .catch(function(){/* status endpoint optional - button just stays neutral */});
+}
+function toggleHeaderPower(){
+  if(!_activePrinter)return;
+  // Unknown current state: default to "on" - turning an already-off switch
+  // on is harmless, whereas guessing "off" on a printer mid-print is not.
+  var action=_headerPowerState==='on'?'off':'on';
+  if(action==='off'&&!confirm(T.printers_power_off_confirm||'Turn printer power off? Make sure no print is running.'))return;
+  var btn=document.getElementById('h-power-btn');
+  if(btn)btn.style.opacity='0.5';
+  post('/kx/printers/'+encodeURIComponent(_activePrinter.id)+'/power',{action:action}).then(function(){
+    if(btn)btn.style.opacity='1';
+    setTimeout(_refreshHeaderPower,1500);
+  }).catch(function(e){
+    if(btn)btn.style.opacity='1';
+    clog('Power-Fehler: '+e,'msg-err');
+  });
+}
 function renderPrinterDropdown(){
   var wrap=document.getElementById('printer-dropdown-wrap');
   var single=document.getElementById('h-pname-single');
@@ -302,6 +1126,7 @@ function renderPrinterDropdown(){
     if(wrap)wrap.style.display='none';
     if(single)single.style.display='';
   }
+  _initHeaderPower();
 }
 function togglePrinterDropdown(){
   var menu=document.getElementById('printer-dropdown-menu');
@@ -407,11 +1232,12 @@ function applyLang(){
   setText('setcat-lbl-display',T.settings_cat_display||'Darstellung');
   setText('setcat-lbl-display2',T.settings_cat_display||'Darstellung');
   setText('setcat-lbl-filament',T.settings_cat_filament||'Filament');
-  setText('setcat-lbl-integrations',T.settings_integrations||'Integrationen');
-  setText('modal-sec-spoolman',T.modal_sec_spoolman||'Spoolman');
-  setText('lbl-spoolman-url',T.lbl_spoolman_url||'Server-URL');
-  setText('lbl-spoolman-sync-rate',T.lbl_spoolman_sync_rate||'Sync-Rate (s, 0=aus)');
-  setText('modal-sec-obico',T.modal_sec_obico||'Obico');
+  // Spoolman/KXGauge/Obico labels are no longer hardcoded here - their
+  // settings cards are rendered generically from each plugin's schema on
+  // the Settings -> Plugins page (loadPluginsPage/renderPluginsPage).
+  setText('setcat-lbl-plugins',T.settings_cat_plugins||'Plugins');
+  setText('modal-sec-plugins',T.settings_cat_plugins||'Plugins');
+  setText('plugins-hint',T.settings_plugins_hint||'Änderungen erfordern einen Bridge-Neustart.');
   setText('setcat-lbl-system',T.settings_version||'System');
   setText('lbl-set-lang',T.settings_cat_language||'Sprache');
   setText('lbl-set-theme',T.settings_cat_theme||'Hell / Dunkel umschalten');
@@ -450,6 +1276,12 @@ function applyLang(){
   setText('lbl-password',T.settings_password);
   setText('lbl-device-id',T.settings_device_id);
   setText('lbl-mode-id',T.settings_mode_id);
+  setText('modal-sec-power',T.settings_power||'Power Switch');
+  setText('lbl-power-on-url',T.settings_power_on_url||'Power-On URL');
+  setText('lbl-power-off-url',T.settings_power_off_url||'Power-Off URL');
+  setText('lbl-power-status-url',T.settings_power_status_url||'Status URL');
+  setText('lbl-power-hint',T.settings_power_hint||'Optional: plain HTTP GET URLs for a smart plug (e.g. Tasmota) controlling the printer\'s mains power. Leave empty to hide the power button.');
+  setText('lbl-power-status-inverted',T.settings_power_status_inverted||'Show current status instead of action');
   setText('lbl-default-slot',T.settings_default_slot);
   setText('opt-slot-auto',T.settings_slot_auto);
   setText('lbl-auto-leveling',T.settings_auto_leveling);
@@ -459,6 +1291,10 @@ function applyLang(){
   setText('opt-file-ready-banner',T.settings_file_ready_banner);
   setText('lbl-camera-on-print',T.settings_camera_on_print);
   setText('lbl-web-upload-warning',T.settings_web_upload_warning);
+  setText('lbl-stock-orca-compat',T.settings_stock_orca_compat);
+  setText('stock-orca-compat-hint',T.settings_stock_orca_compat_hint);
+  setText('lbl-delete-printer-file-after-print',T.settings_delete_printer_file_after_print||'Delete file from printer after successful print');
+  setText('lbl-delete-printer-file-after-print-hint',T.settings_delete_printer_file_after_print_hint||'Only applies to prints started through this bridge (files it uploaded itself) - prints started directly from the printer or Anycubic Slicer are never deleted, since no copy of those exists anywhere else.');
   setText('fd-options-title',T.fd_options_title);
   setText('fd-lbl-auto-leveling',T.print_auto_leveling);
 
@@ -572,7 +1408,6 @@ function ensureAceDryCards(){
   // defer until DOM ready
   window.addEventListener('DOMContentLoaded',function(){
     setLanguage(currentLang).catch(function(){});
-    _loadSpoolmanStatus();
     // Kein Drucker konfiguriert? → direkt in den Drucker-Tab (zeigt "+ Drucker hinzufügen")
     fetch('/kx/printers').then(function(r){return r.json()}).then(function(d){
       if(!d.result||!d.result.length){showPanel('printers');loadPrinterTab();}
@@ -964,6 +1799,16 @@ function applyState(){
 
   // AMS
   if(s.ams_slots&&s.ams_slots.length){
+    // ams:changed fires only when the slot set actually changed, so plugins
+    // can refresh cached data there instead of on every poll. Cheap
+    // signature over the fields a plugin would care about.
+    var _amsSig=s.ams_slots.map(function(sl){
+      return [sl.slot_index,sl.status,sl.type,(sl.color||[]).join(',')].join('|');
+    }).join(';');
+    if(_amsSig!==window._kxLastAmsSig){
+      window._kxLastAmsSig=_amsSig;
+      KX._emit('ams:changed',{slots:s.ams_slots});
+    }
     window._amsSlots=s.ams_slots;
     // Group by box_id (-1=Toolhead, 0=ACE 1, 1=ACE 2, ...)
     var boxMap={};
@@ -1006,22 +1851,19 @@ function applyState(){
           var tt=(profile.name||'')+(profile.id?' ('+profile.id+')':'');
           vendorBadge='<div class="slot-label" style="font-size:9px;color:var(--accent);font-weight:600;margin-top:1px" title="'+tt+'">'+profile.vendor+'</div>';
         }
+        // Spoolman's slot dropdown used to be hardcoded here - it's now
+        // contributed via the ams-slot plugin fragment slot below, exactly
+        // like any other plugin's.
         var spoolSel='';
-        if(_spoolmanStatus.configured&&!empty&&_spoolmanSpools.length){
-          var curSpool=_slotSpoolMap[String(globalIdx)]||'';
-          var spoolOpts='<option value="">–</option>'+_spoolmanSpools.map(function(sp){
-            var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-            var name=sp.filament?sp.filament.name:'#'+sp.id;
-            var rem=sp.remaining_weight!=null?' '+sp.remaining_weight.toFixed(0)+'g':'';
-            return '<option value="'+sp.id+'"'+(String(sp.id)==String(curSpool)?' selected':'')+'>'+
-                   escHtml(vendor+name+rem)+'</option>';
-          }).join('');
-          spoolSel='<div onclick="event.stopPropagation()" style="margin-top:6px;border-top:1px solid rgba(255,255,255,.07);padding-top:5px">'
-            +'<div style="font-size:8px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px">🧵 Spoolman</div>'
-            +'<select data-spool-slot="'+globalIdx+'" onchange="onAmsSpoolChange(this)" '
-            +'style="width:100%;padding:3px 5px;font-size:10px;border-radius:5px;border:1px solid var(--border);background:var(--card);color:var(--txt);cursor:pointer">'+spoolOpts+'</select>'
-            +'</div>';
-        }
+        // Plugin fragments for this slot (see KX._renderFragmentSlot).
+        // Called once per slot per poll, so plugin fns must be pure+fast;
+        // a throwing plugin yields '' and is retired after repeated errors.
+        var pluginFrag=KX._renderFragmentSlot('ams-slot',{
+          globalIndex:globalIdx, arrayIndex:i, boxId:bid,
+          empty:empty, material:genericType, materialLabel:materialLabel,
+          colorHex:col, active:active, loaded:loaded, percent:pct,
+          profile:profile, slot:slot, state:s,
+        });
         html+='<div class="ams-slot'+(active?' active':'')+(loaded?' loaded':'')+(activity?' '+activity:'')+(empty?' empty':'')
           +'" style="--slot-color:'+col+';opacity:'+(empty?0.4:1)+';cursor:pointer" onclick="openSlotEdit('+i+')">'
           +'<div class="slot-circle" style="background:'+col+'"></div>'
@@ -1030,6 +1872,7 @@ function applyState(){
           +'<div class="slot-label">'+slotLabel+'</div>'
           +'<div class="slot-label" style="font-size:10px;color:var(--txt2)">'+pct+'</div>'
           +spoolSel
+          +pluginFrag
           +'<div style="font-size:9px;color:var(--txt2);margin-top:2px">✏</div>'
           +'</div>';
       });
@@ -1040,10 +1883,14 @@ function applyState(){
       }
       html+='</div></div>';
     });
-  // Nicht rendern wenn ein Spool-Dropdown gerade offen ist (verhindert Schließen beim Poll)
+  // Nicht rendern solange der Fokus irgendwo in #ams-slots liegt - sonst
+  // klappt ein offenes Dropdown beim Poll zu. Früher nur auf Spoolmans
+  // [data-spool-slot] geprüft; jetzt generisch, damit auch Plugin-UI in
+  // den Slot-Karten (ams-slot-Fragmente) bedienbar bleibt.
+  var amsHost=document.getElementById('ams-slots');
   var activeEl=document.activeElement;
-  var spoolOpen=activeEl&&activeEl.tagName==='SELECT'&&activeEl.dataset.spoolSlot!=null;
-  if(!spoolOpen) document.getElementById('ams-slots').innerHTML=html;
+  var focusInside=activeEl&&amsHost&&amsHost.contains(activeEl)&&activeEl!==amsHost;
+  if(!focusInside&&amsHost) amsHost.innerHTML=html;
   }
 
   // camera overlay
@@ -1060,6 +1907,7 @@ function applyState(){
   }
 
   updateConnBtn();
+  KX._emit('status:updated',{state:s});
 }
 
 function updateConnBtn(){
@@ -1127,12 +1975,18 @@ function openSettings(){
     document.getElementById('s-password').value=d.password||'';
     document.getElementById('s-device-id').value=d.device_id||'';
     document.getElementById('s-mode-id').value=d.mode_id||'';
+    var pon=document.getElementById('s-power-on-url');if(pon)pon.value=d.power_on_url||'';
+    var poff=document.getElementById('s-power-off-url');if(poff)poff.value=d.power_off_url||'';
+    var pstat=document.getElementById('s-power-status-url');if(pstat)pstat.value=d.power_status_url||'';
+    var pinv=document.getElementById('s-power-status-inverted');if(pinv)pinv.checked=!!d.power_status_inverted;
     document.getElementById('s-default-slot').value=d.default_ams_slot||'auto';
     document.getElementById('s-auto-leveling').checked=(d.auto_leveling===undefined?true:!!d.auto_leveling);
     var vc=document.getElementById('s-vibration-compensation');if(vc)vc.checked=!!d.vibration_compensation;
     var cop=document.getElementById('s-camera-on-print');if(cop)cop.checked=!!d.camera_on_print;
     var frm=document.getElementById('s-file-ready-mode');if(frm)frm.value=(d.print_start_dialog===undefined?'1':String(d.print_start_dialog?1:0));
     var wuw=document.getElementById('s-web-upload-warning');if(wuw)wuw.checked=(d.web_upload_warning===undefined?true:!!d.web_upload_warning);
+    var soc=document.getElementById('s-stock-orca-compat');if(soc)soc.checked=!!d.stock_orca_compat;
+    var dpfap=document.getElementById('s-delete-printer-file-after-print');if(dpfap)dpfap.checked=!!d.delete_printer_file_after_print;
     // Poll-Intervall (Sekunden) — Backend hat Vorrang vor localStorage
     var pi=document.getElementById('s-poll-interval');
     if(pi){
@@ -1141,12 +1995,8 @@ function openSettings(){
     }
     var vhl=document.getElementById('s-verbose-http-log');if(vhl)vhl.checked=!!d.verbose_http_log;
     renderFilamentMapping(d.filament_profiles||{});
-    renderSpoolmanSlotCard();
-    // Spoolman
-    var su=document.getElementById('s-spoolman-url');if(su)su.value=d.spoolman_server||'';
-    var sr=document.getElementById('s-spoolman-sync-rate');if(sr)sr.value=(d.spoolman_sync_rate!==undefined?d.spoolman_sync_rate:30);
-    _updateSpoolmanStatusDot();
   });
+  loadPluginsPage();
   // Sprach-Select im Settings-Panel mit aktueller Sprache spiegeln
   var ls=document.getElementById('s-lang-select');
   if(ls)ls.value=(localStorage.getItem('lang')||document.documentElement.lang||'de');
@@ -1207,7 +2057,8 @@ function _fillMappingDropdown(slot){
       var o=document.createElement('option');
       o.value=_profileKey(p.vendor,p.name);
       o.dataset.vendor=p.vendor; o.dataset.name=p.name; o.dataset.id=p.id||'';
-      o.textContent=(p.is_user?'★ ':'')+p.name+(p.vendor?' — '+p.vendor:'');
+      o.textContent=(p.is_user?'★ ':'')+p.name+(p.vendor?' — '+p.vendor:'')+(p.id_warning?' ⚠':'');
+      if(p.id_warning)o.title=_idWarnText(p);
       if(o.value===wantKey)o.selected=true;
       g.appendChild(o);
     }
@@ -1289,63 +2140,7 @@ function _vendorCheck(cb){
   var v=cb.getAttribute('data-vendor');
   if(cb.checked)_vendorChecklistSel[v]=true; else delete _vendorChecklistSel[v];
 }
-function renderSpoolmanSlotCard(){
-  var card=document.getElementById('spoolman-slot-card');
-  var rows=document.getElementById('spoolman-slot-rows');
-  if(!card||!rows)return;
-  if(!_spoolmanStatus.configured){card.style.display='none';return;}
-  card.style.display='';
-  Promise.all([
-    fetch(_apiUrl('/kx/spoolman/spools')).then(function(r){return r.json();}),
-    fetch(_apiUrl('/kx/filament/slots')).then(function(r){return r.json();})
-  ]).then(function(res){
-    var spools=res[0].spools||[];
-    var slots=(res[1].result||[]).sort(function(a,b){return a.slot_index-b.slot_index;});
-    if(!slots.length){rows.innerHTML='<span style="font-size:11px;color:var(--txt2)">Keine AMS-Slots bekannt.</span>';return;}
-    rows.innerHTML=slots.map(function(slot){
-      var idx=parseInt(slot.slot_index);
-      var col=slot.color_hex||'#888';
-      var mat=slot.material||'';
-      var current=_slotSpoolMap[String(idx)]||'';
-      var opts='<option value="">–</option>'+spools.map(function(sp){
-        var rem=sp.remaining_weight!=null?' ('+sp.remaining_weight.toFixed(0)+'g)':'';
-        var vendor=sp.filament&&sp.filament.vendor?sp.filament.vendor.name+' ':'';
-        var name=sp.filament?sp.filament.name:'Spool #'+sp.id;
-        var mat2=sp.filament&&sp.filament.material?' · '+sp.filament.material:'';
-        return '<option value="'+sp.id+'"'+(String(sp.id)==String(current)?' selected':'')+'>'+
-               escHtml('#'+sp.id+' '+vendor+name+mat2+rem)+'</option>';
-      }).join('');
-      return '<div style="display:flex;align-items:center;gap:8px;font-size:12px">'+
-        '<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:'+col+';border:1px solid var(--border);flex-shrink:0"></span>'+
-        '<span style="color:var(--txt2);min-width:60px">Slot '+(idx+1)+' <span style="color:var(--txt2);font-size:10px">'+escHtml(mat)+'</span></span>'+
-        '<select data-spool-slot="'+idx+'" style="flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--raised);color:var(--txt);font-size:12px">'+opts+'</select></div>';
-    }).join('');
-  }).catch(function(){rows.innerHTML='<span style="font-size:11px;color:var(--err)">Spoolman nicht erreichbar</span>';});
-}
-
-function onAmsSpoolChange(sel){
-  var idx=sel.getAttribute('data-spool-slot');
-  var val=sel.value;
-  if(val) _slotSpoolMap[String(idx)]=parseInt(val);
-  else delete _slotSpoolMap[String(idx)];
-  var mapping={};
-  Object.keys(_slotSpoolMap).forEach(function(k){mapping[k]=_slotSpoolMap[k];});
-  fetch(_apiUrl('/kx/spoolman/active-spool'),{method:'POST',
-    headers:{'Content-Type':'application/json'},body:JSON.stringify({slot_spools:mapping})});
-}
-
-function saveSpoolmanSlots(){
-  var mapping={};
-  document.querySelectorAll('#spoolman-slot-rows select[data-spool-slot]').forEach(function(sel){
-    var idx=sel.getAttribute('data-spool-slot');
-    var val=sel.value;
-    if(val)mapping[idx]=parseInt(val);
-  });
-  fetch(_apiUrl('/kx/spoolman/active-spool'),{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({slot_spools:mapping})}).then(function(r){return r.json();}).then(function(d){
-    _slotSpoolMap=d.slot_spools||{};
-  });
-}
+// onAmsSpoolChange/saveSpoolmanSlots moved into plugins/spoolman/widgets/ (ams_slot, settings_slots).
 
 function saveVisibleVendors(){
   var vendors=Object.keys(_vendorChecklistSel);
@@ -1354,6 +2149,23 @@ function saveVisibleVendors(){
     _visibleVendors=vendors.slice(); // Dropdown-Cache aktualisieren
     clog(tr('log_visible_vendors_saved')||'Hersteller-Auswahl gespeichert','msg-ok');
   }).catch(function(e){clog('Vendor-Filter-Fehler: '+e,'msg-err');});
+}
+
+// Warning marker for custom profiles whose preset id a stock OrcaSlicer cannot
+// act on (duplicate / pre-2.5 / missing id) - see _annotate_id_warnings().
+function _idWarnText(p){
+  if(!p||!p.id_warning)return '';
+  return tr('orca_profile_id_warn_'+p.id_warning)||'';
+}
+function _idWarnMark(p){
+  var t=_idWarnText(p);
+  return t?' <span title="'+t.replace(/"/g,'&quot;')+'" style="color:var(--warn);cursor:help">⚠</span>':'';
+}
+function _idWarnHint(profs){
+  for(var i=0;i<profs.length;i++){ if(profs[i].id_warning){
+    return '<div style="margin-top:8px;font-size:11px;color:var(--warn)">⚠ '+(tr('orca_profile_id_warn_hint')||'')+'</div>';
+  } }
+  return '';
 }
 
 // ── Custom Filament Profile Import (Issue #41) ──
@@ -1369,11 +2181,11 @@ function refreshUserProfileList(){
     listEl.innerHTML=profs.map(function(p){
       var label=p.vendor+' / '+p.name+' ('+p.type+')';
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid var(--border)">'
-        +'<span>★ '+label+'</span>'
+        +'<span>★ '+label+_idWarnMark(p)+'</span>'
         +'<button onclick="deleteUserProfile(\''+encodeURIComponent(p.vendor)+'\',\''+encodeURIComponent(p.name)+'\')" '
         +'style="background:none;border:none;color:var(--err);cursor:pointer;font-size:14px" title="löschen">🗑</button>'
         +'</div>';
-    }).join('');
+    }).join('')+_idWarnHint(profs);
   }).catch(function(){});
 }
 function deleteUserProfile(vendor, name){
@@ -1406,11 +2218,11 @@ function refreshImportDialogList(){
     el.innerHTML=profs.map(function(p){
       var label=p.vendor+' / '+p.name+' ('+p.type+')';
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border-bottom:1px solid var(--border)">'
-        +'<span>★ '+label+'</span>'
+        +'<span>★ '+label+_idWarnMark(p)+'</span>'
         +'<button onclick="deleteUserProfile(\''+encodeURIComponent(p.vendor)+'\',\''+encodeURIComponent(p.name)+'\')" '
         +'style="background:none;border:none;color:var(--err);cursor:pointer;font-size:14px" title="löschen">🗑</button>'
         +'</div>';
-    }).join('');
+    }).join('')+_idWarnHint(profs);
   }).catch(function(){});
 }
 function doProfileImportUpload(files){
@@ -1887,7 +2699,7 @@ function saveSettings(){
   _fdUserCancelled=false;_fdAutoOpenedFile=null;
   sessionStorage.removeItem('fdUserCancelled');sessionStorage.removeItem('fdAutoOpenedFile');
   sessionStorage.removeItem('webVerifyCancelledFileId');
-  post('/api/settings',{
+  var _settingsBody={
     printer_name:     document.getElementById('s-printer-name').value,
     printer_ip:       document.getElementById('s-printer-ip').value,
     mqtt_port:        parseInt(document.getElementById('s-mqtt-port').value)||9883,
@@ -1895,23 +2707,28 @@ function saveSettings(){
     password:         document.getElementById('s-password').value,
     device_id:        document.getElementById('s-device-id').value,
     mode_id:          document.getElementById('s-mode-id').value,
+    power_on_url:     (document.getElementById('s-power-on-url')||{}).value||'',
+    power_off_url:    (document.getElementById('s-power-off-url')||{}).value||'',
+    power_status_url: (document.getElementById('s-power-status-url')||{}).value||'',
+    power_status_inverted: (document.getElementById('s-power-status-inverted')||{}).checked?1:0,
     default_ams_slot: document.getElementById('s-default-slot').value,
     auto_leveling:           document.getElementById('s-auto-leveling').checked?1:0,
     vibration_compensation:  (document.getElementById('s-vibration-compensation')||{}).checked?1:0,
     camera_on_print:         (document.getElementById('s-camera-on-print')||{}).checked?1:0,
     print_start_dialog: parseInt((document.getElementById('s-file-ready-mode')||{}).value||'1',10),
     web_upload_warning:webUploadWarning,
+    stock_orca_compat: (document.getElementById('s-stock-orca-compat')||{}).checked?1:0,
+    delete_printer_file_after_print: (document.getElementById('s-delete-printer-file-after-print')||{}).checked?1:0,
     poll_interval:    Math.min(60,Math.max(1,parseInt((document.getElementById('s-poll-interval')||{}).value,10)||3)),
     verbose_http_log: (document.getElementById('s-verbose-http-log')||{}).checked?1:0,
-    spoolman_server:  (document.getElementById('s-spoolman-url')||{}).value||'',
-    spoolman_sync_rate: Math.max(0,parseInt((document.getElementById('s-spoolman-sync-rate')||{}).value||'30',10)),
-  }).then(function(){
+  };
+  collectPluginFields(_settingsBody);
+  post('/api/settings', _settingsBody).then(function(){
     btn.textContent=T.update_restarting;
     setTimeout(function(){
       btn.disabled=false;
       setText('btn-save-settings',T.settings_save);
       closeSettings();
-      _loadSpoolmanStatus();
       poll();
     },4000);
   }).catch(function(e){
@@ -2009,7 +2826,10 @@ var pollTimer;
     });
   }).catch(function(){});
   poll();pollTimer=setInterval(poll,ms);
-  setInterval(_loadSpoolmanStatus,30000);
+  setInterval(_refreshHeaderPower,30000);
+  // Plugin runtimes load once here, not on first Settings visit - slot
+  // fragments and lifecycle handlers must be live from page start.
+  _kxRefreshPlugins();
   // initDashGrid() is called at the very end of the file, after all the
   // DASH_* var declarations below have executed (they are hoisted but not yet
   // assigned at this point in the IIFE).
@@ -2026,7 +2846,15 @@ var pollTimer;
 //   - columnOpts.breakpoints -> 1-column below 700px GRID width (sidebar-aware)
 var DASH_STORAGE_KEY='dashLayout';
 var DASH_LAYOUT_VERSION=3;   // v1/v2 = older editors; discard those states
-var DASH_CARD_KEYS=['camera','progress','temps','motion','speed','fan','ams'];
+var DASH_CORE_CARD_KEYS=['camera','progress','temps','motion','speed','fan','ams'];
+// Plugin widgets opted into the dashboard (Settings -> Plugins, per-widget
+// toggle) are added here at runtime with a "plugin:<pluginId>:<widgetId>"
+// key, alongside the 7 fixed core cards - namespaced so they can never
+// collide with a core key or with each other across plugins. Everywhere
+// that used to iterate the old DASH_CARD_KEYS constant now calls
+// DASH_CARD_KEYS() so it always sees the current full set.
+var _dashPluginCardKeys=[];
+function DASH_CARD_KEYS(){return DASH_CORE_CARD_KEYS.concat(_dashPluginCardKeys);}
 // Layout arrays in GridStack save()/load() format. cellHeight=60px.
 var DASH_DEFAULT_LAYOUT=[
   {id:'camera',  x:0,y:0, w:12,h:7},
@@ -2058,7 +2886,7 @@ var _dashHidden=[];   // [{id,x,y,w,h}] cards currently hidden (position kept fo
 function _dashWrapCards(){
   var grid=document.getElementById('dash-grid');
   if(!grid)return;
-  DASH_CARD_KEYS.forEach(function(key){
+  DASH_CARD_KEYS().forEach(function(key){
     var card=grid.querySelector('[data-card="'+key+'"]');
     if(!card||card.parentNode.classList.contains('grid-stack-item-content'))return;
     var item=document.createElement('div');
@@ -2092,6 +2920,85 @@ function _dashSaveState(){
     layout:_dashGrid.save(false),   // [{id,x,y,w,h},…] — visible widgets only
     hidden:_dashHidden.slice(),
   }));
+}
+
+// Builds one .card[data-card="plugin:<id>:<widgetId>"] per plugin widget the
+// user opted into (via the "show on dashboard" checkbox in _renderPluginCard),
+// and registers its key in _dashPluginCardKeys - all BEFORE _dashWrapCards()/
+// GridStack.init() runs, same requirement as the plugins-page fix (GridStack
+// grabs default 1x1 sizing for anything not already gs-x/y/w/h-tagged when
+// it scans the DOM). Existing plugin-widget dashboard cards are removed and
+// rebuilt each call so re-toggling a checkbox or reloading data is simple,
+// rather than trying to diff and patch them in place.
+function _dashRemovePluginWidgetCards(){
+  var grid=document.getElementById('dash-grid');
+  if(!grid)return;
+  _dashPluginCardKeys.forEach(function(key){
+    var item=grid.querySelector('.grid-stack-item[gs-id="'+key+'"]');
+    if(item)item.parentNode.removeChild(item);
+  });
+  _dashPluginCardKeys=[];
+}
+
+function _dashBuildPluginWidgetCards(plugins){
+  var grid=document.getElementById('dash-grid');
+  if(!grid)return;
+  var enabled=_dashPluginWidgetsEnabled();
+
+  // Without an explicit gs-y, a new item defaults to y:0 and simply
+  // overlaps whatever core card already occupies that slot (float:false
+  // compaction only closes gaps within a card's own column - it does not
+  // hunt for free space for a card that never declared a position). Start
+  // below the bottom-most row already in use, so new plugin cards stack
+  // under everything else instead of landing on top of the camera.
+  var state=_dashLoadState();
+  var existingLayout=(state&&state.layout)||DASH_DEFAULT_LAYOUT;
+  var nextY=existingLayout.reduce(function(max,n){return Math.max(max,(n.y||0)+(n.h||0));},0);
+
+  plugins.forEach(function(p){
+    if(p.state!=='ok')return;
+    (p.widgets||[]).forEach(function(w){
+      if(w.type!=='custom'||w.error)return;
+      var key=_dashPluginWidgetKey(p.id,w.id);
+      if(!enabled[key])return;
+      var card=document.createElement('div');
+      card.className='card';
+      card.setAttribute('data-card',key);
+      // Match the static core cards' pattern in index.html - gs-x/y/w/h
+      // live on the .card element itself, picked up when _dashWrapCards()
+      // below wraps it into a .grid-stack-item (GridStack reads them off
+      // the item it creates from this card's position in the DOM at
+      // init() time).
+      card.setAttribute('gs-x','0');card.setAttribute('gs-y',String(nextY));
+      card.setAttribute('gs-w','6');card.setAttribute('gs-h','5');
+      nextY+=5;
+      var title=document.createElement('div');
+      title.className='card-title';
+      title.innerHTML='<span>'+(p.icon||'🧩')+'</span> <span></span>';
+      title.querySelector('span:last-child').textContent=w.title||p.name||p.id;
+      card.appendChild(title);
+      // Same reasoning as _renderPluginCard: attach directly to `card`, not
+      // a detached scratch host appended afterwards - a widget callback
+      // walking up via el.closest() needs its real container in place.
+      KX._renderRegionSlot('settings', card, {}, {pluginId:p.id, widgetId:w.id});
+      grid.appendChild(card);
+      _dashPluginCardKeys.push(key);
+    });
+  });
+}
+
+function _dashReloadPluginWidgets(){
+  // _kxRefreshPlugins(), not a raw fetch - it also awaits every widget
+  // script's registerSlot() calls, which _dashBuildPluginWidgetCards below
+  // depends on (it renders via _renderRegionSlot, which finds nothing to
+  // render for a "settings" widget that hasn't registered itself yet).
+  _kxRefreshPlugins().then(function(plugins){
+    var wasEditing=_dashEditing;
+    _dashRemovePluginWidgetCards();
+    _dashBuildPluginWidgetCards(plugins||[]);
+    initDashGrid();
+    if(wasEditing){_dashEditing=false;toggleDashEdit();}
+  }).catch(function(){});
 }
 
 function initDashGrid(){
@@ -2204,7 +3111,7 @@ function deleteCurrentDashPreset(){
 }
 
 function _dashInjectControls(){
-  DASH_CARD_KEYS.forEach(function(key){
+  DASH_CARD_KEYS().forEach(function(key){
     if(_dashHidden.some(function(n){return n.id===key;}))return;
     var content=document.querySelector('#dash-grid .grid-stack-item[gs-id="'+key+'"] .grid-stack-item-content');
     if(!content||content.querySelector('.dash-card-controls'))return;
@@ -2315,8 +3222,19 @@ function applyDashPreset(name){
 }
 
 // Init now — all DASH_* declarations above have run, and app.js loads at
-// </body>, so the DOM is ready.
-initDashGrid();
+// </body>, so the DOM is ready. Plugin-widget dashboard cards (if any are
+// opted in via localStorage) must be built before initDashGrid() runs, so
+// GridStack sees their gs-w/gs-h at scan time instead of defaulting to 1x1.
+if(Object.keys(_dashPluginWidgetsEnabled()).length){
+  // _kxRefreshPlugins() (not a raw fetch) - see _dashReloadPluginWidgets for
+  // why: _dashBuildPluginWidgetCards needs every widget script's
+  // registerSlot() call to have already run.
+  _kxRefreshPlugins().then(function(plugins){
+    _dashBuildPluginWidgetCards(plugins||[]);
+  }).catch(function(){}).then(initDashGrid);
+}else{
+  initDashGrid();
+}
 // ── Print actions ──
 function printAction(a){
   post('/printer/print/'+a,{}).then(function(){clog('Druck: '+a,'msg-ok');poll()})
@@ -3461,7 +4379,6 @@ function openFilamentDialog(slots){
   _amsSlots=slots
     .filter(function(s){return s.status==='loaded';})
     .sort(function(a,b){return (a.slot_index||0)-(b.slot_index||0);});
-  _loadSpoolmanStatus();
   var dlg=document.getElementById('filament-dialog');
   var title=document.getElementById('fd-title');
   var body=document.getElementById('fd-slots');
@@ -3591,13 +4508,33 @@ function openFilamentDialog(slots){
     }).join('');
   }
   if(dlg)dlg.classList.add('open');
-  // Spoolman-Section nach Slot-Render aufbauen (braucht die selects im DOM)
-  setTimeout(_buildSpoolmanSection, 0);
+  // Plugin-Sektionen (slot: print-dialog, includes Spoolman) - verzögert,
+  // damit die Kanal-Selects in #fd-slots schon im DOM sind und ein Plugin
+  // sie lesen kann.
+  setTimeout(function(){
+    var host=document.getElementById('fd-plugin-slots');
+    if(host){
+      host.innerHTML='';
+      KX._renderRegionSlot('print-dialog',host,{
+        amsSlots:_amsSlots, channels:_gcodeFilaments,
+        storeFileId:_storeFileId, storeFilename:_storeFilename,
+        mode:_filamentDialogMode,
+      });
+    }
+    KX._emit('dialog:opened',{
+      dialog:'filament', amsSlots:_amsSlots, channels:_gcodeFilaments,
+      storeFileId:_storeFileId, storeFilename:_storeFilename,
+      mode:_filamentDialogMode,
+    });
+  },0);
 }
 
 function closeFilamentDialog(){
   var dlg=document.getElementById('filament-dialog');
   if(dlg)dlg.classList.remove('open');
+  var pluginHost=document.getElementById('fd-plugin-slots');
+  if(pluginHost)pluginHost.innerHTML='';
+  KX._emit('dialog:closed',{dialog:'filament'});
   _showMismatchWarn(null);
   _fdDialogOpen=false;
   if(_fdAutoOpenedFile){
@@ -3646,16 +4583,55 @@ function confirmFilamentPrint(){
   var excludedObjects=_printObjects.filter(function(o){return o.skip;}).map(function(o){return o.name;});
   var fdAlEl=document.getElementById('fd-auto-leveling');
   var fdAutoLeveling=fdAlEl?( fdAlEl.checked?1:0):(S.auto_leveling===undefined?1:S.auto_leveling?1:0);
-  // Spoolman: Slot→Spool-Mapping aus Dialog sammeln und senden
-  if(_spoolmanStatus.configured){
-    var slotMap={};
-    document.querySelectorAll('[data-spool-slot]').forEach(function(sel){
-      var idx=sel.dataset.spoolSlot;
-      var val=parseInt(sel.value);
-      if(val>0)slotMap[idx]=val;
+  // Spoolman's slot->spool mapping used to be collected document-wide right
+  // here - it's now the spoolman plugin's own print:before-start handler
+  // (plugins/spoolman/widgets/print_dialog/script.js), scoped to just the
+  // dialog's own selects instead of every [data-spool-slot] on the page.
+
+  // print:before-start - plugins may contribute data (extra) or abort
+  // (ctx.cancel). Runs while the dialog DOM is still intact, since a plugin
+  // reads its own selects from it. Handlers may return a promise; we wait,
+  // but never longer than the timeout below - a hung or unreachable plugin
+  // must not be able to block starting a print.
+  var printCancelled=null;
+  var printCtx={
+    assignments:assignments, excludedObjects:excludedObjects,
+    autoLeveling:fdAutoLeveling, amsSlots:_amsSlots,
+    storeFileId:_storeFileId, storeFilename:_storeFilename,
+    mode:_filamentDialogMode, extra:{},
+    cancel:function(reason){printCancelled=reason||'cancelled by plugin';},
+  };
+  var pending=KX._emit('print:before-start',printCtx);
+  var gate;
+  if(pending.length){
+    var settled=pending.map(function(p){
+      return p.then(null,function(e){
+        console.warn('[KX] print:before-start handler failed',e);
+      });
     });
-    _slotSpoolMap=slotMap;
-    post('/kx/spoolman/active-spool',{slot_map:slotMap}).catch(function(){});
+    gate=Promise.race([
+      Promise.all(settled),
+      new Promise(function(res){setTimeout(res,3000);}),
+    ]);
+  }else{
+    gate=Promise.resolve();
+  }
+
+  gate.then(function(){
+    if(printCancelled){
+      clog('Druckstart abgebrochen: '+printCancelled,'msg-err');
+      return;
+    }
+    _startPrintAfterHooks(assignments,excludedObjects,fdAutoLeveling,printCtx.extra);
+  });
+}
+
+// Everything after the print:before-start gate - split out so the hook can
+// run (and optionally await) before the print request goes out.
+function _startPrintAfterHooks(assignments,excludedObjects,fdAutoLeveling,extra){
+  function withExtra(body){
+    if(extra){for(var k in extra){if(extra.hasOwnProperty(k))body[k]=extra[k];}}
+    return body;
   }
   closeFilamentDialog();
   if(_filamentDialogMode==='banner'){
@@ -3667,20 +4643,20 @@ function confirmFilamentPrint(){
       startPromise=fetch(_apiUrl('/kx/print'),{
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
+        body:JSON.stringify(withExtra({
           file_id:_storeFileId,
           filament_assignments:assignments,
           excluded_objects:excludedObjects,
           auto_leveling:fdAutoLeveling
-        })
+        }))
       });
     }else{
-      startPromise=post('/printer/print/start',{
+      startPromise=post('/printer/print/start',withExtra({
         filename:S.file_ready||_storeFilename,
         filament_assignments:assignments,
         excluded_objects:excludedObjects,
         auto_leveling:fdAutoLeveling
-      });
+      }));
     }
     startPromise.then(function(r){
       if(!r.ok){return r.text().then(function(t){throw new Error(t||('HTTP '+r.status));});}
@@ -3699,7 +4675,7 @@ function confirmFilamentPrint(){
     fetch(_apiUrl('/kx/print'),{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({file_id:_storeFileId,filament_assignments:assignments,excluded_objects:excludedObjects,auto_leveling:fdAutoLeveling})
+      body:JSON.stringify(withExtra({file_id:_storeFileId,filament_assignments:assignments,excluded_objects:excludedObjects,auto_leveling:fdAutoLeveling}))
     }).then(function(r){return r.json()}).then(function(d){
       if(d.result==='ok'){clog('Druckstart: '+_storeFilename,'msg-ok');showPanel('dashboard');}
       else{clog('Druckfehler: '+(d.error||'?'),'msg-err');}
@@ -3984,6 +4960,7 @@ function loadPrinterTab(){
             '<span style="font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🖨 '+p.name+'</span>'+
             '<span style="display:flex;align-items:center;gap:8px;flex-shrink:0">'+
               (isActive?'<span style="font-size:11px;color:var(--accent);font-weight:600">'+T.printers_active+'</span>':'')+
+              (p.has_power_control?'<button id="power-btn-'+printerNum+'" onclick="togglePrinterPower(\''+printerNum+'\')" title="'+T.printers_power+'" style="background:none;border:none;color:var(--txt2);font-size:16px;cursor:pointer;line-height:1;padding:0">🔌</button>':'')+
               '<button onclick="removePrinter(\''+printerNum+'\',\''+nameEsc+'\')" title="'+T.printers_remove+'" style="background:none;border:none;color:var(--txt2);font-size:16px;cursor:pointer;line-height:1;padding:0">✕</button>'+
             '</span>'+
           '</div>'+
@@ -4000,8 +4977,40 @@ function loadPrinterTab(){
           (!isActive?'<a href="'+url+'/printer'+printerNum+'" style="display:block;text-align:center;padding:7px;background:var(--accent);color:#fff;border-radius:7px;font-size:13px;font-weight:600;text-decoration:none;margin-top:4px">'+T.printers_switch+'</a>':'<div style="text-align:center;padding:7px;font-size:12px;color:var(--txt2)">'+T.printers_current+'</div>')+
         '</div>';
       }).join('');
+      results.forEach(function(res){
+        if(res.printer.has_power_control)_refreshPrinterPowerIcon(res.printer.id,(res.printer.bridge_url||'').replace(/\/+$/,''));
+      });
     });
   }).catch(function(e){
     if(grid)grid.innerHTML='<div style="color:var(--err);font-size:13px;padding:20px">Fehler: '+e+'</div>';
+  });
+}
+
+function _refreshPrinterPowerIcon(pid,bridgeUrl){
+  fetch((bridgeUrl||'')+'/kx/printers/'+encodeURIComponent(pid)+'/power-status',{signal:AbortSignal.timeout(5000)})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var btn=document.getElementById('power-btn-'+pid);
+      if(!btn)return;
+      if(d.state==='on'){btn.style.color='var(--ok)';btn.title=T.printers_power_on||'Power: On';}
+      else if(d.state==='off'){btn.style.color='var(--txt2)';btn.title=T.printers_power_off||'Power: Off';}
+    })
+    .catch(function(){/* status endpoint optional - icon just stays neutral */});
+}
+
+function togglePrinterPower(pid){
+  var btn=document.getElementById('power-btn-'+pid);
+  var currentlyOn=btn&&btn.style.color&&btn.style.color.indexOf('var(--ok)')!==-1;
+  // Without a known current state, default to "on" - turning an already-off
+  // switch on is harmless, whereas guessing "off" on a printer mid-print is not.
+  var action=currentlyOn?'off':'on';
+  if(action==='off'&&!confirm(T.printers_power_off_confirm||'Turn printer power off? Make sure no print is running.'))return;
+  if(btn)btn.style.opacity='0.5';
+  post('/kx/printers/'+encodeURIComponent(pid)+'/power',{action:action}).then(function(){
+    if(btn)btn.style.opacity='1';
+    setTimeout(function(){loadPrinterTab();},1500);
+  }).catch(function(e){
+    if(btn)btn.style.opacity='1';
+    clog('Power-Fehler: '+e,'msg-err');
   });
 }

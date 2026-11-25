@@ -35,7 +35,12 @@
   </div>
   <div id="h-pname-single" class="hname">Anycubic Kobra X</div>
   <span id="h-version" style="font-size:11px;opacity:.5;margin-left:6px"></span>
+  <button id="h-power-btn" class="h-power-btn" style="display:none;margin-left:10px" onclick="toggleHeaderPower()" title="Steckdose">
+    🔌 <span id="h-power-lbl">An</span>
+  </button>
   <div class="hbadge" id="h-badge"><span class="dot"></span><span id="h-state">Standby</span></div>
+  <!-- Plugin-Statusanzeigen im Header (slot: header) -->
+  <div id="kx-header-slots" style="display:flex;gap:8px;align-items:center"></div>
   <button class="theme-btn" onclick="toggleTheme()">☀ / ☾</button>
   <button class="theme-btn" onclick="showPanel('settings')" id="settings-btn" title="Einstellungen">⚙</button>
   <button class="conn-btn disconnected" id="conn-btn" onclick="toggleConnection()">⚡ Verbinden</button>
@@ -509,7 +514,7 @@
           <button class="set-cat" id="setcat-printer" onclick="showSettingsCat('printer')"><span>🖨</span> <span id="setcat-lbl-printer">Drucker</span></button>
           <button class="set-cat" id="setcat-display" onclick="showSettingsCat('display')"><span>🎨</span> <span id="setcat-lbl-display">Darstellung</span></button>
           <button class="set-cat" id="setcat-filament" onclick="showSettingsCat('filament')"><span>🧵</span> <span id="setcat-lbl-filament">Filament</span></button>
-          <button class="set-cat" id="setcat-integrations" onclick="showSettingsCat('integrations')"><span>⚡</span> <span id="setcat-lbl-integrations">Integrationen</span></button>
+          <button class="set-cat" id="setcat-plugins" onclick="showSettingsCat('plugins')"><span>🧩</span> <span id="setcat-lbl-plugins">Plugins</span></button>
           <button class="set-cat" id="setcat-system" onclick="showSettingsCat('system')"><span>⚙</span> <span id="setcat-lbl-system">System</span></button>
         </div>
 
@@ -546,6 +551,26 @@
               <div class="modal-field">
                 <label id="lbl-mode-id">Mode-ID</label>
                 <input type="text" id="s-mode-id" placeholder="20030">
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>🔌</span> <span id="modal-sec-power">Power Switch</span></div>
+              <div class="modal-field">
+                <label id="lbl-power-on-url">Power-On URL</label>
+                <input type="text" id="s-power-on-url" placeholder="http://192.168.x.x/cm?cmnd=Power%20on">
+              </div>
+              <div class="modal-field">
+                <label id="lbl-power-off-url">Power-Off URL</label>
+                <input type="text" id="s-power-off-url" placeholder="http://192.168.x.x/cm?cmnd=Power%20off">
+              </div>
+              <div class="modal-field">
+                <label id="lbl-power-status-url">Status URL</label>
+                <input type="text" id="s-power-status-url" placeholder="http://192.168.x.x/cm?cmnd=Power">
+                <small id="lbl-power-hint" style="color:var(--txt2)"></small>
+              </div>
+              <div class="modal-field" style="flex-direction:row;align-items:center;gap:10px">
+                <input type="checkbox" id="s-power-status-inverted" style="width:auto;margin:0">
+                <label id="lbl-power-status-inverted" style="margin:0;cursor:pointer" for="s-power-status-inverted">Aktuellen Status statt Aktion anzeigen</label>
               </div>
             </div>
           </div>
@@ -587,6 +612,11 @@
                 <input type="checkbox" id="s-web-upload-warning" style="width:auto;margin:0">
                 <label id="lbl-web-upload-warning" style="margin:0;cursor:pointer" for="s-web-upload-warning">Warnung bei Web-Upload-Druck anzeigen</label>
               </div>
+              <div class="modal-field" style="flex-direction:row;align-items:center;gap:10px">
+                <input type="checkbox" id="s-delete-printer-file-after-print" style="width:auto;margin:0">
+                <label id="lbl-delete-printer-file-after-print" style="margin:0;cursor:pointer" for="s-delete-printer-file-after-print">Delete file from printer after successful print</label>
+              </div>
+              <small id="lbl-delete-printer-file-after-print-hint" style="color:var(--txt2)"></small>
             </div>
           </div>
 
@@ -642,6 +672,15 @@
               <button class="btn btn-sm" style="background:var(--accent);color:#fff;margin-top:8px" onclick="saveFilamentMapping()"><span id="lbl-filament-mapping-save">Mapping speichern</span></button>
             </div>
             <div class="card">
+              <div class="modal-field" style="flex-direction:row;align-items:center;gap:10px">
+                <input type="checkbox" id="s-stock-orca-compat" style="width:auto;margin:0">
+                <label id="lbl-stock-orca-compat" style="margin:0;cursor:pointer" for="s-stock-orca-compat">Stock-OrcaSlicer-Modus (Filament-IDs mitsenden, nicht für OrcaSlicer-KX)</label>
+              </div>
+              <div style="font-size:11px;color:var(--txt2);margin-top:6px" id="stock-orca-compat-hint">
+                Nur einschalten, wenn du das unveränderte OrcaSlicer nutzt. Mit OrcaSlicer-KX ausgeschaltet lassen, sonst werden deine eigenen Presets beim AMS-Sync übergangen. Wird mit „Speichern &amp; Neustart“ übernommen.
+              </div>
+            </div>
+            <div class="card">
               <div class="card-title"><span>👁</span> <span id="lbl-visible-vendors">Sichtbare Hersteller (Profil-Dropdown)</span></div>
               <div style="font-size:11px;color:var(--txt2);margin-bottom:8px" id="visible-vendors-hint">
                 Nur diese Hersteller erscheinen im Slot-Profil-Dropdown. Nichts ausgewählt = alle anzeigen. „Generic" und eigene Profile sind immer sichtbar.
@@ -651,39 +690,25 @@
               <div id="visible-vendors-list" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:8px"></div>
               <button class="btn btn-sm" style="background:var(--accent);color:#fff;margin-top:8px" onclick="saveVisibleVendors()"><span id="lbl-visible-vendors-save">Auswahl speichern</span></button>
             </div>
-            <div class="card" id="spoolman-slot-card" style="display:none">
-              <div class="card-title"><span>🧵</span> <span id="lbl-spoolman-slot-assign">Spoolman — Slot-Zuordnung</span></div>
-              <div style="font-size:11px;color:var(--txt2);margin-bottom:10px" id="lbl-spoolman-slot-hint">Spoolman-Spool pro AMS-Slot zuweisen. Der Verbrauch wird beim Druck automatisch gemeldet.</div>
-              <div id="spoolman-slot-rows" style="display:flex;flex-direction:column;gap:8px"></div>
-              <button class="btn btn-sm" style="background:var(--accent);color:#fff;margin-top:10px" onclick="saveSpoolmanSlots()"><span id="lbl-spoolman-slot-save">Zuordnung speichern</span></button>
-            </div>
           </div>
 
-          <!-- Integrationen -->
-          <div class="set-group" id="setgrp-integrations">
-            <!-- Spoolman -->
+          <!-- Plugins - kompakte Liste (Icon, Name, Status, An/Aus); Klick auf
+               eine Zeile öffnet die vollen Settings (Felder + Widgets) dieses
+               Plugins im plugin-settings-dialog-Modal weiter unten, generisch
+               aus dessen Schema gerendert (siehe openPluginSettingsDialog in
+               app.js). Spoolman, KXGauge und Obico sind hier vollwertige
+               Plugins wie jedes dritte - keine hardcodierten Karten mehr im
+               Hauptprogramm. -->
+          <div class="set-group" id="setgrp-plugins">
             <div class="card">
-              <div class="card-title"><span>🧵</span> <span id="modal-sec-spoolman">Spoolman</span></div>
-              <div class="set-row">
-                <label id="lbl-spoolman-url">Server-URL</label>
-                <input type="text" id="s-spoolman-url" placeholder="http://spoolman:7912" style="width:200px">
+              <div class="card-title">
+                <span>🧩</span> <span id="modal-sec-plugins">Plugins</span>
               </div>
-              <div class="set-row">
-                <label id="lbl-spoolman-sync-rate">Sync-Rate (s, 0=Druckende)</label>
-                <input type="number" id="s-spoolman-sync-rate" min="0" max="3600" value="30" style="width:80px">
-              </div>
-              <div id="spoolman-status-row" style="margin-top:6px;font-size:12px;color:var(--txt2)">
-                <span id="spoolman-status-dot">●</span> <span id="spoolman-status-lbl"></span>
+              <div style="font-size:12px;color:var(--txt2);margin-bottom:10px" id="plugins-hint">
+                Änderungen erfordern einen Bridge-Neustart.
               </div>
             </div>
-            <!-- Obico -->
-            <div class="card" style="margin-top:10px">
-              <div class="card-title"><span>🕵</span> <span id="modal-sec-obico">Obico</span></div>
-              <div style="font-size:12px;color:var(--txt2);line-height:1.6" id="obico-info-box">
-                Obico wird über den <code>moonraker-obico</code>-Container konfiguriert.<br>
-                Config-Datei: <code id="obico-cfg-path">/mnt/dockerdata/KobraXStack/moonraker-obico/moonraker-obico.cfg</code>
-              </div>
-            </div>
+            <div class="plugins-list" id="plugins-list"></div>
           </div>
 
           <!-- System -->
@@ -763,16 +788,29 @@
         <label for="fd-auto-leveling" style="margin:0;cursor:pointer;font-size:13px" id="fd-lbl-auto-leveling">Auto-Leveling</label>
       </div>
     </div>
-    <div id="fd-spoolman-section" style="display:none;margin-bottom:16px;border-top:1px solid var(--border);padding-top:12px">
-      <p style="font-size:12px;color:var(--txt2);margin-bottom:8px;display:flex;align-items:center;gap:6px">
-        <span id="fd-spoolman-lbl">🧵 Spoolman</span>
-        <span id="fd-spoolman-loading" style="display:none;font-size:10px">…</span>
-      </p>
-      <div id="fd-spoolman-rows" style="display:flex;flex-direction:column;gap:6px"></div>
-    </div>
+    <!-- Plugin-Sektionen im Druckdialog (slot: print-dialog), inkl. Spoolman -->
+    <div id="fd-plugin-slots"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button id="fd-cancel" onclick="closeFilamentDialog()" style="padding:8px 16px;background:var(--raised);border:1px solid var(--border);border-radius:8px;color:var(--txt);cursor:pointer">Abbrechen</button>
       <button id="fd-print" onclick="confirmFilamentPrint()" style="padding:8px 18px;background:var(--accent);color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600">▶ Drucken</button>
+    </div>
+  </div>
+</div>
+<!-- Plugin-Settings-Dialog: Felder + Widgets EINES Plugins, siehe
+     openPluginSettingsDialog/closePluginSettingsDialog/savePluginSettings
+     in app.js. Der Body-Container braucht die Klasse "card", weil manche
+     Widget-Skripte (z.B. Spoolmans "Verbindung testen") per
+     el.closest('.card') ein Geschwister-Feld erreichen. -->
+<div class="modal-overlay" id="plugin-settings-dialog" onclick="if(event.target===this)closePluginSettingsDialog()">
+  <div class="modal-box" style="max-width:480px;width:100%">
+    <div class="modal-header" style="margin-bottom:14px">
+      <span class="modal-title" id="psd-title" style="font-size:14px"></span>
+      <button onclick="closePluginSettingsDialog()" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--txt2)">✕</button>
+    </div>
+    <div class="card" id="psd-body" style="max-height:60vh;overflow-y:auto;margin-bottom:14px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button onclick="closePluginSettingsDialog()" style="padding:8px 16px;background:var(--raised);border:1px solid var(--border);border-radius:8px;color:var(--txt);cursor:pointer" id="psd-cancel">Abbrechen</button>
+      <button class="modal-save" id="psd-save" onclick="savePluginSettings()" style="margin:0;padding:8px 18px">Speichern &amp; Neustart</button>
     </div>
   </div>
 </div>

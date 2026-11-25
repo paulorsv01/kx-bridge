@@ -147,7 +147,9 @@ For proper AMS filament-sync we ship a **patched OrcaSlicer build**:
 
 **Why this matters:** without #13719 the AMS slots in OrcaSlicer all fall back to `Generic PLA` / `Generic PETG` even though the bridge already sends the concrete brand (`name + vendor_name + gate_filament_name`). With the KX build OrcaSlicer matches your actual user presets — including profiles you imported into the bridge via the [Import your own OrcaSlicer profiles](#-features) flow.
 
-Stock upstream OrcaSlicer still works for slicing and printing — you just lose the per-slot brand matching on AMS sync. Slot material + colour can still be pushed bridge → printer either way (that goes over MQTT, not via the slicer).
+**Using unmodified OrcaSlicer (2.5 or newer)?** Turn on **Settings → Filament → Stock OrcaSlicer mode**. The bridge then also sends the ID of the matching built-in OrcaSlicer preset, so AMS sync shows the right brand instead of "Generic". Assign a brand to each slot in the bridge first, otherwise the sync shows "Generic". Your own imported profiles work too, as long as each has a unique preset ID (see the manual). Leave the mode **off** when you use OrcaSlicer-KX, otherwise it skips your own presets. Details in the [manual](MANUAL.md#stock-orcaslicer-mode).
+
+Slot material + colour can be pushed bridge → printer with any slicer (that goes over MQTT, not via the slicer).
 
 OrcaSlicer-KX is a build of [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); source for each upstream PR is on GitHub, KX-specific patches live in the OrcaSlicer-KX repo.
 
@@ -255,6 +257,7 @@ Migration runs automatically on first start after the upgrade — no action requ
 - The bridge is reachable on the local network at `http://<host-IP>:7125` — **do not** expose it to the internet
 - `config/config.ini` contains printer credentials — do not share publicly
 - The credentials do **not** grant access to Anycubic cloud services
+- **Plugins run with full trust.** A plugin dropped into the `plugins/` directory (bundled) or your configured `--plugins-dir` (user-installed) executes as regular Python code with no sandboxing, and any UI widget it ships runs as regular JavaScript in the same browser page as the rest of the bridge — same DOM/`fetch` access, same session. There is no upload path for plugins (filesystem access only), so installing a plugin is exactly as trusted as installing any other software on the machine running the bridge: only install plugins from sources you trust.
 
 ---
 

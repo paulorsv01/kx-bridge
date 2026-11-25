@@ -1,0 +1,20 @@
+{
+  "id": "spoolman",
+  "api_version": 2,
+  "name": "Spoolman",
+  "version": "1.0.0",
+  "author": "KX-Bridge contributors",
+  "description": "Filament spool usage tracking against a Spoolman server",
+  "icon": "🧵",
+  "kind": "service",
+  "entry": "plugin:SpoolmanPlugin",
+  "bundled": true,
+  "legacy_routes": {
+    "/kx/plugin/spoolman/status": "/kx/spoolman/status",
+    "/kx/plugin/spoolman/spools": "/kx/spoolman/spools",
+    "/kx/plugin/spoolman/active-spool": "/kx/spoolman/active-spool",
+    "/kx/plugin/spoolman/test-connection": "/kx/spoolman/test-connection"
+  },
+  "license": "GPL-3.0",
+  "homepage": "https://gitea.it-drui.de/viewit/KX-Bridge-Release"
+}

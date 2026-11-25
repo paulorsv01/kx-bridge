@@ -49,11 +49,24 @@ def make_args(**overrides):
     return args
 
 
+def _sandbox_cfg_path():
+    """A config.ini path under a fresh tmpdir, never the real
+    config/config.ini - plugin discovery (KobraXBridge.__init__) reads
+    config.ini before any test gets a chance to patch _find_config_path on
+    an existing instance, so this has to go through the constructor's
+    cfg_path override instead. Without this, tests picked up whatever a
+    developer's own local config/config.ini happens to contain (e.g. a
+    kxgauge mapping changed during manual live-testing), making test
+    results depend on the machine they run on."""
+    import pathlib
+    return pathlib.Path(tempfile.mkdtemp(prefix="kxtest-cfg-")) / "config.ini"
+
+
 @pytest_asyncio.fixture
 async def client():
     """TestClient mit frischer Bridge-Instanz, ohne MQTT-Verbindung."""
     mock_client = make_mock_client()
-    bridge = KobraXBridge(mock_client, args=make_args())
+    bridge = KobraXBridge(mock_client, args=make_args(), cfg_path=_sandbox_cfg_path())
     app = build_app(bridge)
     async with TestClient(TestServer(app)) as c:
         yield c, bridge
@@ -64,7 +77,7 @@ async def client_configured():
     """TestClient mit bereits konfigurierten Zugangsdaten."""
     mock_client = make_mock_client()
     args = make_args(printer_ip="192.168.1.100", device_id="abc123deadbeef")
-    bridge = KobraXBridge(mock_client, args=args)
+    bridge = KobraXBridge(mock_client, args=args, cfg_path=_sandbox_cfg_path())
     app = build_app(bridge)
     async with TestClient(TestServer(app)) as c:
         yield c, bridge

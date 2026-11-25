@@ -144,7 +144,9 @@ Für sauberen AMS-Filament-Sync gibt es einen **gepatchten OrcaSlicer-Build**:
 
 **Warum das zusammen wichtig ist:** ohne #13719 landen die AMS-Slots in OrcaSlicer alle auf `Generic PLA` / `Generic PETG`, obwohl die Bridge die konkrete Marke schon mitsendet (`name + vendor_name + gate_filament_name`). Mit dem KX-Build matched OrcaSlicer deine echten User-Presets — auch die, die du via [Eigene OrcaSlicer-Profile importieren](#-features) in die Bridge gezogen hast.
 
-Stock-Upstream-OrcaSlicer funktioniert für Slicing und Drucken weiterhin — nur das Per-Slot-Vendor-Matching beim AMS-Sync fällt dann weg. Material und Farbe pro Slot kannst du auch ohne den KX-Build über die Bridge ans Drucker-Display schreiben (das läuft über MQTT, nicht über den Slicer).
+**Du nutzt das unveränderte OrcaSlicer (ab 2.5)?** Dann schalte **Einstellungen → Filament → Stock-OrcaSlicer-Modus** ein. Die Bridge schickt dann zusätzlich die ID des passenden eingebauten OrcaSlicer-Presets mit, und der AMS-Sync zeigt die richtige Marke statt „Generic“. Weise vorher in der Bridge jedem Slot eine Marke zu, sonst zeigt der Sync „Generic“. Eigene importierte Profile gehen auch, sofern jedes eine eindeutige Preset-ID hat (siehe Handbuch). Mit OrcaSlicer-KX den Modus **ausgeschaltet** lassen, sonst werden deine eigenen Presets übergangen. Details im [Handbuch](MANUAL.md#stock-orcaslicer-mode) (englisch).
+
+Material und Farbe pro Slot kannst du mit jedem Slicer über die Bridge ans Drucker-Display schreiben (das läuft über MQTT, nicht über den Slicer).
 
 OrcaSlicer-KX ist ein Build von [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); der Quellcode der Upstream-PRs ist auf GitHub, die KX-spezifischen Patches im OrcaSlicer-KX-Repo.
 
@@ -253,6 +255,7 @@ Die Migration läuft automatisch beim ersten Start nach dem Upgrade — keine Ak
 - Die Bridge ist im lokalen Netzwerk unter `http://<host-IP>:7125` erreichbar — **nicht** ins Internet exposen
 - `config/config.ini` enthält Drucker-Zugangsdaten — nicht öffentlich teilen
 - Die Zugangsdaten geben **keinen** Zugriff auf Anycubic-Cloud-Dienste
+- **Plugins laufen mit vollem Vertrauen.** Ein Plugin im `plugins/`-Verzeichnis (mitgeliefert) oder im konfigurierten `--plugins-dir` (User-installiert) läuft als regulärer Python-Code ohne Sandboxing, und jedes UI-Widget, das es mitbringt, läuft als regulärer JavaScript-Code auf derselben Browserseite wie der Rest der Bridge — gleicher DOM-/`fetch`-Zugriff, gleiche Sitzung. Es gibt keinen Upload-Weg für Plugins (nur Dateisystemzugriff), daher ist die Installation eines Plugins genauso vertrauenswürdig wie die Installation jeder anderen Software auf dem Rechner, der die Bridge betreibt: installiere nur Plugins aus Quellen, denen du vertraust.
 
 ---
 

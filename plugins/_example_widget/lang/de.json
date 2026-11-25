@@ -1,0 +1,10 @@
+{
+  "settings_example_string": "Text-Feld",
+  "settings_example_url": "URL-Feld",
+  "settings_example_password": "Passwort-Feld",
+  "settings_example_int": "Ganzzahl-Feld (0-3600)",
+  "settings_example_bool": "Bool-Feld",
+  "settings_example_float": "Gleitkomma-Feld (0-10)",
+  "settings_example_enum": "Enum-Feld",
+  "settings_example_mapping": "Mapping-Feld"
+}

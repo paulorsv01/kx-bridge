@@ -116,3 +116,23 @@ custom_3_duration_sec = 14400
 # Wie oft (Sekunden) der Filamentverbrauch während des Drucks gemeldet wird
 # (0 = nur beim Druckende)
 # sync_rate = 0
+
+[kxgauge]
+# URL des KXGauge-Displays (leer = deaktiviert), siehe
+# https://gitea.it-drui.de/viewit/kxgauge
+# url = http://192.168.x.x
+enabled   = 0
+
+# Ziel-Temperatur für die Heat-Ring-Skala (Grad Celsius, meist Hotend-Solltemperatur)
+heat_peak = 250
+
+[kxgauge_mapping]
+# kobra_state -> KXGauge-Emotion. Nur belegte States werden gesendet, gültige
+# Emotionsnamen siehe KXGauge API.md.
+free       = neutral
+printing   = happy
+paused     = worried
+pause      = worried
+finished   = glee
+error      = scared
+offline    = tired

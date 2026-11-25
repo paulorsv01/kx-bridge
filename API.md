@@ -48,6 +48,7 @@ All responses follow Moonraker's `{"result": {...}}` envelope unless noted.
 | GET | `/printer/objects/query?objects=...` | Query object status | Comma-separated `objects` query param, or bare query keys |
 | GET`/POST` | `/printer/objects/subscribe` | Subscribe (HTTP polling variant) | Returns full status snapshot immediately |
 | GET | `/server/files/list` | List gcode files | Only returns the single currently-tracked file (if any) |
+| GET | `/server/files/directory?path=gcodes` | Directory listing + `disk_usage` | Same single tracked file as `/server/files/list`. `disk_usage` (bytes) from the printer's last reported storage; a nominal 8 GiB free until the printer reported one. OrcaSlicer 2.5 maps `free > 0` to "SD card present" — without it the device print dialog blocks with "No SD card" |
 | GET | `/server/files/metadata?filename=...` | File metadata (layers, est. time, etc.) | Shared logic with WS `server.files.metadata`; falls back to GCode store / buried-report cache |
 | POST | `/server/files/upload` | Upload a gcode file (multipart) | Same handler as `/api/files/local` |
 | POST | `/printer/print/start?filename=...` | Start a print | Body may include `filament_assignments`, `excluded_objects`, `auto_leveling` |
@@ -59,7 +60,7 @@ All responses follow Moonraker's `{"result": {...}}` envelope unless noted.
 | GET | `/server/history/list?limit=` | Print job history | Backed by the bridge's own GCodeStore/job DB |
 | GET | `/server/webcams/list` | Webcam descriptor | Rewrites `localhost`/`127.0.0.1` Host header to the bridge's LAN IP so remote Obico/Mainsail instances get a reachable URL |
 | POST | `/printer/gcode/script` | Execute a (very limited) gcode command | See `_exec_gcode_script`; not a general gcode interpreter |
-| GET | `/server/database/item?namespace=&key=` | Moonraker "database" KV read | Real payload only for `lane_data` (AMS/filament sync for OrcaSlicer); stub/empty responses for `AFC`, `afc-install`, `happy_hare`, `mainsail`; in-memory KV for `obico` |
+| GET | `/server/database/item?namespace=&key=` | Moonraker "database" KV read | Real payload only for `lane_data` (AMS/filament sync for OrcaSlicer, format see [Happy-Hare MMU emulation](#happy-hare-mmu-emulation-for-orcaslicer)); stub/empty responses for `AFC`, `afc-install`, `happy_hare`, `mainsail`; in-memory KV for `obico` |
 | POST | `/server/database/item` | Moonraker "database" KV write | In-memory only (not persisted across restarts); used by `moonraker-obico` for its own settings |
 | GET | `/server/database/list` | List KV namespaces | Static: `["lane_data", "mainsail", "obico"]` |
 
@@ -87,6 +88,7 @@ periodic `notify_status_update` notifications. Supported `method` values:
 | `printer.print.pause` / `.resume` / `.cancel` | |
 | `machine.system_info` | Minimal stub |
 | `server.files.list` | Always returns `[]` over WS (unlike the HTTP version) |
+| `server.files.get_directory` | Same payload as `/server/files/directory` |
 | `printer.gcode.script` | `params.script`, same limited executor as the HTTP endpoint |
 | `server.connection.identify` | Returns a dummy `connection_id` for Obico's handshake |
 | `connection.register_remote_method` | Accepted and ignored (Obico registers a remote-event callback) |
@@ -98,6 +100,64 @@ periodic `notify_status_update` notifications. Supported `method` values:
 Any other method is logged and answered with an empty `result: {}` — it
 does not error, to avoid breaking clients that probe for optional
 methods.
+
+### Happy-Hare MMU emulation (for OrcaSlicer)
+
+The bridge is **not** Happy Hare. It emulates the part of Happy Hare's
+interface that OrcaSlicer's Moonraker agent reads for AMS/filament sync —
+the `mmu` printer object and the `lane_data` database namespace. Both are
+position-faithful: gate/lane `N` is the `N`-th physical AMS/ACE slot in
+`global_index` order, empty slots keep their position.
+
+**`mmu` printer object** (`/printer/objects/query?mmu`, also in WS status
+pushes):
+
+| Key | Type | Meaning |
+|---|---|---|
+| `enabled` | bool | Always `true` |
+| `num_gates` | int | Number of physical slots |
+| `gate_status` | int[] | `1` loaded, `0` empty |
+| `gate_material` | str[] | Normalized material (`PLA`, `PETG`, `PLA+`, …), `""` if empty |
+| `gate_color` | str[] | `RRGGBB` without `#`, `""` if empty |
+| `gate_color_rgb` | float[][] | RGB 0.0–1.0 |
+| `gate_temperature` | int[] | Nominal nozzle temperature per material family, `0` if empty |
+| `gate_filament_name` | str[] | Preset name: slot profile override → ACE-RFID auto-match → `Generic <type>` |
+| `gate_vendor` | str[] | Vendor of that preset (`"Generic"` for the default), `""` if empty |
+| `gate_spool_id` | int[] | Spoolman spool id, `-1` = none |
+| `ttg_map` | int[] | Identity tool→gate map |
+| `tool`, `gate` | int | Active gate, `-1` = none loaded |
+| `active_filament` | object | Loaded gate's `filament_name`, `vendor`, `material`, `color`, `temperature`, `spool_id`; `{}` when nothing is loaded. `filament_name` always equals that gate's `gate_filament_name` — OrcaSlicer prefers it for the loaded gate and would use `material` as the name if it were empty |
+
+Not emulated (only Happy Hare's own UIs/macros use them): `action`, `filament`, `filament_pos`,
+`print_state`, `unit`, `is_homed`, `endless_spool_groups`, `sensors`,
+`slicer_tool_map`, `gate_td`, encoder/servo state, the `MMU_*` gcode
+commands and Happy Hare's Moonraker remote methods
+(`moonraker_push_lane_data`, `spoolman_*`).
+
+**`lane_data` namespace** (`/server/database/item?namespace=lane_data`) —
+same shape as Happy Hare's `push_lane_data`: one key per lane, each value
+a flat object. OrcaSlicer identifies a lane only by its string field
+`lane`; the outer key (`lane0`, `lane1`, …) is cosmetic.
+
+```json
+{"result": {"namespace": "lane_data", "key": "lanes", "value": {
+  "lane0": {"vendor_name": "SUNLU", "name": "SUNLU PETG", "color": "FF7F32",
+            "material": "PETG", "bed_temp": 70, "nozzle_temp": 230,
+            "scan_time": null, "td": null, "lane": "0", "spool_id": 1},
+  "lane1": {"vendor_name": null, "name": null, "color": null, "material": null,
+            "bed_temp": null, "nozzle_temp": null, "scan_time": null,
+            "td": null, "lane": "1", "spool_id": null}
+}}}
+```
+
+`filament_id` is **only** present when `stock_orca_compat` is enabled, and
+only if `(vendor_name, name)` resolves to a system preset of the bundled
+OrcaSlicer 2.5 library (an `OF…` id) or to a custom-imported profile whose
+id no other profile in the bridge shares (an ambiguous id would select the
+wrong preset). Reason: OrcaSlicer takes a lane's `filament_id` as the preset id
+directly and then skips OrcaSlicer-KX's name + vendor matcher, while stock
+OrcaSlicer has no name matcher and needs the id to pick a non-generic
+preset.
 
 ---
 
@@ -137,11 +197,17 @@ where noted.
 **`/api/settings` fields** (POST body, all optional — merges into
 existing config.ini): `printer_ip`, `mqtt_port`, `username`, `password`,
 `mode_id`, `device_id`, `power_on_url`, `power_off_url`,
-`power_status_url`, `default_ams_slot`, `auto_leveling`,
-`vibration_compensation`, `camera_on_print`, `web_upload_warning`,
+`power_status_url`, `power_status_inverted`, `default_ams_slot`,
+`auto_leveling`, `vibration_compensation`, `camera_on_print`,
+`web_upload_warning`, `delete_printer_file_after_print`,
 `print_start_dialog`, `poll_interval`, `verbose_http_log`,
-`printer_name`, `spoolman_server`, `spoolman_sync_rate`,
-`ace_dry_presets`.
+`printer_name`, `stock_orca_compat`, `spoolman_server`,
+`spoolman_sync_rate`, `ace_dry_presets`.
+
+`stock_orca_compat` (0/1, global, stored as `[filament_profiles]
+stock_orca_compat`): adds the OrcaSlicer system preset id (`filament_id`)
+to every `lane_data` lane — see
+[Happy-Hare MMU emulation](#happy-hare-mmu-emulation-for-orcaslicer).
 
 ### AMS / ACE filament control (`/api/...`)
 
@@ -201,7 +267,7 @@ omitted, all currently-occupied AMS slots are auto-mapped.
 | GET | `/kx/filament/profiles/user` | User-imported profiles only (for the settings management list) | |
 | POST | `/kx/filament/profiles/user` | Import profiles from a ZIP or `.json` file(s) (multipart) | Multipart field `file`/`files`/`upload`; ZIP entries or bare `.json`, parsed via `orca_filaments.parse_profile_bytes` |
 | DELETE | `/kx/filament/profiles/user?vendor=&name=` | Delete one user profile (both params) or all (no params) | |
-| POST | `/kx/filament/slots/{idx}/profile` | Assign (or clear) a fixed profile override for one AMS slot | `{vendor, name}`; empty strings clear the mapping. Selector is `(vendor, name)`, not `id` — IDs are not unique across the Orca profile catalog |
+| POST | `/kx/filament/slots/{idx}/profile` | Assign (or clear) a fixed profile override for one AMS slot | `{vendor, name}`; empty strings clear the mapping. Selector is `(vendor, name)`, not `id` — custom-imported profiles carry ids that only exist in the importing user's OrcaSlicer, and OrcaSlicer re-mints system ids between releases (2.5.0: `OGFSNL08` → `OF2GCW1l`) |
 | GET`/POST` | `/kx/filament/visible_vendors` | Get/set the vendor visibility filter for the slot profile dropdown | POST body `{"vendors": [...]}`; empty list = show all |
 
 ### Spoolman integration (`/kx/spoolman/...`)
@@ -211,6 +277,29 @@ omitted, all currently-occupied AMS slots are auto-mapped.
 | GET | `/kx/spoolman/status` | Whether Spoolman is configured/reachable, server URL, sync rate, current slot→spool map |
 | GET | `/kx/spoolman/spools` | Proxied list of spools from the configured Spoolman server |
 | POST | `/kx/spoolman/active-spool` | Assign spool IDs to AMS slots: `{"slot_map": {"0": 42, "2": 17}}` (AMS slot index → Spoolman spool ID) |
+
+### Plugins (`/kx/plugin(s)/...`)
+
+See [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) for the full plugin
+authoring reference; this is just the wire surface.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/kx/plugins` | List every discovered plugin (bundled + user, enabled + disabled + errored) — `id`, `name`, `state`, `error`, `settings_errors`, `fields`, `widgets`, `values`, `configured`, `healthy` |
+| POST | `/kx/plugins/{id}/enable` | Enable a plugin, writes `config.ini`, restarts the bridge |
+| POST | `/kx/plugins/{id}/disable` | Disable a plugin, writes `config.ini`, restarts the bridge |
+| GET | `/kx/plugins/{id}/lang/{code}.json` | This plugin's own translation file for one language — never 404s, `{}` for any missing/invalid case |
+| `*` | `/kx/plugin/{id}/{anything}` | A plugin's own routes, namespaced automatically under its id (see `register_routes()` in PLUGIN_DEVELOPMENT.md §3.4) — note the singular `plugin` here vs. the plural `plugins` above, both are real and distinct |
+
+A bundled plugin migrated from a pre-v2 URL keeps answering its old path
+too, via `legacy_routes` in its manifest (e.g. `/kx/spoolman/status` still
+works alongside `/kx/plugin/spoolman/status`) — new integrations should
+only ever use the `/kx/plugin/<id>/...` form.
+
+**`/api/settings` and plugins:** plugin-owned fields are merged flat into
+the same top-level GET/POST payload as the core fields (no
+`payload["plugins"][<id>]` sub-object) — see PLUGIN_DEVELOPMENT.md §9 for
+how key collisions are avoided without one.
 
 ### Multi-printer management (`/kx/printers...`)
 
