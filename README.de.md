@@ -53,7 +53,7 @@ Feedback willkommen.</sub>
 | 🖱️ | **Frei anpassbares Dashboard** — Kacheln per Drag & Drop verschieben und in der Größe anpassen, als Preset speichern |
 | 🔁 | **Robuster MQTT-Reconnect** — Bridge überlebt nächtlichen Drucker-Reboot ohne manuellen Neustart |
 | 🌐 | **Mehrsprachiges UI** — DE / EN / ES / FR / IT / 中文, Browser-Sprache automatisch erkannt |
-| 🔄 | **Self-Update** — neue Versionen direkt im Browser installieren |
+| 🔄 | **Update-Hinweis** — die Web-UI zeigt neue Versionen an und liefert den Update-Befehl (`docker compose pull && docker compose up -d`) |
 | 🧠 | **OrcaSlicer** — volles Moonraker-Protokoll (HTTP + WebSocket); AMS-Marken-Sync funktioniert mit dem [OrcaSlicer-KX-Build](#-empfohlener-slicer) oder über den **Stock-OrcaSlicer-Modus** auch mit unverändertem OrcaSlicer 2.5+ |
 | 🔌 | **Plugin-System** — Spoolman, Obico und eine MQTT-Debug-Konsole sind Plugins; eigene Plugins einfach als Ordner in `plugins/` ablegen (siehe [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md)) |
 | ⚡ | **Smart-Plug-Stromschalter** — Drucker über eine externe Steckdose (z. B. Tasmota) direkt im Header schalten |

@@ -188,7 +188,7 @@ where noted.
 | GET | `/api/settings` | Read current config.ini-backed settings | |
 | POST | `/api/settings` | Write settings, then restart the bridge | See config fields below |
 | GET | `/api/update/check` | Check Gitea releases for a newer version | Branches on nightly/dev/stable channel |
-| POST | `/api/update/apply` | Self-update (non-Docker builds only) | `{tag}` |
+| POST | `/api/update/apply` | Always answers 400 with the update instructions for the install type (Docker, binary, source); the bridge no longer replaces its own files | `{tag}` |
 | POST | `/api/file_ready/clear` | Dismiss the "file ready to print" banner/dialog state | |
 | GET | `/api/log/stream` | Server-Sent Events log tail | |
 | GET | `/api/log/download` | Download buffered log as plaintext | |

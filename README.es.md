@@ -51,7 +51,7 @@ ninguna está oficialmente probada ni soportada. Se agradece el feedback.</sub>
 | 🖱️ | **Panel de control libre** — arrastra y redimensiona las tarjetas del panel a tu gusto, guárdalo como preset |
 | 🔁 | **Reconexión MQTT robusta** — el puente sobrevive a reinicios nocturnos de la impresora sin reinicio manual |
 | 🌐 | **Interfaz multilingüe** — DE / EN / ES / FR / IT / 中文, detecta automáticamente el idioma del navegador |
-| 🔄 | **Actualización automática** — instala nuevas versiones directamente desde el navegador |
+| 🔄 | **Aviso de actualización** — la interfaz web avisa de las versiones nuevas y muestra el comando para actualizar (`docker compose pull && docker compose up -d`) |
 | 🧠 | **OrcaSlicer** — protocolo Moonraker completo (HTTP + WebSocket); la sincronización de marcas del AMS funciona con el [build OrcaSlicer-KX](#-slicer-recomendado) o, con el **modo Stock OrcaSlicer**, también con OrcaSlicer 2.5+ sin modificar |
 | 🔌 | **Sistema de plugins** — Spoolman, Obico y una consola de depuración MQTT son plugins; añade los tuyos copiando una carpeta en `plugins/` (ver [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md)) |
 | ⚡ | **Interruptor con enchufe inteligente** — enciende o apaga la impresora con un enchufe externo (p. ej. Tasmota) desde la cabecera |

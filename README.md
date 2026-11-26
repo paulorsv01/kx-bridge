@@ -53,7 +53,7 @@ officially tested or supported. Feedback welcome.</sub>
 | 🖱️ | **Free-form dashboard** — drag & resize the dashboard tiles into your own layout, save it as a preset |
 | 🔁 | **Robust MQTT reconnect** — bridge survives overnight printer reboots without manual restart |
 | 🌐 | **Multi-language UI** — DE / EN / ES / FR / IT / 中文, auto-detect browser locale |
-| 🔄 | **Self-update** — install new versions directly in the browser |
+| 🔄 | **Update notice** — the web UI tells you when a new version is available and shows the command to update (`docker compose pull && docker compose up -d`) |
 | 🧠 | **OrcaSlicer** — full Moonraker protocol (HTTP + WebSocket); AMS brand sync works with the [OrcaSlicer-KX build](#-recommended-slicer) or, via **Stock OrcaSlicer mode**, with unmodified OrcaSlicer 2.5+ |
 | 🔌 | **Plugin system** — Spoolman, Obico and an MQTT debug console are plugins; add your own by dropping a folder into `plugins/` (see [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md)) |
 | ⚡ | **Smart-plug power switch** — switch the printer through an external plug (e.g. Tasmota) from the header |

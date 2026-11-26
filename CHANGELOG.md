@@ -57,6 +57,7 @@ First release candidate for 1.0. The big changes since 0.9.29: a real plugin sys
 
 ### Fixed
 
+- The "Update" button no longer tries to replace four files of a running installation. That worked while the bridge was a single file, but now it left Docker and source installs unable to start. The update check still reports new versions; the button now shows the command to run (Docker) or says how to update (binary, source).
 - After a printer disconnect the bridge could loop in reconnect attempts forever and needed a container restart. It now reconnects on its own (#105, thanks @p2l).
 - The dashboard could keep showing an unplugged printer as online. A powered-off printer is now detected within about 15 seconds.
 - The update check on the stable channel only looked at the newest release of any kind and reported "no stable releases found" (#104, thanks @Nerdinat0r).
