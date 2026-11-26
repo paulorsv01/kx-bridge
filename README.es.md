@@ -52,7 +52,9 @@ ninguna está oficialmente probada ni soportada. Se agradece el feedback.</sub>
 | 🔁 | **Reconexión MQTT robusta** — el puente sobrevive a reinicios nocturnos de la impresora sin reinicio manual |
 | 🌐 | **Interfaz multilingüe** — DE / EN / ES / FR / IT / 中文, detecta automáticamente el idioma del navegador |
 | 🔄 | **Actualización automática** — instala nuevas versiones directamente desde el navegador |
-| 🧠 | **OrcaSlicer** — protocolo Moonraker completo (HTTP + WebSocket); usa el [build OrcaSlicer-KX](#-slicer-recomendado) para emparejamiento correcto de vendor por ranura |
+| 🧠 | **OrcaSlicer** — protocolo Moonraker completo (HTTP + WebSocket); la sincronización de marcas del AMS funciona con el [build OrcaSlicer-KX](#-slicer-recomendado) o, con el **modo Stock OrcaSlicer**, también con OrcaSlicer 2.5+ sin modificar |
+| 🔌 | **Sistema de plugins** — Spoolman, Obico y una consola de depuración MQTT son plugins; añade los tuyos copiando una carpeta en `plugins/` (ver [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md)) |
+| ⚡ | **Interruptor con enchufe inteligente** — enciende o apaga la impresora con un enchufe externo (p. ej. Tasmota) desde la cabecera |
 
 ---
 
@@ -63,24 +65,45 @@ ninguna está oficialmente probada ni soportada. Se agradece el feedback.</sub>
 Activa el modo LAN en la Kobra X:
 **Pantalla de la impresora → Ajustes → Activar modo LAN**
 
-### 2. Inicia el puente
+### 2. Instala e inicia el puente
+
+> ### 🐳 Docker es la forma recomendada de instalar KX-Bridge
+> Es la forma en que se construye y prueba el proyecto. Funciona donde funcione Docker: x86-64, ARM64 y ARM de 32 bits
+> (p. ej. Raspberry Pi), no necesita bibliotecas del sistema concretas y una actualización son
+> dos comandos. Los binarios independientes de abajo son solo una alternativa para equipos sin Docker,
+> y **el binario de Linux no funciona en todas las distribuciones** (ver el aviso allí).
 
 **Docker (recomendado):**
 ```bash
+mkdir kx-bridge && cd kx-bridge
+curl -O https://gitea.it-drui.de/viewit/KX-Bridge-Release/raw/branch/master/docker-compose.yml
+touch .env          # archivo de ajustes heredado, puede quedar vacío
 docker compose up -d
 ```
+Después abre `http://IP-DEL-PUENTE:7125`. Ajustes y datos se guardan en `./config` y `./data` junto al
+archivo compose. Actualiza más adelante con `docker compose pull && docker compose up -d`.
+(¿Ya clonaste el repositorio? Ejecuta `docker compose up -d` dentro de él.)
 
 > ¿Quieres Spoolman y un setup completo de Obico autoalojado (detección de
 > espagueti, stream en vivo) junto al puente? [`docker-compose-KX.yml`](docker-compose-KX.yml)
 > combina KX-Bridge + Spoolman + Obico (web/ML/tasks/redis) + moonraker-obico
 > en una sola red — consulta los comentarios al inicio del archivo para los pasos de configuración.
 
-**Binario Linux (sin Docker):**
+**Binario Linux (sin Docker), solo distribuciones actuales:**
+
+> ⚠️ **El binario de Linux necesita glibc 2.38 o superior.** Funciona en **Ubuntu 24.04 o superior y
+> Debian 13 o superior**, pero **no** en Debian 12, Ubuntu 22.04 o anteriores (se detiene con
+> `GLIBC_2.38 not found`). No hay binario para ARM de 32 bits (armv7). En todos esos sistemas,
+> usa Docker.
+
+Descarga `kx-bridge-linux-amd64.zip` (x86-64) o `kx-bridge-linux-arm64.zip` (ARM64) desde las
+[Releases](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases), descomprime y ejecuta:
 ```bash
 chmod +x kx-bridge && ./kx-bridge
 ```
 
 **EXE Windows (sin Docker):**
+Descarga `kx-bridge-windows.zip` desde las Releases, descomprime e inicia:
 ```
 kx-bridge.exe
 ```
@@ -89,10 +112,10 @@ kx-bridge.exe
 > Con los binarios de Linux y Windows, `config/` y `data/` (configuración, SQLite, almacén de GCode)
 > viven junto al programa. Copia toda la carpeta para mover la instalación.
 
-**Python directamente:**
+**Python directamente** (Python 3.11 o superior, desde un clon del repositorio):
 ```bash
-pip install -r bridge/requirements.txt
-python bridge/kobrax_moonraker_bridge.py
+pip install -r requirements.txt
+python kobrax_moonraker_bridge.py
 ```
 
 ### 3. Configura la impresora
@@ -236,6 +259,21 @@ docker compose pull && docker compose up -d
 ```bash
 sudo usermod -aG docker $USER   # luego cierra la sesión y vuelve a iniciarla
 ```
+</details>
+
+<details>
+<summary><b>Binario de Linux: "GLIBC_2.38 not found"</b></summary>
+
+El binario de Linux necesita glibc 2.38 o superior (Ubuntu 24.04+, Debian 13+). En sistemas más antiguos,
+como Debian 12 o Ubuntu 22.04, usa [Docker](#2-instala-e-inicia-el-puente) en su lugar.
+</details>
+
+<details>
+<summary><b>OrcaSlicer 2.5 no se conecta al bridge (falta el puerto)</b></summary>
+
+OrcaSlicer 2.5 puede perder el puerto de una impresora Moonraker guardada tras actualizar desde 2.4.
+Vuelve a añadir la impresora con `BRIDGE-IP:7125` y, en modo Experto, elige *Moonraker* como *Printer Agent*.
+Los pasos están en el [manual](MANUAL.md).
 </details>
 
 <details>
