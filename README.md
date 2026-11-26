@@ -148,30 +148,33 @@ Printer → Connection type **Moonraker** → Host: `http://BRIDGE-IP:7125`
 
 ## 🎨 Recommended Slicer
 
-For proper AMS filament-sync we ship a **patched OrcaSlicer build**:
+**OrcaSlicer** is the slicer to use with KX-Bridge. Two ways, pick one:
 
-→ **[OrcaSlicer-KX releases](https://gitea.it-drui.de/viewit/OrcaSlicer-KX/releases/latest)** (Linux AppImage + Windows ZIP)
+| | Unmodified OrcaSlicer 2.5+ | OrcaSlicer-KX (community build) |
+|---|---|---|
+| Install | Official release from [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer/releases) | [OrcaSlicer-KX releases](https://gitea.it-drui.de/viewit/OrcaSlicer-KX/releases/latest) (Linux AppImage + Windows ZIP) |
+| Bridge setting | Turn **on** Settings → Filament → **Stock OrcaSlicer mode** | Leave it **off** |
+| AMS brand sync | Matches the built-in OrcaSlicer presets, plus your own imported profiles with a unique preset ID | Matches by brand + name, including all your own presets |
+| Good for | Most users, nothing extra to install | Many custom profiles, or when the saved printer loses its port (see [Troubleshooting](#-troubleshooting)) |
 
-**Upstream PRs bundled in the KX build:**
-
-- **[PR #13372](https://github.com/SoftFever/OrcaSlicer/pull/13372)** — Moonraker / Happy-Hare AMS sync fix (slot positions stay correct even with empty slots)
-- **[PR #13719](https://github.com/SoftFever/OrcaSlicer/pull/13719)** — Vendor + Name matching for Moonraker (reads `name` + `vendor_name` per slot and matches against the user's filament presets), by [@LordGuenni](https://github.com/LordGuenni)
-- **[PR #13315](https://github.com/SoftFever/OrcaSlicer/pull/13315)** — Unique `filament_id` for user presets (so newly created custom profiles get a fresh ID instead of inheriting `OGFL99` from the generic parent), by [@mrnoisytiger](https://github.com/mrnoisytiger)
-
-**Plus four KX-specific matching improvements on top:**
-
-- Respect the bridge filament hint (`tray_info_idx` + vendor)
-- Vendor match also when the chosen base preset is **not is_compatible** with the active printer (so a profile copied from a different machine still matches by vendor)
-- Vendor match when `tray_info_idx` is set but its preset is incompatible
-- Two-pass lookup: first compatible presets, then all visible ones
-
-**Why this matters:** without #13719 the AMS slots in OrcaSlicer all fall back to `Generic PLA` / `Generic PETG` even though the bridge already sends the concrete brand (`name + vendor_name + gate_filament_name`). With the KX build OrcaSlicer matches your actual user presets — including profiles you imported into the bridge via the [Import your own OrcaSlicer profiles](#-features) flow.
-
-**Using unmodified OrcaSlicer (2.5 or newer)?** Turn on **Settings → Filament → Stock OrcaSlicer mode**. The bridge then also sends the ID of the matching built-in OrcaSlicer preset, so AMS sync shows the right brand instead of "Generic". Assign a brand to each slot in the bridge first, otherwise the sync shows "Generic". Your own imported profiles work too, as long as each has a unique preset ID (see the manual). Leave the mode **off** when you use OrcaSlicer-KX, otherwise it skips your own presets. Details in the [manual](MANUAL.md#stock-orcaslicer-mode).
+Either way, assign a brand to each slot in the bridge first, otherwise the sync shows "Generic". Details in the [manual](MANUAL.md#stock-orcaslicer-mode).
 
 Slot material + colour can be pushed bridge → printer with any slicer (that goes over MQTT, not via the slicer).
 
-OrcaSlicer-KX is a build of [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); source for each upstream PR is on GitHub, KX-specific patches live in the OrcaSlicer-KX repo.
+<details>
+<summary>What the OrcaSlicer-KX build adds</summary>
+
+**Upstream PRs bundled:**
+
+- **[PR #13372](https://github.com/SoftFever/OrcaSlicer/pull/13372)** — Moonraker / Happy-Hare AMS sync fix (slot positions stay correct even with empty slots)
+- **[PR #13719](https://github.com/SoftFever/OrcaSlicer/pull/13719)** — Vendor + name matching for Moonraker, by [@LordGuenni](https://github.com/LordGuenni)
+- **[PR #13315](https://github.com/SoftFever/OrcaSlicer/pull/13315)** — Unique `filament_id` for user presets, by [@mrnoisytiger](https://github.com/mrnoisytiger)
+
+**Plus KX-specific matching:** respects the bridge filament hint, matches by vendor even when the base preset is not compatible with the active printer, and looks up compatible presets first, then all visible ones.
+
+OrcaSlicer-KX is a build of [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); the KX patches live in the OrcaSlicer-KX repo.
+
+</details>
 
 ---
 

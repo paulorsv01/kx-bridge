@@ -147,30 +147,33 @@ Impresora → Tipo de conexión **Moonraker** → Host: `http://IP-DEL-PUENTE:71
 
 ## 🎨 Slicer recomendado
 
-Para una sincronización de filamento AMS correcta ofrecemos una **versión modificada de OrcaSlicer**:
+**OrcaSlicer** es el slicer para KX-Bridge. Dos opciones, elige una:
 
-→ **[Lanzamientos de OrcaSlicer-KX](https://gitea.it-drui.de/viewit/OrcaSlicer-KX/releases/latest)** (Linux AppImage + Windows ZIP)
+| | OrcaSlicer 2.5+ sin modificar | OrcaSlicer-KX (build de la comunidad) |
+|---|---|---|
+| Instalación | Versión oficial de [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer/releases) | [Lanzamientos de OrcaSlicer-KX](https://gitea.it-drui.de/viewit/OrcaSlicer-KX/releases/latest) (Linux AppImage + Windows ZIP) |
+| Ajuste del puente | **Activar** Ajustes → Filamento → **Modo OrcaSlicer estándar** | Dejarlo **desactivado** |
+| Sincronización de marcas AMS | Coincide con los presets integrados de OrcaSlicer, más tus perfiles importados con un ID de preset único | Coincide por marca + nombre, incluidos todos tus presets propios |
+| Ideal para | La mayoría de usuarios, nada extra que instalar | Muchos perfiles propios, o si la impresora guardada pierde el puerto (ver [Solución de problemas](#-solución-de-problemas)) |
 
-**PRs upstream incluidos en el build KX:**
-
-- **[PR #13372](https://github.com/SoftFever/OrcaSlicer/pull/13372)** — Corrección de sincronización Moonraker / Happy-Hare AMS (las posiciones de las ranuras se mantienen correctas incluso con ranuras vacías)
-- **[PR #13719](https://github.com/SoftFever/OrcaSlicer/pull/13719)** — Coincidencia de Vendor + Nombre para Moonraker (lee `name` + `vendor_name` por ranura y los empareja con los presets de filamento del usuario), por [@LordGuenni](https://github.com/LordGuenni)
-- **[PR #13315](https://github.com/SoftFever/OrcaSlicer/pull/13315)** — `filament_id` único para presets de usuario (los perfiles nuevos reciben un ID nuevo en vez de heredar `OGFL99` del padre genérico), por [@mrnoisytiger](https://github.com/mrnoisytiger)
-
-**Más cuatro mejoras específicas de KX encima:**
-
-- Respetar el hint de filamento del puente (`tray_info_idx` + vendor)
-- Coincidencia por vendor incluso cuando el preset base no es **is_compatible** con la impresora activa (así un perfil copiado de otra máquina sigue coincidiendo por vendor)
-- Coincidencia por vendor cuando `tray_info_idx` está definido pero su preset es incompatible
-- Búsqueda de dos pasadas: primero presets compatibles, luego todos los visibles
-
-**Por qué importa:** sin #13719 todas las ranuras AMS caen en `Generic PLA` / `Generic PETG` aunque el puente ya envíe la marca concreta (`name + vendor_name + gate_filament_name`). Con el build KX, OrcaSlicer coincide con tus presets de usuario reales — incluyendo los perfiles que importaste al puente vía [Importa tus propios perfiles de OrcaSlicer](#-características).
-
-**¿Usas OrcaSlicer sin modificar (2.5 o posterior)?** Activa **Ajustes → Filamento → Modo OrcaSlicer estándar**. El puente envía además el ID del preset integrado de OrcaSlicer correspondiente, y la sincronización AMS muestra la marca correcta en lugar de «Generic». Asigna antes una marca a cada ranura en el puente; si no, la sincronización muestra «Generic». Tus perfiles importados también funcionan, siempre que cada uno tenga un ID de preset único (ver el manual). Deja el modo **desactivado** con OrcaSlicer-KX; de lo contrario, se omiten tus propios presets. Detalles en el [manual](MANUAL.md#stock-orcaslicer-mode) (en inglés).
+En ambos casos, asigna antes una marca a cada ranura en el puente; si no, la sincronización muestra «Generic». Detalles en el [manual](MANUAL.md#stock-orcaslicer-mode) (en inglés).
 
 El material y color por ranura se pueden empujar puente → impresora con cualquier slicer (eso va por MQTT, no por el slicer).
 
-OrcaSlicer-KX es un build de [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); el código fuente de cada PR upstream está en GitHub, los parches específicos de KX en el repo OrcaSlicer-KX.
+<details>
+<summary>Qué añade el build OrcaSlicer-KX</summary>
+
+**PRs upstream incluidos:**
+
+- **[PR #13372](https://github.com/SoftFever/OrcaSlicer/pull/13372)** — Corrección de sincronización Moonraker / Happy-Hare AMS (las posiciones de las ranuras se mantienen correctas incluso con ranuras vacías)
+- **[PR #13719](https://github.com/SoftFever/OrcaSlicer/pull/13719)** — Coincidencia de Vendor + Nombre para Moonraker, por [@LordGuenni](https://github.com/LordGuenni)
+- **[PR #13315](https://github.com/SoftFever/OrcaSlicer/pull/13315)** — `filament_id` único para presets de usuario, por [@mrnoisytiger](https://github.com/mrnoisytiger)
+
+**Más coincidencia específica de KX:** respeta el hint de filamento del puente, coincide por vendor aunque el preset base no sea compatible con la impresora activa, y busca primero presets compatibles y luego todos los visibles.
+
+OrcaSlicer-KX es un build de [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); los parches de KX están en el repo OrcaSlicer-KX.
+
+</details>
 
 ---
 

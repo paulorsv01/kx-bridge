@@ -150,30 +150,33 @@ Drucker → Verbindungstyp **Moonraker** → Host: `http://BRIDGE-IP:7125`
 
 ## 🎨 Empfohlener Slicer
 
-Für sauberen AMS-Filament-Sync gibt es einen **gepatchten OrcaSlicer-Build**:
+**OrcaSlicer** ist der Slicer für KX-Bridge. Zwei Wege, such dir einen aus:
 
-→ **[OrcaSlicer-KX Releases](https://gitea.it-drui.de/viewit/OrcaSlicer-KX/releases/latest)** (Linux AppImage + Windows ZIP)
+| | Unverändertes OrcaSlicer 2.5+ | OrcaSlicer-KX (Community-Build) |
+|---|---|---|
+| Installation | Offizielles Release von [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer/releases) | [OrcaSlicer-KX Releases](https://gitea.it-drui.de/viewit/OrcaSlicer-KX/releases/latest) (Linux AppImage + Windows ZIP) |
+| Bridge-Einstellung | **Einschalten:** Einstellungen → Filament → **Stock-OrcaSlicer-Modus** | **Ausgeschaltet** lassen |
+| AMS-Marken-Sync | Passt auf die eingebauten OrcaSlicer-Presets, dazu deine eigenen importierten Profile mit eindeutiger Preset-ID | Passt über Marke + Name, inklusive aller eigenen Presets |
+| Gut für | Die meisten Nutzer, nichts extra zu installieren | Viele eigene Profile, oder wenn dem gespeicherten Drucker der Port verloren geht (siehe [Fehlerbehebung](#-troubleshooting)) |
 
-**Upstream-PRs im KX-Build:**
-
-- **[PR #13372](https://github.com/SoftFever/OrcaSlicer/pull/13372)** — Moonraker / Happy-Hare AMS-Sync-Fix (Slot-Positionen bleiben auch bei leerem Slot in der Mitte korrekt)
-- **[PR #13719](https://github.com/SoftFever/OrcaSlicer/pull/13719)** — Vendor- + Name-Matching für Moonraker (liest `name` + `vendor_name` pro Slot und matched gegen deine Filament-Presets), von [@LordGuenni](https://github.com/LordGuenni)
-- **[PR #13315](https://github.com/SoftFever/OrcaSlicer/pull/13315)** — Eindeutige `filament_id` für User-Presets (neu erstellte eigene Profile bekommen eine frische ID statt das `OGFL99` vom Generic-Parent zu erben), von [@mrnoisytiger](https://github.com/mrnoisytiger)
-
-**Plus vier KX-eigene Verbesserungen on top:**
-
-- Bridge-Filament-Hint (`tray_info_idx` + Vendor) respektieren
-- Vendor-Match auch wenn das gewählte Base-Preset **nicht is_compatible** mit dem aktiven Drucker ist (so matchen Profile aus anderen Drucker-Setups trotzdem über die Marke)
-- Vendor-Match wenn `tray_info_idx` gesetzt ist, das Preset aber inkompatibel
-- Zwei-Pass-Suche: erst kompatible Presets, dann alle sichtbaren
-
-**Warum das zusammen wichtig ist:** ohne #13719 landen die AMS-Slots in OrcaSlicer alle auf `Generic PLA` / `Generic PETG`, obwohl die Bridge die konkrete Marke schon mitsendet (`name + vendor_name + gate_filament_name`). Mit dem KX-Build matched OrcaSlicer deine echten User-Presets — auch die, die du via [Eigene OrcaSlicer-Profile importieren](#-features) in die Bridge gezogen hast.
-
-**Du nutzt das unveränderte OrcaSlicer (ab 2.5)?** Dann schalte **Einstellungen → Filament → Stock-OrcaSlicer-Modus** ein. Die Bridge schickt dann zusätzlich die ID des passenden eingebauten OrcaSlicer-Presets mit, und der AMS-Sync zeigt die richtige Marke statt „Generic“. Weise vorher in der Bridge jedem Slot eine Marke zu, sonst zeigt der Sync „Generic“. Eigene importierte Profile gehen auch, sofern jedes eine eindeutige Preset-ID hat (siehe Handbuch). Mit OrcaSlicer-KX den Modus **ausgeschaltet** lassen, sonst werden deine eigenen Presets übergangen. Details im [Handbuch](MANUAL.md#stock-orcaslicer-mode) (englisch).
+In beiden Fällen zuerst in der Bridge jedem Slot eine Marke zuweisen, sonst zeigt der Sync „Generic“. Details im [Handbuch](MANUAL.md#stock-orcaslicer-mode) (englisch).
 
 Material und Farbe pro Slot kannst du mit jedem Slicer über die Bridge ans Drucker-Display schreiben (das läuft über MQTT, nicht über den Slicer).
 
-OrcaSlicer-KX ist ein Build von [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); der Quellcode der Upstream-PRs ist auf GitHub, die KX-spezifischen Patches im OrcaSlicer-KX-Repo.
+<details>
+<summary>Was der OrcaSlicer-KX-Build zusätzlich kann</summary>
+
+**Eingebaute Upstream-PRs:**
+
+- **[PR #13372](https://github.com/SoftFever/OrcaSlicer/pull/13372)** — Moonraker / Happy-Hare AMS-Sync-Fix (Slot-Positionen bleiben auch bei leerem Slot korrekt)
+- **[PR #13719](https://github.com/SoftFever/OrcaSlicer/pull/13719)** — Vendor- + Name-Matching für Moonraker, von [@LordGuenni](https://github.com/LordGuenni)
+- **[PR #13315](https://github.com/SoftFever/OrcaSlicer/pull/13315)** — Eindeutige `filament_id` für User-Presets, von [@mrnoisytiger](https://github.com/mrnoisytiger)
+
+**Dazu KX-eigenes Matching:** beachtet den Filament-Hint der Bridge, matcht über die Marke auch wenn das Base-Preset nicht zum aktiven Drucker kompatibel ist, und sucht erst kompatible Presets, dann alle sichtbaren.
+
+OrcaSlicer-KX ist ein Build von [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) (AGPL-3.0); die KX-Patches liegen im OrcaSlicer-KX-Repo.
+
+</details>
 
 ---
 
