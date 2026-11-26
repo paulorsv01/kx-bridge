@@ -4,15 +4,25 @@
 
 ---
 
-## [1.0.0-rc1] – 2026-11-25
+## [1.0.0-rc1] – 2026-11-26
 
 First release candidate for 1.0. The big changes since 0.9.29: a real plugin system, support for firmware 2.0.x, and AMS filament sync that now works with unmodified OrcaSlicer 2.5.
+
+> **IMPORTANT, read this before updating from 0.9.x: do NOT use the "Update" button in the web UI.**
+> The updater built into 0.9.x replaces only four files, but this version consists of many more. The bridge
+> would no longer start (in Docker the container keeps restarting). Update the normal way instead:
+> - **Docker:** `docker compose pull && docker compose up -d`
+> - **Standalone binary:** download the new ZIP for your platform (the in-app updater cannot replace binaries)
+> - **From source:** `git pull`
+>
+> Already pressed the button and the container restarts in a loop? Run `docker compose pull && docker compose up -d`.
+> That creates a fresh container, your `config` and `data` folders are kept.
 
 ### Upgrading
 
 - **Docker is the recommended way to install and run KX-Bridge:** `docker compose pull && docker compose up -d`. Your `config.ini` and data stay as they are, existing Spoolman settings are picked up automatically.
 - **Standalone binaries** are a fallback for machines without Docker: download the new ZIP for your platform. The in-app updater does not replace binaries. **The Linux binary needs glibc 2.38 or newer** (Ubuntu 24.04+, Debian 13+). It does not start on Debian 12, Ubuntu 22.04 or older, and there is no binary for 32-bit ARM. On those systems use Docker.
-- **Running from source:** update with `git pull`. The built-in updater of 0.9.x downloads only four files and cannot update to this version.
+- **Running from source:** update with `git pull`.
 - The optional KXGauge display integration, which existed only in nightly builds, is not part of this release. An old `[kxgauge]` section in `config.ini` is ignored.
 
 ### New
