@@ -96,7 +96,7 @@ device_id  = <DEVICE_ID_2>
 http_port  = 7126
 ```
 
-Credentials per `extract_credentials` oder `fetch_credentials` ermitteln (siehe Haupt-README).
+Die Credentials holt die Bridge selbst: Web-UI → *„+ Drucker hinzufügen"* mit der Drucker-IP (kein Zusatztool nötig). Für Skripte gibt es `tools/fetch_credentials.py`.
 
 `http_port` ist optional — Default ist `7125 + (N-1)`. Wenn keine `[printer_N]`-Sektionen
 existieren, läuft die Bridge im klassischen Einzel-Modus mit `[connection]` und einem Listener.

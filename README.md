@@ -125,7 +125,8 @@ Open the Web UI: **`http://BRIDGE-IP:7125`**
 
 On first start the **Printers tab** shows *"+ Add printer"* — just enter the printer's IP
 address, the rest (username, password, device ID) is fetched from the printer and decrypted
-automatically. Done.
+automatically. Done. No extra tools needed. The bridge does not search the network, so have the
+printer's IP ready (printer display → network settings, or your router's device list).
 
 > More than one printer? Just click *"+ Add printer"* again — each gets its own port
 > (7125, 7126, …) and is selectable from the header dropdown.
@@ -191,23 +192,6 @@ OrcaSlicer-KX is a build of [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer
 
 ---
 
-## 🔧 Getting credentials manually
-
-Normally not needed — *"+ Add printer"* does this automatically. If you do need it:
-
-```bash
-fetch_credentials --ip 192.168.x.x --write-config
-```
-Fetches the credentials directly from the printer via HTTP and writes them to `config/config.ini`.
-Only the printer IP is required, no slicer.
-
-Alternatively (if the IP is unknown): open AnycubicSlicerNext, connect the printer, then run
-`extract_credentials` → outputs username, password, device ID and the printer IP.
-
-> **Downloads:** [Releases](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases) → `fetch_credentials` / `extract_credentials` (Linux & Windows)
-
----
-
 ## ⚙️ Useful commands
 
 ```bash
@@ -242,8 +226,7 @@ docker compose pull && docker compose up -d
 <details>
 <summary><b>"Wrong MQTT credentials" on start</b></summary>
 
-- Re-add the printer via *"+ Add printer"*, or run
-  `fetch_credentials --ip <ip> --write-config` and restart the bridge
+- Re-add the printer via *"+ Add printer"*: the bridge fetches fresh credentials from the printer itself
 - Enter only the IP address, no port (✗ `192.168.1.102:9883` → ✓ `192.168.1.102`)
 </details>
 

@@ -126,7 +126,9 @@ Web-UI öffnen: **`http://BRIDGE-IP:7125`**
 
 Beim Erststart erscheint der **Drucker-Tab** mit *„+ Drucker hinzufügen"* — einfach die
 IP-Adresse des Druckers eingeben, der Rest (Username, Passwort, Device-ID) wird automatisch
-vom Drucker geholt und entschlüsselt. Fertig.
+vom Drucker geholt und entschlüsselt. Fertig. Zusatztools sind nicht nötig. Die Bridge sucht nicht
+selbst im Netzwerk, die IP des Druckers muss also bekannt sein (Drucker-Display → Netzwerk-Einstellungen
+oder Geräteliste des Routers).
 
 > Mehrere Drucker? Einfach mehrfach *„+ Drucker hinzufügen"* — jeder bekommt seinen eigenen
 > Port (7125, 7126, …) und ist im Header-Dropdown auswählbar.
@@ -193,23 +195,6 @@ OrcaSlicer-KX ist ein Build von [OrcaSlicer](https://github.com/SoftFever/OrcaSl
 
 ---
 
-## 🔧 Zugangsdaten manuell ermitteln
-
-Normalerweise nicht nötig — *„+ Drucker hinzufügen"* macht das automatisch. Falls doch:
-
-```bash
-fetch_credentials --ip 192.168.x.x --write-config
-```
-Holt die Zugangsdaten per HTTP direkt vom Drucker und schreibt sie in `config/config.ini`.
-Nur die Drucker-IP nötig, kein Slicer.
-
-Alternativ (wenn die IP unbekannt ist): AnycubicSlicerNext öffnen, Drucker verbinden,
-dann `extract_credentials` ausführen → gibt Username, Passwort, Device-ID und IP aus.
-
-> **Downloads:** [Releases](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases) → `fetch_credentials` / `extract_credentials` (Linux & Windows)
-
----
-
 ## ⚙️ Nützliche Befehle
 
 ```bash
@@ -244,8 +229,7 @@ docker compose pull && docker compose up -d
 <details>
 <summary><b>"Falsche MQTT-Zugangsdaten" beim Start</b></summary>
 
-- Drucker über *„+ Drucker hinzufügen"* erneut hinzufügen, oder
-  `fetch_credentials --ip <ip> --write-config` ausführen und Bridge neu starten
+- Drucker über *„+ Drucker hinzufügen"* erneut hinzufügen: die Bridge holt sich die Zugangsdaten frisch vom Drucker
 - Nur die IP-Adresse eingeben, ohne Port (✗ `192.168.1.102:9883` → ✓ `192.168.1.102`)
 </details>
 

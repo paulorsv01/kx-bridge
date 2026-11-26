@@ -124,7 +124,8 @@ Abre la interfaz web: **`http://IP-DEL-PUENTE:7125`**
 
 En el primer inicio, la pestaña **Impresoras** muestra *"+ Añadir impresora"* — solo introduce la dirección IP
 de la impresora, el resto (usuario, contraseña, ID de dispositivo) se obtiene de la impresora y se desencripta
-automáticamente. Listo.
+automáticamente. Listo. No hacen falta herramientas adicionales. El puente no busca en la red, así que ten
+la IP de la impresora a mano (pantalla de la impresora → ajustes de red, o la lista de dispositivos del router).
 
 > ¿Más de una impresora? Simplemente haz clic en *"+ Añadir impresora"* de nuevo — cada una recibe su propio puerto
 > (7125, 7126, …) y se puede seleccionar desde el menú desplegable del encabezado.
@@ -190,23 +191,6 @@ OrcaSlicer-KX es un build de [OrcaSlicer](https://github.com/SoftFever/OrcaSlice
 
 ---
 
-## 🔧 Obtener credenciales manualmente
-
-Normalmente no es necesario — *"+ Añadir impresora"* lo hace automáticamente. Si lo necesitas:
-
-```bash
-fetch_credentials --ip 192.168.x.x --write-config
-```
-Obtiene las credenciales directamente de la impresora vía HTTP y las escribe en `config/config.ini`.
-Solo se requiere la IP de la impresora, no hace falta un slicer.
-
-Alternativamente (si se desconoce la IP): abre AnycubicSlicerNext, conecta la impresora, luego ejecuta
-`extract_credentials` → muestra usuario, contraseña, ID de dispositivo y la IP de la impresora.
-
-> **Descargas:** [Lanzamientos](https://gitea.it-drui.de/viewit/KX-Bridge-Release/releases) → `fetch_credentials` / `extract_credentials` (Linux y Windows)
-
----
-
 ## ⚙️ Comandos útiles
 
 ```bash
@@ -241,8 +225,7 @@ docker compose pull && docker compose up -d
 <details>
 <summary><b>"Credenciales MQTT incorrectas" al iniciar</b></summary>
 
-- Vuelve a añadir la impresora mediante *"+ Añadir impresora"*, o ejecuta
-  `fetch_credentials --ip <ip> --write-config` y reinicia el puente
+- Vuelve a añadir la impresora mediante *"+ Añadir impresora"*: el puente obtiene credenciales nuevas de la propia impresora
 - Introduce solo la dirección IP, sin puerto (✗ `192.168.1.102:9883` → ✓ `192.168.1.102`)
 </details>
 
