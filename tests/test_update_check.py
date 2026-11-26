@@ -101,3 +101,42 @@ async def test_stable_update_check_requests_enough_releases_to_skip_prereleases(
         "recent nightly/dev prerelease being the newest release hides all "
         "stable releases behind it (Issue #104)"
     )
+
+
+@pytest.mark.asyncio
+async def test_update_apply_is_refused_and_downloads_nothing(client):
+    """The bridge is many files now; replacing four of them breaks the install
+    (ImportError on restart, restart loop in Docker). Apply must refuse
+    without touching the network or the disk, on every install type."""
+    c, bridge = client
+    bridge._read_version = lambda: "1.0.0-rc1"
+
+    for in_docker, frozen, expect in (
+        (True, False, "docker compose pull"),
+        (False, True, "binary"),
+        (False, False, "git pull"),
+    ):
+        bridge._in_docker = lambda d=in_docker: d
+        with patch("aiohttp.ClientSession.get") as mock_get, \
+                patch("sys.frozen", frozen, create=True):
+            resp = await c.post("/api/update/apply", json={"tag": "v9.9.9"})
+            data = await resp.json()
+        assert resp.status == 400
+        assert expect in data["error"]
+        mock_get.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stable_update_check_is_docker_only_inside_docker(client):
+    """In a container the update button must only hand out the compose
+    command, never offer an in-app install."""
+    c, bridge = client
+    bridge._read_version = lambda: "0.9.29"
+    releases = [{"tag_name": "v1.0.0-rc1", "prerelease": False, "body": "x"}]
+
+    for in_docker in (True, False):
+        bridge._in_docker = lambda d=in_docker: d
+        with patch("aiohttp.ClientSession.get", return_value=_fake_releases_response(releases)):
+            data = await (await c.get("/api/update/check")).json()
+        assert data["update_available"] is True
+        assert data["docker_only"] is in_docker

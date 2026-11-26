@@ -2526,72 +2526,43 @@ class EndpointsMixin:
                 "update_available": update_available,
                 "tag":              tag,
                 "download_url":     download_url,
-                "docker_only":      False,
+                "docker_only":      self._in_docker(),
                 "changelog":        data.get("body", ""),
             })
         except Exception as e:
             return web.json_response({"error": str(e)}, status=502)
 
-    # Bridge Python modules the self-update must include. If only the
-    # main file is replaced, the new version may crash with ModuleNotFoundError.
-    # Note: since the theme system, the frontend lives under web/themes/<name>/
-    # (no flat .py anymore); theme files are currently NOT included in the
-    # self-update - theme changes arrive via Docker image/binary updates.
-    _UPDATE_FILES = [
-        "kobrax_moonraker_bridge.py",
-        "kobrax_client.py",
-        "config_loader.py",
-        "env_loader.py",
-    ]
+    @staticmethod
+    def _in_docker() -> bool:
+        return os.path.exists("/.dockerenv") or bool(os.environ.get("KX_IN_DOCKER"))
 
     async def handle_api_update_apply(self, request):
+        """The bridge consists of many modules, plugins and web files, so the
+        old in-app self-update (which replaced four files) can no longer
+        produce a working install: the new main file imports modules the old
+        install does not have and the bridge fails to start. Updates are
+        done with the installation method instead; this endpoint only says
+        how."""
         try:
-            data = await request.json()
+            await request.json()
         except Exception:
             return web.json_response({"error": "invalid json"}, status=400)
-        new_tag = data.get("tag", "")
         _cur = self._read_version()
         if "nightly" in _cur or "testing" in _cur:
             channel = "testing" if "testing" in _cur else "nightly"
             return web.json_response(
                 {"error": f"{channel} updates are delivered via Docker: "
                           "docker compose pull && docker compose up -d"}, status=400)
-        if getattr(sys, "frozen", False):
-            return web.json_response(
-                {"error": "self-update is not supported in binary mode - "
-                          "please download the new binary/Docker image."}, status=400)
-        if not new_tag:
-            return web.json_response({"error": "missing tag"}, status=400)
-
-        app_dir = pathlib.Path(__file__).resolve().parent
-        try:
-            # Phase 1: ALLE Dateien herunterladen (in .new), nichts ersetzen.
-            downloaded: list[tuple[pathlib.Path, bytes]] = []
-            async with aiohttp.ClientSession() as session:
-                for fname in self._UPDATE_FILES:
-                    url = f"{self.GITEA_RAW_BASE}/{new_tag}/{fname}"
-                    async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                        if resp.status != 200:
-                            # _web_assets.py etc. may not exist in older tags -
-                            # the main file is mandatory, optional ones may be missing.
-                            if fname == "kobrax_moonraker_bridge.py":
-                                return web.json_response(
-                                    {"error": f"Download {fname}: HTTP {resp.status}"}, status=502)
-                            log.warning(f"Update: {fname} not found in release ({resp.status}) – skipped")
-                            continue
-                        downloaded.append((app_dir / fname, await resp.read()))
-            # Phase 2: replace atomically (only after a complete, successful download)
-            for path, content in downloaded:
-                tmp = path.with_suffix(path.suffix + ".new")
-                tmp.write_bytes(content)
-                os.replace(tmp, path)
-            self._write_version(new_tag.lstrip("v"))
-            log.info(f"Update to {new_tag} installed ({len(downloaded)} files), restarting...")
-        except Exception as e:
-            return web.json_response({"error": str(e)}, status=502)
-        response = web.json_response({"status": "updating"})
-        asyncio.get_event_loop().call_later(0.3, self._restart_bridge)
-        return response
+        if self._in_docker():
+            msg = ("in-app update is not supported - update the container with: "
+                   "docker compose pull && docker compose up -d")
+        elif getattr(sys, "frozen", False):
+            msg = ("self-update is not supported in binary mode - "
+                   "please download the new binary from the Releases page")
+        else:
+            msg = ("in-app update is not supported - update your checkout with "
+                   "git pull and restart the bridge")
+        return web.json_response({"error": msg}, status=400)
 
     async def handle_catchall(self, request):
         body = await request.read()
