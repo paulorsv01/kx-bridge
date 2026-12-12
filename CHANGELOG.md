@@ -4,6 +4,23 @@
 
 ---
 
+## [1.0.0-rc2] – 2026-12-12
+
+Second release candidate for 1.0.
+
+**Updating:** Docker: `docker compose pull && docker compose up -d`. Standalone binary: download the new ZIP for your platform. From source: `git pull`. Coming from 0.9.x? Read the warning in the 1.0.0-rc1 notes below first and do NOT use the "Update" button.
+
+### New
+
+- **Spool mapping on the printer's touchscreen for OrcaSlicer files** (#109, thanks @Chaos4669). OrcaSlicer does not write the filament data the printer needs when you start a stored file on its screen, so the printer reported error 10133. The bridge now adds it (`paint_info`) to uploads that were sliced with an Anycubic Kobra X printer profile. The G-code itself is not changed. Files you uploaded earlier need to be uploaded again. A physical multicolour print is still untested.
+
+### Fixed
+
+- **Printing from the bridge's file list failed with "unknown error"** when "Delete file from printer after successful print" was on, because the printer no longer had the file. The bridge now uploads it again before starting the print.
+- **The ACE dryer cards can be moved, resized and hidden** in "Customize dashboard" like the other cards (#108, thanks @Bensisko).
+
+---
+
 ## [1.0.0-rc1] – 2026-11-26
 
 First release candidate for 1.0. The big changes since 0.9.29: a real plugin system, support for firmware 2.0.x, and AMS filament sync that now works with unmodified OrcaSlicer 2.5.
