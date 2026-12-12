@@ -800,6 +800,25 @@ class EndpointsMixin:
                 state = "off"
         return self._json_cors({"state": state})
 
+    def _printer_has_file(self, filename: str):
+        """True/False whether `filename` is in the printer's own storage,
+        None when the printer did not answer (caller then assumes it is there,
+        a wrong re-upload costs more than a wrong skip)."""
+        result = self._wait_for_file_action(
+            "listLocal",
+            lambda: self.client.publish(
+                "file", "listLocal",
+                {"page_num": 1, "page_size": 200, "path": "/"},
+                timeout=0,
+            ),
+            timeout=8.0,
+        )
+        if not result or result.get("code") != 200:
+            return None
+        records = (result.get("data") or {}).get("records") or []
+        names = {r.get("filename") or r.get("name") for r in records if not r.get("is_dir")}
+        return filename in names
+
     async def handle_kx_print(self, request):
         """Print start from the GCode store with optional filament assignments."""
         try:
@@ -837,6 +856,26 @@ class EndpointsMixin:
         auto_leveling = int(body.get("auto_leveling", getattr(self._args, "auto_leveling", 1)))
         filename = gcode_file["filename"]
         file_path = gcode_file["path"]
+
+        # The printer starts a print from its OWN storage. A file the printer
+        # deleted itself (setting "Delete file from printer after successful
+        # print") is still in the bridge store, so upload it again first,
+        # otherwise the printer reports "unknown error".
+        loop = asyncio.get_event_loop()
+        try:
+            on_printer = await loop.run_in_executor(None, self._printer_has_file, filename)
+        except Exception as e:
+            log.warning(f"Could not check printer storage for {filename}: {e} - assuming it is there")
+            on_printer = True
+        if on_printer is False:
+            log.info(f"{filename} is not on the printer anymore - uploading it again before the print")
+            upload_url = self._state.get("upload_url") or None
+            try:
+                await loop.run_in_executor(
+                    None, self.client.upload_gcode, file_path, filename, upload_url)
+            except Exception as e:
+                log.error(f"Re-upload before store print failed: {e}")
+                return self._json_cors({"error": f"upload to printer failed: {e}"}, status=502)
 
         # Serve the file via the internal serve endpoint
         url = f"http://localhost:{self._args.port}/serve/{os.path.basename(file_path)}"
