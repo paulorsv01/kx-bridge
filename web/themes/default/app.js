@@ -1734,8 +1734,8 @@ function applyState(){
     (s.ams_slots||[]).forEach(function(sl){var id=Number(sl.box_id);if(id>=0&&id<=3&&detected.indexOf(id)<0)detected.push(id);});
   }
   detected.sort(function(a,b){return a-b;});
-  var aceWrap=document.getElementById('d-ace-dry-wrap');
-  if(aceWrap)aceWrap.style.display=(aceMode&&detected.length)?'contents':'none';
+  _dashAceShown=aceMode?detected:[];
+  _dashSyncAceCards(_dashAceShown);
   for(var i=0;i<4;i++){
     var card=document.getElementById('d-ace-dry-card-'+i);
     if(!card)continue;
@@ -2829,7 +2829,9 @@ var DASH_CORE_CARD_KEYS=['camera','progress','temps','motion','speed','fan','ams
 // that used to iterate the old DASH_CARD_KEYS constant now calls
 // DASH_CARD_KEYS() so it always sees the current full set.
 var _dashPluginCardKeys=[];
-function DASH_CARD_KEYS(){return DASH_CORE_CARD_KEYS.concat(_dashPluginCardKeys);}
+// ACE dryer cards (Issue #108) join the grid only while their ACE unit exists.
+var _dashAceCardKeys=[];
+function DASH_CARD_KEYS(){return DASH_CORE_CARD_KEYS.concat(_dashPluginCardKeys,_dashAceCardKeys);}
 // Layout arrays in GridStack save()/load() format. cellHeight=60px.
 var DASH_DEFAULT_LAYOUT=[
   {id:'camera',  x:0,y:0, w:12,h:7},
@@ -2853,6 +2855,7 @@ var DASH_PRESET_WIDE=[
 ];
 var _dashGrid=null;
 var _dashEditing=false;
+var _dashAceShown=[];
 var _dashHidden=[];   // [{id,x,y,w,h}] cards currently hidden (position kept for re-show)
 
 // GridStack requires .grid-stack-item > .grid-stack-item-content around each
@@ -2890,9 +2893,14 @@ function _dashLoadState(){
 }
 function _dashSaveState(){
   if(!_dashGrid)return;
+  var layout=_dashGrid.save(false);   // [{id,x,y,w,h},…] — visible widgets only
+  var prev=_dashLoadState();
+  if(prev)prev.layout.forEach(function(n){
+    if(String(n.id).indexOf('ace-dry-')===0&&_dashAceCardKeys.indexOf(n.id)<0)layout.push(n);
+  });
   localStorage.setItem(DASH_STORAGE_KEY,JSON.stringify({
     version:DASH_LAYOUT_VERSION,
-    layout:_dashGrid.save(false),   // [{id,x,y,w,h},…] — visible widgets only
+    layout:layout,
     hidden:_dashHidden.slice(),
   }));
 }
@@ -2913,6 +2921,60 @@ function _dashRemovePluginWidgetCards(){
     if(item)item.parentNode.removeChild(item);
   });
   _dashPluginCardKeys=[];
+}
+
+// Adds/removes the dryer cards as grid items so they match `shown` (ACE ids).
+// The card element itself is only moved, so its inputs and values survive.
+function _dashSyncAceCards(shown){
+  var grid=document.getElementById('dash-grid');
+  var home=document.getElementById('d-ace-dry-grid');
+  if(!grid||!home||!_dashGrid)return;
+  for(var i=0;i<4;i++){
+    var key='ace-dry-'+i;
+    var card=document.getElementById('d-ace-dry-card-'+i);
+    if(!card)continue;
+    var present=_dashAceCardKeys.indexOf(key)>=0;
+    var wanted=shown.indexOf(i)>=0;
+    if(wanted&&!present)_dashAddAceCard(key,card);
+    else if(!wanted&&present){
+      var item=_dashItem(key);
+      _dashAceCardKeys.splice(_dashAceCardKeys.indexOf(key),1);
+      home.appendChild(card);
+      if(item){
+        if(item.gridstackNode)_dashGrid.removeWidget(item,false);
+        item.parentNode.removeChild(item);
+      }
+      _dashRenderHiddenBar();
+    }
+  }
+}
+
+function _dashAddAceCard(key,card){
+  var grid=document.getElementById('dash-grid');
+  var state=_dashLoadState();
+  var saved=null;
+  if(state)state.layout.forEach(function(n){if(n.id===key)saved=n;});
+  var bottom=_dashGrid.save(false).reduce(function(max,n){return Math.max(max,(n.y||0)+(n.h||0));},0);
+  var pos=saved||{x:0,y:bottom,w:6,h:6};
+  var item=document.createElement('div');
+  item.className='grid-stack-item';
+  item.setAttribute('gs-id',key);
+  item.setAttribute('gs-x',String(pos.x||0));item.setAttribute('gs-y',String(pos.y||0));
+  item.setAttribute('gs-w',String(pos.w||6));item.setAttribute('gs-h',String(pos.h||6));
+  var content=document.createElement('div');
+  content.className='grid-stack-item-content';
+  card.setAttribute('data-card',key);
+  content.appendChild(card);
+  item.appendChild(content);
+  grid.appendChild(item);
+  _dashAceCardKeys.push(key);
+  if(_dashHidden.some(function(n){return n.id===key;})){
+    item.style.display='none';
+  }else{
+    _dashGrid.makeWidget(item);
+    if(_dashEditing)_dashInjectControls();
+  }
+  _dashRenderHiddenBar();
 }
 
 function _dashBuildPluginWidgetCards(plugins){
@@ -3123,6 +3185,7 @@ function _dashRenderHiddenBar(){
   label.textContent=(T.dash_hidden_cards||'Hidden cards')+': ';
   bar.appendChild(label);
   _dashHidden.forEach(function(n){
+    if(!_dashItem(n.id))return;
     var chip=document.createElement('span');
     chip.className='dash-hidden-chip';
     chip.appendChild(document.createTextNode(_dashCardLabel(n.id)+' '));
@@ -3171,7 +3234,10 @@ function resetDashLayout(){
   localStorage.removeItem(DASH_STORAGE_KEY);
   var sel=document.getElementById('dash-preset');if(sel)sel.value='standard';
   _dashShowAllHidden();
+  _dashSyncAceCards([]);
+  localStorage.removeItem(DASH_STORAGE_KEY);   // re-showing cards above saved again
   _dashGrid.load(DASH_DEFAULT_LAYOUT,false);
+  _dashSyncAceCards(_dashAceShown);
   if(_dashEditing){_dashInjectControls();_dashSaveState();}
   _dashRenderHiddenBar();
 }
