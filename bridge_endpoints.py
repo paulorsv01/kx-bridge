@@ -38,6 +38,7 @@ import aiohttp
 from aiohttp import web
 
 from gcode_meta import (
+    _add_anycubic_paint_info,
     _parse_gcode_estimated_time,
     _parse_gcode_layer_heights,
     _extract_thumbnail,
@@ -957,6 +958,13 @@ class EndpointsMixin:
                 {"error": f"only GCode files allowed ({', '.join(_allowed_ext)})"},
                 status=400,
             )
+
+        # Issue #109: before hashing/storing, so store, printer and a later
+        # re-upload all see the same file.
+        with_paint = _add_anycubic_paint_info(file_data)
+        if with_paint is not file_data:
+            log.info(f"Added Anycubic filament metadata to {remote_filename}")
+            file_data = with_paint
 
         file_md5   = hashlib.md5(file_data).hexdigest()
         file_size  = len(file_data)
