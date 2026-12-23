@@ -1,0 +1,41 @@
+# Configuration of kx-bridge: kx-bridge --config kx-bridge.toml
+# Everything a user changes at runtime is a preference in the UI instead.
+
+data_dir = "/var/lib/kx-bridge"
+# Imports the print history of the Python bridge once.
+# legacy_data_dir = "/var/lib/3d-printer/data"
+ui_file = "/usr/share/kx-bridge/index.html"
+
+[listen]
+ui = "0.0.0.0:7125"
+# Only for the tunnel on this machine; must be a loopback address.
+mcp = "127.0.0.1:7126"
+
+# One line each, 32 characters or more, different from each other:
+# openssl rand -hex 32
+[auth]
+ui_token_file = "/run/credentials/kx-bridge.service/ui-token"
+mcp_token_file = "/run/credentials/kx-bridge.service/mcp-token"
+
+[printer]
+host = "192.168.1.50"
+# Client certificate and key of Anycubic Slicer, in PEM.
+client_cert_file = "/run/credentials/kx-bridge.service/client-cert"
+client_key_file = "/run/credentials/kx-bridge.service/client-key"
+# Read from the printer when absent.
+# device_id = "0123456789abcdef0123456789abcdef"
+# username = "user0123456789"
+# password_file = "/run/credentials/kx-bridge.service/printer-password"
+# Without it, the first certificate the printer presents is remembered.
+# certificate_fingerprint = "<sha-256, 64 hex characters>"
+
+[camera]
+ffmpeg = "/usr/bin/ffmpeg"
+
+[slicer]
+binary = "/usr/bin/orca-slicer"
+presets_dir = "/usr/share/kx-bridge/presets"
+
+[update]
+# Read-only token for the releases of this repository.
+# github_token_file = "/run/credentials/kx-bridge.service/github-token"

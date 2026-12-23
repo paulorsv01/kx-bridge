@@ -1,0 +1,15 @@
+{
+  "orca_version": "2.4.2-kx1",
+  "bed_type": "Textured PEI Plate",
+  "machine": "Kobra X",
+  "process": [
+    "Quality 0.12 @Kobra X",
+    "Quality Fast 0.12 @Kobra X",
+    "Balanced 0.20 @Kobra X",
+    "Balanced Fast 0.20 @Kobra X",
+    "Fast 0.28 @Kobra X"
+  ],
+  "filament": [
+    "Anycubic PLA KX"
+  ]
+}

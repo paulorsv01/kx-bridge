@@ -15,6 +15,7 @@ config/*.ini
 data/
 
 !data/orca_filaments.json
+!rust/crates/kx-core/data/
 .runner-token
 
 # Dev-only Dateien — nicht ins öffentliche Repo

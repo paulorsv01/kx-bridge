@@ -1,0 +1,10 @@
+/target/
+**/*.rs.bk
+*.pending-snap
+*.snap.new
+# Local data directories and secrets used by manual runs. Never commit them.
+/data/
+/secrets/
+*.pem
+*.key
+*.crt

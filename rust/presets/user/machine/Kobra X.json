@@ -1,0 +1,22 @@
+{
+  "type": "machine",
+  "name": "Kobra X",
+  "from": "User",
+  "inherits": "Anycubic Kobra X 0.4 nozzle",
+  "instantiation": "true",
+  "version": "2.4.2",
+  "printer_settings_id": "Kobra X",
+  "bbl_use_printhost": "1",
+  "host_type": "moonraker",
+  "printer_agent": "moonraker",
+  "default_print_profile": "Balanced Fast 0.20 @Kobra X",
+  "default_filament_profile": [
+    "Anycubic PLA KX",
+    "Anycubic PLA+ KX",
+    "Anycubic PLA Matte KX",
+    "Anycubic PLA Silk KX"
+  ],
+  "retraction_distances_when_cut": [
+    "10"
+  ]
+}

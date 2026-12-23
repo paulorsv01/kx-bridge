@@ -1,0 +1,28 @@
+[package]
+name = "kx-fake-printer"
+description = "A fake Kobra X on loopback for tests: MQTT broker with mutual TLS and the HTTP API of port 18910."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["codec"] }
+futures.workspace = true
+serde_json.workspace = true
+rumqttc.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rcgen.workspace = true
+axum.workspace = true
+aes.workspace = true
+cbc.workspace = true
+base64.workspace = true
+md-5.workspace = true
+hex.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

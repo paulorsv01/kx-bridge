@@ -1,0 +1,116 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kx-types",
+    "crates/kx-core",
+    "crates/kx-fake-printer",
+    "crates/kx-proto",
+    "crates/kx-server",
+    "crates/kx-slicer",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-only"
+publish = false
+
+# Every dependency of every crate is declared here, once, with its version.
+# Crates reference them with `name.workspace = true` and may add features
+# locally (`name = { workspace = true, features = [...] }`).
+#
+# TLS: one crypto provider, aws-lc-rs (the rustls default), everywhere:
+# rustls, tokio-rustls, rumqttc, reqwest and rcgen. No ring (rustls
+# deprecated its ring provider in 0.23.48) and no OpenSSL. With exactly one
+# provider compiled in, rustls selects it without an explicit install (tests
+# rely on that). The binary installs it explicitly at startup, so a second
+# provider pulled in by some dependency cannot leave rustls without a default.
+[workspace.dependencies]
+# Internal crates.
+kx-types = { path = "crates/kx-types" }
+kx-core = { path = "crates/kx-core" }
+kx-proto = { path = "crates/kx-proto" }
+kx-slicer = { path = "crates/kx-slicer" }
+kx-fake-printer = { path = "crates/kx-fake-printer" }
+
+# Runtime and async.
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util", "process", "signal"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+futures = "0.3.34"
+bytes = "1.12"
+
+# HTTP server (kx-server).
+axum = { version = "0.8.9", features = ["ws", "multipart"] }
+
+# HTTP client: printer port 18910 (kx-proto), GitHub releases (kx-core).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "multipart", "stream"] }
+
+# Serialization and errors.
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+anyhow = "1.0.105"
+
+# Logging.
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+# Time and ids.
+chrono = { version = "0.4.46", default-features = false, features = ["std", "now"] }
+uuid = { version = "1.30", features = ["v4"] }
+ulid = "3.0"
+crc32fast = "1.5"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+semver = "1.0.28"
+
+# MQTT over mutual TLS to the printer (kx-proto).
+rumqttc = { version = "0.25.1", default-features = false, features = ["use-rustls"] }
+rustls = "0.23.49"
+tokio-rustls = "0.26.6"
+rustls-pki-types = { version = "1.16", features = ["std"] }
+socket2 = { version = "0.6.7", features = ["all"] }
+
+# Crypto and encodings: credentials (md5 + AES-256-CBC), content hashes,
+# certificate pinning, stream tokens (HMAC), event cursors (base64url).
+md-5 = "0.11"
+aes = "0.9"
+cbc = "0.2"
+sha2 = "0.11"
+hmac = "0.13"
+hex = "0.4.3"
+base64 = "0.23"
+rand = "0.10"
+
+# Storage and file formats (kx-core).
+rusqlite = { version = "0.44", features = ["bundled"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.43"
+palette = { version = "0.7.7", default-features = false, features = ["std"] }
+
+# Tests (use under [dev-dependencies]).
+tempfile = "3.27"
+pretty_assertions = "1.4.1"
+jsonschema = { version = "0.67", default-features = false }
+serde-saphyr = "3.1"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio-tungstenite = "0.29"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+
+# Keep debug builds small.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
