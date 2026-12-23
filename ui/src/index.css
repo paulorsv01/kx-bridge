@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* theme.ts sets the class from the system's choice or the user's. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* The width axis carries the hierarchy: expanded for what matters most. */
+@font-face {
+  font-family: "ArchivoVariable";
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2-variations");
+}
+
+/* Greys of the machine. The filament brings the colour. */
+:root {
+  --ground: #e4e8e9;
+  --sheet: #f6f8f8;
+  --plate: #c5cdd1;
+  --ink: #1a2327;
+  --soft: #4d5b62;
+  --line: rgb(26 35 39 / 0.14);
+  --live: #0a5cc9;
+  --heat: #a84a00;
+  --fault: #b82a1c;
+  --done: #17703f;
+}
+
+.dark {
+  --ground: #1e262a;
+  --sheet: #293338;
+  --plate: #56656d;
+  --ink: #edf2f3;
+  --soft: #a7b4ba;
+  --line: rgb(237 242 243 / 0.14);
+  --live: #7db7ff;
+  --heat: #f7a94a;
+  --fault: #ff8d7d;
+  --done: #6ad39e;
+}
+
+@theme inline {
+  --font-sans: "ArchivoVariable", ui-sans-serif, system-ui, sans-serif;
+  --color-ground: var(--ground);
+  --color-sheet: var(--sheet);
+  --color-plate: var(--plate);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-live: var(--live);
+  --color-heat: var(--heat);
+  --color-fault: var(--fault);
+  --color-done: var(--done);
+
+  --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
+
+  @keyframes indeterminate {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+
+    &.dark {
+      color-scheme: dark;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--live);
+    outline-offset: 2px;
+  }
+}
+
+/* The three voices. Body text is Tailwind's `text-base sm:text-sm`. */
+@utility type-display {
+  font-size: clamp(1.75rem, 1.35rem + 1.4vw, 2.5rem);
+  line-height: 1.05;
+  font-weight: 640;
+  font-stretch: 122%;
+  letter-spacing: -0.02em;
+}
+
+@utility type-title {
+  font-size: 1.25rem;
+  line-height: 1.25;
+  font-weight: 620;
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+}
+
+@utility type-label {
+  font-weight: 620;
+}
