@@ -1,0 +1,89 @@
+# A tag vX.Y.Z on main becomes a GitHub release and a pull request that brings
+# it to the home server. The server applies it only after the owner lands that
+# pull request with a signed commit (docs/rewrite/update.md).
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Version and release notes
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          grep -qx "version = \"$version\"" rust/Cargo.toml || { echo "::error::rust/Cargo.toml has another version"; exit 1; }
+          awk -v head="## [$version]" 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on && $0 != "---"' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          echo "name=kx-bridge-$version-x86_64-linux" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # For machines without Nix. The home server builds from source.
+      - name: Build the archive
+        env:
+          KX_INSTALL_MODE: standalone
+        run: |
+          (cd ui && npm ci && npm run build)
+          (cd rust && rustup toolchain install && cargo build --release --locked --package kx-server)
+          mkdir "$name"
+          cp rust/target/release/kx-bridge ui/dist/index.html rust/crates/kx-server/kx-bridge.example.toml LICENSE "$name"
+          cp -r rust/presets "$name/presets"
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md "$name.tar.gz" SHA256SUMS
+
+  server:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Contents and pull requests, write, on server-config only.
+      GH_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+    steps:
+      - name: Stop without the token
+        if: env.GH_TOKEN == ''
+        run: echo "::error::set the secret DEPLOY_TOKEN to open the pull request on server-config" && exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/server-config
+          token: ${{ secrets.DEPLOY_TOKEN }}
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+        with:
+          # Reads this private repository.
+          github_access_token: ${{ github.token }}
+      - name: Open the pull request
+        run: |
+          branch=kx-bridge/$GITHUB_REF_NAME
+          nix flake lock --override-input kx-bridge "github:$GITHUB_REPOSITORY/$GITHUB_SHA"
+          git switch --create "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --all --message "chore(printer): update KX-Bridge to $GITHUB_REF_NAME"
+          git push --force origin "$branch"
+          gh pr create --head "$branch" --title "chore(printer): update KX-Bridge to $GITHUB_REF_NAME" --body "Pins the \`kx-bridge\` input to $GITHUB_REF_NAME.
+
+          The server only applies signed commits, so land this from a clone instead of the merge button:
+
+          \`\`\`sh
+          git fetch origin $branch && git cherry-pick --gpg-sign FETCH_HEAD && git push origin main
+          \`\`\`"

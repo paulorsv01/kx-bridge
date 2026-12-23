@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+The bridge is rewritten in Rust, with a new web interface, slicing on the server and an API for assistants (MCP). It supports one Anycubic Kobra X.
+
+### New
+
+- **Slicing on the server.** Upload a `.3mf` or `.stl`, choose material and quality, see the time and filament, and print. Uses the OrcaSlicer command line with the Kobra X presets in this repository.
+- **A new web interface**, light and dark, for phone, desktop and OrcaSlicer's Device tab. It shows the part on the plate in its filament's color, printed up to the current layer.
+- **Every print is a job** with its own status and history, including prints started at the printer or in OrcaSlicer.
+- **A print starts only after a person confirms** that the bed is clear and the plate is in place.
+- **Access tokens.** One for the interface and OrcaSlicer (its API key field), another for MCP, which has its own local port with fewer operations.
+- **Event log** with print changes and printer errors, for MCP events and other clients.
+- **Update check** against this repository's releases. The bridge tells and never replaces itself.
+- **NixOS module and package.** The print history of the Python bridge is imported on the first start.
+
+### Removed
+
+- Several printers in one bridge, Spoolman, Obico, plugins, axis movement, the ACE dryer, the OctoPrint interface, the customizable dashboard, and the Windows and ARM builds.
+- `.gcode.3mf` uploads. Send plain G-code, which is OrcaSlicer's default.
+
 ---
 
 ## [1.0.0-rc2] – 2026-12-12
