@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kx-bridge.local/schemas/events-page.json",
+  "title": "GET /api/v2/events response",
+  "description": "One page of the event log. Field semantics mirror the SEP-3415 events/poll result so the printer-mcp Worker's check() can return it almost verbatim (cursor, hasMore, truncated, nextPollMs). See api/events.md section 3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["events", "cursor", "has_more", "truncated", "next_poll_ms"],
+  "properties": {
+    "events": {
+      "type": "array",
+      "items": { "$ref": "event.json" },
+      "description": "Matching entries in log order (oldest first). Empty means nothing matched since the cursor."
+    },
+    "cursor": {
+      "type": "string",
+      "description": "Opaque position to pass as ?after= next time. Always present and always advanced past every entry the server scanned, including entries the filters skipped, so quiet or filtered periods still move it forward."
+    },
+    "has_more": {
+      "type": "boolean",
+      "description": "More entries exist after cursor than this page returned (limit reached, or the per-request scan budget ran out). Poll again immediately."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "The server could not resume exactly at the supplied cursor (older than retention, from a previous log epoch, or clamped by max_age_ms) and started from a later position. Entries were skipped."
+    },
+    "next_poll_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "description": "Suggested delay before the next poll when has_more is false: 5000 while a job is active (starting, preparing, printing, paused, or sending toward a print), 30000 otherwise."
+    }
+  }
+}

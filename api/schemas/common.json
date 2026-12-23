@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kx-bridge.local/schemas/common.json",
+  "title": "Shared definitions for the KX-Bridge v2 contract",
+  "description": "Single owner for enums and value types shared by the OpenAPI document and the event payload schemas. Change an enum here, not in a copy.",
+  "$defs": {
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 / ISO 8601 UTC timestamp with a Z suffix, millisecond precision.",
+      "examples": ["2026-12-23T18:23:01.943Z"]
+    },
+    "ColorHex": {
+      "type": "string",
+      "pattern": "^#[0-9A-F]{6}$",
+      "description": "sRGB colour as #RRGGBB, upper case. Same format as /kx/filament/slots color_hex (api/fixtures/live-0.9.29/kx_filament_slots.json).",
+      "examples": ["#212721"]
+    },
+    "JobOrigin": {
+      "type": "string",
+      "enum": ["mcp", "ui", "orca", "printer"],
+      "description": "Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/rewrite/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client), and history imported from the upstream store, whose starter is unknown."
+    },
+    "JobStatus": {
+      "type": "string",
+      "enum": [
+        "slicing",
+        "slice_failed",
+        "ready",
+        "sending",
+        "sent",
+        "starting",
+        "preparing",
+        "printing",
+        "paused",
+        "completed",
+        "cancelled",
+        "failed",
+        "lost",
+        "discarded"
+      ],
+      "description": "Job lifecycle status. See docs/rewrite/jobs.md for the allowed transitions. Terminal: slice_failed, completed, cancelled, failed, lost, discarded."
+    },
+    "TerminalJobStatus": {
+      "type": "string",
+      "enum": ["slice_failed", "completed", "cancelled", "failed", "lost", "discarded"]
+    },
+    "PrinterPhase": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "busy",
+        "preparing",
+        "printing",
+        "pausing",
+        "paused",
+        "resuming",
+        "stopping",
+        "finished",
+        "cancelled",
+        "failed",
+        "unknown"
+      ],
+      "description": "Stable projection of the printer's raw MQTT state string. Mapping table in docs/rewrite/protocol.md section 7. unknown is used while the link is not online or before the first report."
+    },
+    "LinkStatus": {
+      "type": "string",
+      "enum": ["online", "connecting", "offline"],
+      "description": "State of the single MQTT connection supervisor (docs/rewrite/protocol.md section 5)."
+    },
+    "LinkReason": {
+      "type": ["string", "null"],
+      "enum": ["credentials_rejected", "unreachable", "session_dropped", "tls_failed", null],
+      "description": "Why the link is not online. null while online."
+    },
+    "PrinterErrorKind": {
+      "type": "string",
+      "enum": [
+        "print_paused_by_printer",
+        "print_failed",
+        "print_start_unconfirmed",
+        "command_rejected",
+        "upload_failed",
+        "connection_lost",
+        "credentials_rejected"
+      ],
+      "description": "Stable error kind for printer.error events and API problems. Sources per kind: api/events.md section 5."
+    },
+    "ErrorState": {
+      "type": "string",
+      "enum": ["raised", "cleared"]
+    },
+    "JobError": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable bridge error code, e.g. slicer_failed, print_start_unconfirmed, printer_failed, printer_rejected, upload_failed, upload_interrupted, lost_track.",
+          "examples": ["printer_failed"]
+        },
+        "message": { "type": "string" },
+        "printer_code": {
+          "type": ["integer", "null"],
+          "description": "Anycubic error code from the printer, when one was reported (print/report top-level code)."
+        },
+        "help_url": {
+          "type": ["string", "null"],
+          "format": "uri",
+          "description": "https://wiki.anycubic.com/en/error-codes/<code>-code when printer_code is non-zero (same link the 1.0.0-rc2 UI builds, web/themes/default/app.js:1580-1583)."
+        }
+      }
+    }
+  }
+}

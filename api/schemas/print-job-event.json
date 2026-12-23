@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kx-bridge.local/schemas/print-job-event.json",
+  "title": "print.job event payload",
+  "description": "data of a print.job event. Emitted once per job status transition, never per progress tick. The printer-mcp Worker uses this schema as payloadSchema for the MCP event type print.job.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "job_id",
+    "origin",
+    "status",
+    "previous_status",
+    "name",
+    "file_id",
+    "printer_filename",
+    "process_preset",
+    "progress",
+    "estimated_remaining_s",
+    "started_at",
+    "ended_at",
+    "error"
+  ],
+  "properties": {
+    "job_id": { "type": "string", "examples": ["job_01JFZ8Q4M2X7T3"] },
+    "origin": { "$ref": "common.json#/$defs/JobOrigin" },
+    "status": { "$ref": "common.json#/$defs/JobStatus" },
+    "previous_status": {
+      "oneOf": [{ "$ref": "common.json#/$defs/JobStatus" }, { "type": "null" }],
+      "description": "null on the job's first event."
+    },
+    "name": {
+      "type": "string",
+      "description": "Display name: the uploaded file name without extension, or the printer file name for observed jobs."
+    },
+    "file_id": {
+      "type": ["string", "null"],
+      "description": "Stored file this job was created from (sha256 hex). null for observed jobs whose file the bridge does not store."
+    },
+    "printer_filename": {
+      "type": ["string", "null"],
+      "description": "Name of the G-code on printer storage, once known."
+    },
+    "process_preset": {
+      "type": ["string", "null"],
+      "description": "Process preset used to slice, e.g. \"Balanced Fast 0.20 @Kobra X\". null for jobs created from G-code or observed jobs."
+    },
+    "progress": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Print progress fraction at the time of the transition. null before printing starts."
+    },
+    "estimated_remaining_s": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Printer's remaining-time estimate in seconds (MQTT remain_time is minutes, converted)."
+    },
+    "started_at": {
+      "oneOf": [{ "$ref": "common.json#/$defs/Timestamp" }, { "type": "null" }],
+      "description": "When the printer confirmed the start (entered preparing or printing)."
+    },
+    "ended_at": {
+      "oneOf": [{ "$ref": "common.json#/$defs/Timestamp" }, { "type": "null" }],
+      "description": "Set on terminal statuses."
+    },
+    "error": {
+      "$ref": "common.json#/$defs/JobError",
+      "description": "Set when status is slice_failed, failed or lost, and when a pause carries a printer reason. null otherwise."
+    }
+  }
+}

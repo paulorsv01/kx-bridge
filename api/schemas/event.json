@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kx-bridge.local/schemas/event.json",
+  "title": "Event log entry",
+  "description": "One entry of the bridge's append-only event log, as returned by GET /api/v2/events and the event frames of GET /api/v2/stream. Maps 1:1 to an MCP EventOccurrence (SEP-3415): event_id -> eventId, type -> name, occurred_at -> timestamp, data -> data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "type",
+    "occurred_at",
+    "data"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "description": "Opaque, stable and unique across the log's lifetime, including after a database reset (it embeds the log epoch). The same entry always has the same event_id, so a replay can be deduplicated by it.",
+      "examples": [
+        "k7f3q9:000000000042"
+      ]
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "print.job",
+        "printer.error"
+      ]
+    },
+    "occurred_at": {
+      "$ref": "common.json#/$defs/Timestamp"
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "print.job"
+        },
+        "data": {
+          "$ref": "print-job-event.json"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "printer.error"
+        },
+        "data": {
+          "$ref": "printer-error-event.json"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  ]
+}

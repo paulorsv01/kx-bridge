@@ -1,0 +1,169 @@
+{
+  "events": [
+    {
+      "event_id": "k7f3q9:000000000040",
+      "type": "print.job",
+      "occurred_at": "2026-12-23T18:40:12.031Z",
+      "data": {
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "origin": "mcp",
+        "name": "razor-stand",
+        "file_id": "9f2c1d0e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "printer_filename": "razor-stand-9f2c1d0e.gcode",
+        "process_preset": "Balanced Fast 0.20 @Kobra X",
+        "progress": null,
+        "estimated_remaining_s": null,
+        "started_at": null,
+        "ended_at": null,
+        "error": null,
+        "status": "starting",
+        "previous_status": "ready"
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000041",
+      "type": "print.job",
+      "occurred_at": "2026-12-23T18:40:19.512Z",
+      "data": {
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "origin": "mcp",
+        "name": "razor-stand",
+        "file_id": "9f2c1d0e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "printer_filename": "razor-stand-9f2c1d0e.gcode",
+        "process_preset": "Balanced Fast 0.20 @Kobra X",
+        "progress": null,
+        "estimated_remaining_s": 12900,
+        "started_at": "2026-12-23T18:40:19.512Z",
+        "ended_at": null,
+        "error": null,
+        "status": "preparing",
+        "previous_status": "starting"
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000043",
+      "type": "print.job",
+      "occurred_at": "2026-12-23T18:46:02.004Z",
+      "data": {
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "origin": "mcp",
+        "name": "razor-stand",
+        "file_id": "9f2c1d0e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "printer_filename": "razor-stand-9f2c1d0e.gcode",
+        "process_preset": "Balanced Fast 0.20 @Kobra X",
+        "progress": 0.0,
+        "estimated_remaining_s": 12900,
+        "started_at": "2026-12-23T18:40:19.512Z",
+        "ended_at": null,
+        "error": null,
+        "status": "printing",
+        "previous_status": "preparing"
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000057",
+      "type": "print.job",
+      "occurred_at": "2026-12-23T20:02:44.870Z",
+      "data": {
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "origin": "mcp",
+        "name": "razor-stand",
+        "file_id": "9f2c1d0e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "printer_filename": "razor-stand-9f2c1d0e.gcode",
+        "process_preset": "Balanced Fast 0.20 @Kobra X",
+        "progress": 0.41,
+        "estimated_remaining_s": 7560,
+        "started_at": "2026-12-23T18:40:19.512Z",
+        "ended_at": null,
+        "error": {
+          "code": "printer_paused",
+          "message": "Filament runout",
+          "printer_code": 10203,
+          "help_url": "https://wiki.anycubic.com/en/error-codes/10203-code"
+        },
+        "status": "paused",
+        "previous_status": "printing"
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000058",
+      "type": "printer.error",
+      "occurred_at": "2026-12-23T20:02:44.871Z",
+      "data": {
+        "error_id": "err_01JFZ9A0K1C2",
+        "kind": "print_paused_by_printer",
+        "state": "raised",
+        "message": "Filament runout",
+        "printer_code": 10203,
+        "help_url": "https://wiki.anycubic.com/en/error-codes/10203-code",
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "job_origin": "mcp",
+        "raised_at": "2026-12-23T20:02:44.871Z",
+        "cleared_at": null,
+        "detail": {}
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000061",
+      "type": "print.job",
+      "occurred_at": "2026-12-23T20:09:10.101Z",
+      "data": {
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "origin": "mcp",
+        "name": "razor-stand",
+        "file_id": "9f2c1d0e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "printer_filename": "razor-stand-9f2c1d0e.gcode",
+        "process_preset": "Balanced Fast 0.20 @Kobra X",
+        "progress": 0.41,
+        "estimated_remaining_s": 7560,
+        "started_at": "2026-12-23T18:40:19.512Z",
+        "ended_at": null,
+        "error": null,
+        "status": "printing",
+        "previous_status": "paused"
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000062",
+      "type": "printer.error",
+      "occurred_at": "2026-12-23T20:09:10.101Z",
+      "data": {
+        "error_id": "err_01JFZ9A0K1C2",
+        "kind": "print_paused_by_printer",
+        "state": "cleared",
+        "message": "Filament runout",
+        "printer_code": 10203,
+        "help_url": "https://wiki.anycubic.com/en/error-codes/10203-code",
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "job_origin": "mcp",
+        "raised_at": "2026-12-23T20:02:44.871Z",
+        "cleared_at": "2026-12-23T20:09:10.101Z",
+        "detail": {}
+      }
+    },
+    {
+      "event_id": "k7f3q9:000000000090",
+      "type": "print.job",
+      "occurred_at": "2026-12-23T22:15:31.400Z",
+      "data": {
+        "job_id": "job_01JFZ8Q4M2X7T3",
+        "origin": "mcp",
+        "name": "razor-stand",
+        "file_id": "9f2c1d0e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "printer_filename": "razor-stand-9f2c1d0e.gcode",
+        "process_preset": "Balanced Fast 0.20 @Kobra X",
+        "progress": 1.0,
+        "estimated_remaining_s": 0,
+        "started_at": "2026-12-23T18:40:19.512Z",
+        "ended_at": "2026-12-23T22:15:31.400Z",
+        "error": null,
+        "status": "completed",
+        "previous_status": "printing"
+      }
+    }
+  ],
+  "cursor": "djE6azdmM3E5Ojk1",
+  "has_more": false,
+  "truncated": false,
+  "next_poll_ms": 30000
+}

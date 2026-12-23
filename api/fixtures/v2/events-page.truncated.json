@@ -1,0 +1,28 @@
+{
+  "events": [
+    {
+      "event_id": "k7f3q9:000000000012",
+      "type": "printer.error",
+      "occurred_at": "2026-12-23T09:00:03.000Z",
+      "data": {
+        "error_id": "err_01JFY0000000",
+        "kind": "connection_lost",
+        "state": "cleared",
+        "message": "Printer link restored",
+        "printer_code": null,
+        "help_url": null,
+        "job_id": null,
+        "job_origin": null,
+        "raised_at": "2026-12-23T08:58:40.000Z",
+        "cleared_at": "2026-12-23T09:00:03.000Z",
+        "detail": {
+          "reason": "unreachable"
+        }
+      }
+    }
+  ],
+  "cursor": "djE6azdmM3E5OjEy",
+  "has_more": true,
+  "truncated": true,
+  "next_poll_ms": 30000
+}

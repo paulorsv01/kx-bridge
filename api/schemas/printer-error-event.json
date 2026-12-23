@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kx-bridge.local/schemas/printer-error-event.json",
+  "title": "printer.error event payload",
+  "description": "data of a printer.error event. One error has one error_id; it produces exactly one raised event and at most one cleared event. The printer-mcp Worker uses this schema as payloadSchema for the MCP event type printer.error.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "error_id",
+    "kind",
+    "state",
+    "message",
+    "printer_code",
+    "help_url",
+    "job_id",
+    "job_origin",
+    "raised_at",
+    "cleared_at",
+    "detail"
+  ],
+  "properties": {
+    "error_id": {
+      "type": "string",
+      "description": "Stable id of this error occurrence. The raised and cleared events share it.",
+      "examples": ["err_01JFZ9A0K1C2"]
+    },
+    "kind": { "$ref": "common.json#/$defs/PrinterErrorKind" },
+    "state": { "$ref": "common.json#/$defs/ErrorState" },
+    "message": {
+      "type": "string",
+      "description": "Human-readable text. For print_paused_by_printer this is the printer's own msg, verbatim (untrusted external text: escape before rendering)."
+    },
+    "printer_code": {
+      "type": ["integer", "null"],
+      "description": "Anycubic error or reply code when the printer sent one (pause code, rejection code such as 10501 or 10112)."
+    },
+    "help_url": {
+      "type": ["string", "null"],
+      "format": "uri",
+      "description": "https://wiki.anycubic.com/en/error-codes/<printer_code>-code when printer_code is non-zero."
+    },
+    "job_id": {
+      "type": ["string", "null"],
+      "description": "Job active when the error was raised, if any."
+    },
+    "job_origin": {
+      "oneOf": [{ "$ref": "common.json#/$defs/JobOrigin" }, { "type": "null" }],
+      "description": "Origin of that job, so a consumer can tell errors on MCP-started prints apart."
+    },
+    "raised_at": { "$ref": "common.json#/$defs/Timestamp" },
+    "cleared_at": {
+      "oneOf": [{ "$ref": "common.json#/$defs/Timestamp" }, { "type": "null" }],
+      "description": "Set only on the cleared event."
+    },
+    "detail": {
+      "type": "object",
+      "description": "Kind-specific extras. Known keys: reason (connection_lost: unreachable | session_dropped | tls_failed), command, request_id and slot_index (command_rejected: MQTT type/action such as multiColorBox/setInfo, the msgid of the rejected request, and the slot of a refused setInfo), raw_state (print_failed). Consumers must ignore unknown keys.",
+      "additionalProperties": true
+    }
+  }
+}

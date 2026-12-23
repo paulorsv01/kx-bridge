@@ -1,0 +1,1788 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: KX-Bridge API v2
+  version: 2.0.0-draft.1
+  summary: Native API of the Rust KX-Bridge for the React UI and the printer-mcp Worker.
+  description: |
+    Contract for the Rust rewrite of KX-Bridge, for a single Anycubic Kobra X.
+
+    - Clients: the React UI (served by the bridge at `/`) and `printer-mcp`, a Cloudflare Worker that reaches the bridge only through a Workers VPC service binding over a Cloudflare Tunnel.
+    - OrcaSlicer keeps using the Moonraker surface, which is specified separately in `api/moonraker-compat.md`. It is not part of this document.
+    - Background, decisions and open questions: `docs/rewrite/README.md`. Job state machine: `docs/rewrite/jobs.md`. Event log: `api/events.md`.
+
+    Conventions:
+    - JSON field names are snake_case. Times are RFC 3339 UTC. Durations are integer seconds (`*_s`) or milliseconds (`*_ms`). Temperatures are °C. Fractions are 0..1. Colours are `#RRGGBB`.
+    - Errors are `application/problem+json` (RFC 9457) with a stable `code` (see `Problem`).
+    - Printer commands are fire-and-forget on the wire (`docs/rewrite/protocol.md` §8). Control endpoints answer `202` once the command is published. They never write the state optimistically: the state changes only when the printer reports it. A detectable rejection is raised as a `printer.error` (`command_rejected`).
+    - Every operation is tagged with `x-surface`. `ui` is served on the UI listener. `mcp` is also served on the MCP listener that the Workers VPC service targets (see `securitySchemes`). An operation without `mcp` does not exist on the MCP listener.
+    - Upstream evidence is cited as `file:line` against KX-Bridge 1.0.0-rc2 (commit 229460e), and live captures as `api/fixtures/live-0.9.29/<file>`.
+  license:
+    name: GPL-3.0-only
+    identifier: GPL-3.0-only
+servers:
+  - url: http://home-server:7125
+    description: UI listener on the LAN (Tailscale/LAN). Serves every operation tagged ui.
+  - url: http://localhost:7126
+    description: MCP listener, reached only by the Workers VPC service through the tunnel. Serves operations tagged mcp. The port is configurable.
+security:
+  - bearerAuth: []
+  - apiKeyHeader: []
+tags:
+  - name: system
+  - name: printer
+  - name: camera
+  - name: filament
+  - name: files
+  - name: presets
+  - name: jobs
+  - name: events
+paths:
+  /api/v2/health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Liveness and printer link status, without authentication.
+      security: []
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Bridge is running. Reports the link status too; the bridge is healthy even when the printer is offline.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, version, link]
+                properties:
+                  status: { type: string, const: ok }
+                  version: { type: string, examples: ["2.0.0"] }
+                  link: { $ref: "./schemas/common.json#/$defs/LinkStatus" }
+
+  /api/v2/system:
+    get:
+      tags: [system]
+      operationId: getSystem
+      summary: Bridge identity and read-only connection settings. Never returns credentials.
+      description: |
+        Replaces `GET /api/settings`, which returns the MQTT password in clear text to any origin (`bridge_endpoints.py:2098-2105`; `api/fixtures/live-0.9.29/api_settings.json`, redacted). Connection settings come from the deployment (Nix) and are read-only here.
+      x-surface: [ui]
+      responses:
+        "200":
+          description: System info.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemInfo" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v2/system/update:
+    get:
+      tags: [system]
+      operationId: getUpdateStatus
+      summary: Our own update status (fork releases on GitHub).
+      description: See `docs/rewrite/update.md`. Reads the cached result of the last check and never blocks on GitHub. (Upstream `/api/update/check` took 5.8 s live because it calls Gitea inline; see `api/fixtures/live-0.9.29/index.json`.)
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Cached update status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v2/system/update/check:
+    post:
+      tags: [system]
+      operationId: checkForUpdate
+      summary: Run an update check now (rate-limited to once per 60 s).
+      x-surface: [ui]
+      responses:
+        "200":
+          description: Fresh status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/preferences:
+    get:
+      tags: [system]
+      operationId: getPreferences
+      summary: User preferences stored in SQLite (no restart on change).
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      tags: [system]
+      operationId: updatePreferences
+      summary: Partially update preferences. Missing fields are left unchanged.
+      description: Upstream rewrites the whole config.ini and restarts the process on every save. A partial body also deletes `printer_name` there (`bridge_endpoints.py:2182-2186`, `2218-2221`). Here a PATCH touches only the fields it names and applies them live.
+      x-surface: [ui]
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/PreferencesPatch" }
+      responses:
+        "200":
+          description: Updated preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/printer:
+    get:
+      tags: [printer]
+      operationId: getPrinterState
+      summary: Snapshot of the printer state owned by the bridge.
+      description: |
+        Replaces `/api/state` (`bridge_endpoints.py:1902-1962`; `api/fixtures/live-0.9.29/api_state.json`). Changes:
+        - the link (connectivity) is modelled apart from the print phase, so offline is no longer `print_state: error`;
+        - there are no bridge settings and no base64 thumbnail in the snapshot (the print settings `auto_leveling`, `vibration_compensation` and `camera_on_print` move to `GET /api/v2/preferences`);
+        - the file being printed (`/api/state.filename`) is no longer a printer field. It is on the active job: `active_job_id` → `GET /api/v2/jobs/{id}` (`name`, `printer_filename`, `origin`). Prints the bridge did not start have an observed job too;
+        - stable enums replace raw strings (the raw printer state stays available as `raw_state`).
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Current state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrinterState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v2/printer/light:
+    post:
+      tags: [printer]
+      operationId: setLight
+      summary: Chamber light on/off and brightness. MQTT `light/control` type 3.
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [on]
+              properties:
+                "on": { type: boolean }
+                brightness_percent: { type: integer, minimum: 0, maximum: 100, description: "Defaults to the last reported brightness." }
+      responses:
+        "202": { $ref: "#/components/responses/CommandAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v2/printer/fan:
+    post:
+      tags: [printer]
+      operationId: setFan
+      summary: Part-cooling fan speed. MQTT `fan/setSpeed`.
+      x-surface: [ui]
+      x-printer-side-effect: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [percent]
+              properties:
+                percent: { type: integer, minimum: 0, maximum: 100 }
+      responses:
+        "202": { $ref: "#/components/responses/CommandAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v2/printer/speed-mode:
+    post:
+      tags: [printer]
+      operationId: setSpeedMode
+      summary: Print speed mode. MQTT `print/update` on the web topic, only while printing.
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/SpeedMode" }
+      responses:
+        "202": { $ref: "#/components/responses/CommandAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: "`printer_offline`, or `no_active_print` (speed mode applies only to a running print)."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v2/printer/temperatures:
+    post:
+      tags: [printer]
+      operationId: setTemperatures
+      summary: Set nozzle and/or bed target temperature.
+      description: |
+        The bridge picks the wire form (`docs/rewrite/protocol.md` §8.3):
+        - idle: `tempature/set` on the web topic with `type` 0/1/2;
+        - printing: one `print/update` message per setting, also on the web topic.
+
+        The slicer topic causes a printer system error (`bridge_endpoints.py:1715-1720`).
+      x-surface: [ui]
+      x-printer-side-effect: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                nozzle_target: { type: integer, minimum: 0, maximum: 300 }
+                bed_target: { type: integer, minimum: 0, maximum: 120 }
+      responses:
+        "202": { $ref: "#/components/responses/CommandAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/printer/storage:
+    get:
+      tags: [printer]
+      operationId: listPrinterStorage
+      summary: Files on the printer's internal storage (MQTT `file/listLocal`, paged until exhausted).
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Listing. `api/fixtures/live-0.9.29/kx_printer-files.json` shows the upstream shape (timestamps in ms).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [files, total_bytes, used_bytes]
+                properties:
+                  files:
+                    type: array
+                    items: { $ref: "#/components/schemas/PrinterStorageFile" }
+                  total_bytes: { type: [integer, "null"] }
+                  used_bytes: { type: [integer, "null"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "504": { $ref: "#/components/responses/Problem" }
+  /api/v2/printer/storage/{printer_filename}:
+    delete:
+      tags: [printer]
+      operationId: deletePrinterStorageFile
+      summary: Delete one file from printer storage (MQTT `file/deleteBatch`). Refused for the file of an active job.
+      x-surface: [ui]
+      x-printer-side-effect: true
+      parameters:
+        - name: printer_filename
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: "Printer confirmed the deletion." }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/camera:
+    get:
+      tags: [camera]
+      operationId: getCameraStatus
+      summary: Camera pipeline status. Never exposes the printer's stream URL or token.
+      description: Upstream `GET /api/camera` returns the raw printer URL with its token (`bridge_endpoints.py:1735-1736`; `api/fixtures/live-0.9.29/api_camera.json`, token redacted). v2 reports only health.
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v2/camera/snapshot:
+    get:
+      tags: [camera]
+      operationId: getCameraSnapshot
+      summary: Latest full-resolution JPEG frame.
+      description: |
+        Starts the camera pipeline if needed and waits up to 5 s for the first frame. A frame older than `max_age_ms` is never served as `200`. Upstream serves stale frames with `200` plus an `X-Frame-Age` header that MCP clients ignore (camera report §5).
+        This operation never sends `video/startCapture`. Whether the printer serves frames without it is unverified (`docs/rewrite/protocol.md` §9, README §5; checking needs a printer side effect). Until that is settled, an MCP snapshot works only while the printer is already pushing video: after a UI capture start, or during a print with `preferences.camera_on_print = true`. Otherwise it may answer `503`, and the body's `camera.capture` (not `confirmed`) tells the Worker why. If the check shows that capture is required, add a preference that lets this operation request capture on demand, rather than making the MCP depend on `camera_on_print`.
+        Reference frame: 1280x720 JPEG (the live capture was not copied into the repo because it shows the room).
+      x-surface: [ui, mcp]
+      security:
+        - bearerAuth: []
+        - apiKeyHeader: []
+        - streamToken: []
+      parameters:
+        - name: max_age_ms
+          in: query
+          schema: { type: integer, minimum: 500, maximum: 60000, default: 10000 }
+      responses:
+        "200":
+          description: JPEG frame.
+          headers:
+            X-Frame-Age-Ms: { schema: { type: integer }, description: "Age of the frame when sent." }
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            image/jpeg:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503":
+          description: "`camera_unavailable`: no URL known yet, no frame within 5 s, or the newest frame is older than max_age_ms. The body carries CameraStatus fields under `camera`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v2/camera/stream:
+    get:
+      tags: [camera]
+      operationId: getCameraStream
+      summary: MJPEG stream, 640 px wide, about 15 fps.
+      description: |
+        Wire format kept from upstream (`bridge_endpoints.py:1797-1856`): `multipart/x-mixed-replace;boundary=kobraxframe`, each part with its own `Content-Type: image/jpeg` and `Content-Length`. The server waits up to 5 s for the first frame **before** committing `200`; otherwise it answers `503`.
+        An `<img>` cannot send headers, so browsers authenticate with `?token=` (streamToken).
+      x-surface: [ui]
+      security:
+        - bearerAuth: []
+        - apiKeyHeader: []
+        - streamToken: []
+      responses:
+        "200":
+          description: Endless multipart stream.
+          content:
+            multipart/x-mixed-replace:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /api/v2/camera/stream-token:
+    post:
+      tags: [camera]
+      operationId: createStreamToken
+      summary: Mint a short-lived token for <img>/EventSource URLs, which cannot carry headers.
+      x-surface: [ui]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                scope:
+                  type: string
+                  enum: [camera, stream]
+                  default: camera
+      responses:
+        "201":
+          description: Token valid for 5 minutes. It is bound to the paths of its scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [token, expires_at]
+                properties:
+                  token: { type: string }
+                  expires_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v2/camera/capture:
+    post:
+      tags: [camera]
+      operationId: setCameraCapture
+      summary: Ask the printer to start or stop pushing video (MQTT `video/startCapture` / `video/stopCapture`).
+      description: |
+        Reports `printer_timeout` when `startCapture` is not confirmed within 8 s. Upstream reports `ok` even then (`bridge_endpoints.py:1744-1746`).
+        Confirmation is whichever comes first: a success reply whose msgid matches the request, or the first frame decoded by the camera pipeline after the request. Whether the printer echoes the msgid on `video/*` replies is unverified (`docs/rewrite/protocol.md` §8.6, README §5), so the frame path keeps this endpoint usable if it does not.
+      x-surface: [ui]
+      x-printer-side-effect: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Printer confirmed (start) or command sent (stop).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "504": { $ref: "#/components/responses/Problem" }
+  /api/v2/camera/reset:
+    post:
+      tags: [camera]
+      operationId: resetCamera
+      summary: Restart the local ffmpeg pipeline immediately, skipping any backoff. Sends nothing to the printer.
+      x-surface: [ui]
+      responses:
+        "200":
+          description: Pipeline restarted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v2/filament/slots:
+    get:
+      tags: [filament]
+      operationId: listFilamentSlots
+      summary: The 4 slots with material, colour and resolved filament profile.
+      description: Merges `/api/state.ams_slots` and `/kx/filament/slots` (`api/fixtures/live-0.9.29/api_state.json`, `kx_filament_slots.json`). The live Kobra X reports its unit as box id -1 (`filament_mode` `toolhead`).
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Slots, ordered by index.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [mode, active_slot, slots, observed_at]
+                properties:
+                  mode: { $ref: "#/components/schemas/FilamentMode" }
+                  active_slot: { type: [integer, "null"], description: "Slot loaded in the toolhead, null if none." }
+                  slots:
+                    type: array
+                    items: { $ref: "#/components/schemas/FilamentSlot" }
+                  observed_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v2/filament/slots/{slot_index}:
+    patch:
+      tags: [filament]
+      operationId: updateFilamentSlot
+      summary: Set what is in a slot.
+      description: |
+        Two independent parts:
+        - `material`/`color` go to the printer (MQTT `multiColorBox/setInfo`, web topic, printer must be idle, slot must be loaded; `bridge_endpoints.py:1488-1524`). The change is visible only after the printer reports it. A `multiColorBox/report state=failed` is the printer refusing this `setInfo` (upstream #100, code 10501) and raises `printer.error` `command_rejected` with `detail.command = multiColorBox/setInfo` and the slot index.
+        - `profile_id` is a bridge-side mapping to a filament profile, stored in SQLite and kept only while the material family matches (`bridge_ams.py:683-722`).
+      x-surface: [ui]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/SlotIndex" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                material: { type: string, examples: ["PLA"] }
+                color: { $ref: "./schemas/common.json#/$defs/ColorHex" }
+                profile_id: { type: [string, "null"], description: "null removes the override." }
+      responses:
+        "202":
+          description: Accepted. Printer-side fields are pending until reported.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilamentSlot" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v2/filament/slots/{slot_index}/feed:
+    post:
+      tags: [filament]
+      operationId: feedFilamentSlot
+      summary: Load or unload a slot (MQTT `multiColorBox/feedFilament` type 1/2). Refused while a job is active.
+      description: The automatic tip-forming retract that follows (type 3, `bridge_ams.py:424-441`) is a bridge behaviour behind a preference, not a client call.
+      x-surface: [ui]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/SlotIndex" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [direction]
+              properties:
+                direction: { type: string, enum: [load, unload] }
+      responses:
+        "202": { $ref: "#/components/responses/CommandAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v2/filament/profiles:
+    get:
+      tags: [filament]
+      operationId: listFilamentProfiles
+      summary: Filament profile library (bundled OrcaSlicer system profiles plus user imports).
+      x-surface: [ui, mcp]
+      parameters:
+        - name: material
+          in: query
+          schema: { type: string }
+          description: Filter by material family (PLA, PETG, ...).
+        - name: vendor
+          in: query
+          schema: { type: string }
+        - name: source
+          in: query
+          schema: { type: string, enum: [system, user] }
+      responses:
+        "200":
+          description: Profiles.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [profiles]
+                properties:
+                  profiles:
+                    type: array
+                    items: { $ref: "#/components/schemas/FilamentProfile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [filament]
+      operationId: importFilamentProfiles
+      summary: Import user profiles (OrcaSlicer JSON or a ZIP of them).
+      x-surface: [ui]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, contentEncoding: binary }
+      responses:
+        "201":
+          description: Imported profiles plus per-file warnings (for example a non-unique filament_id).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [imported, warnings]
+                properties:
+                  imported:
+                    type: array
+                    items: { $ref: "#/components/schemas/FilamentProfile" }
+                  warnings:
+                    type: array
+                    items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v2/filament/profiles/{profile_id}:
+    delete:
+      tags: [filament]
+      operationId: deleteFilamentProfile
+      summary: Delete a user profile. System profiles cannot be deleted.
+      x-surface: [ui]
+      parameters:
+        - name: profile_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: "Deleted." }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/files:
+    get:
+      tags: [files]
+      operationId: listFiles
+      summary: Stored files (models and G-code), newest first, paginated. No thumbnails inline.
+      description: Upstream `/kx/files` returns all rows with base64 thumbnails and SVGs inline (about 610 KB for 34 files, `api/fixtures/live-0.9.29/kx_files.sample.json`).
+      x-surface: [ui, mcp]
+      parameters:
+        - name: kind
+          in: query
+          schema: { $ref: "#/components/schemas/FileKind" }
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Case-insensitive substring match on filename.
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/PageToken" }
+      responses:
+        "200":
+          description: Page of files.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [files, next_page_token]
+                properties:
+                  files:
+                    type: array
+                    items: { $ref: "#/components/schemas/StoredFile" }
+                  next_page_token: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [files]
+      operationId: uploadFile
+      summary: Upload a .3mf, .stl or .gcode file into the bridge store. Nothing is sent to the printer.
+      description: |
+        Storage is content-addressed: `id` is the SHA-256 of the stored bytes. A second upload of identical bytes returns `200` with the existing file and updates its `filename`. This fixes the same-name and same-content collisions of the upstream store (`gcode_store.py:98-112,166-177`).
+        For OrcaSlicer G-code sliced for the Kobra X, `paint_info` is injected **before** hashing (upstream #109, `gcode_meta.py:186-240`), so the store, the printer copy and any re-upload are byte-identical.
+        Limit: 1 GiB (OrcaSlicer's own client-side limit).
+      x-surface: [ui, mcp]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  contentEncoding: binary
+                  description: Extension decides the kind (.gcode, .3mf, .stl; case-insensitive). .bgcode and .gcode.3mf are rejected in v1.
+                filename:
+                  type: string
+                  description: Display name override. Defaults to the part's filename.
+      responses:
+        "200":
+          description: Identical bytes already stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoredFile" }
+        "201":
+          description: Stored.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoredFile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "415": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v2/files/{file_id}:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      tags: [files]
+      operationId: getFile
+      summary: One stored file with its metadata.
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: File.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoredFile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [files]
+      operationId: deleteFile
+      summary: Delete a stored file. Jobs keep their history; their file_id then resolves to 404.
+      x-surface: [ui]
+      responses:
+        "204": { description: "Deleted." }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409":
+          description: "`job_conflict`: a non-terminal job uses this file."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v2/files/{file_id}/thumbnail:
+    get:
+      tags: [files]
+      operationId: getFileThumbnail
+      summary: Preview PNG (embedded G-code thumbnail or 3MF plate thumbnail).
+      x-surface: [ui, mcp]
+      security:
+        - bearerAuth: []
+        - apiKeyHeader: []
+        - streamToken: []
+      parameters:
+        - { $ref: "#/components/parameters/FileId" }
+      responses:
+        "200":
+          description: PNG. Immutable for a given file id.
+          headers:
+            Cache-Control: { schema: { type: string, const: "private, max-age=31536000, immutable" } }
+          content:
+            image/png:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v2/files/{file_id}/content:
+    get:
+      tags: [files]
+      operationId: downloadFile
+      summary: Download the stored bytes (RFC 5987 Content-Disposition).
+      x-surface: [ui]
+      parameters:
+        - { $ref: "#/components/parameters/FileId" }
+      responses:
+        "200":
+          description: File bytes.
+          content:
+            application/octet-stream:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/presets:
+    get:
+      tags: [presets]
+      operationId: listPresets
+      summary: Slicing presets versioned in the repository under presets/.
+      description: The default process preset is "Balanced Fast 0.20 @Kobra X". Presets must use the firmware-verified start G-code (`docs/kobra_x_custom_start_gcode.md`).
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Presets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PresetCatalog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v2/jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      summary: Jobs, newest first. Print history is `?state=ended`.
+      x-surface: [ui, mcp]
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [active, ended, all], default: all }
+          description: "active: any non-terminal status. ended: terminal statuses (history)."
+        - name: status
+          in: query
+          schema: { $ref: "./schemas/common.json#/$defs/JobStatus" }
+        - name: origin
+          in: query
+          schema: { $ref: "./schemas/common.json#/$defs/JobOrigin" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/PageToken" }
+      responses:
+        "200":
+          description: Page of jobs.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [jobs, next_page_token]
+                properties:
+                  jobs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Job" }
+                  next_page_token: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [jobs]
+      operationId: createJob
+      summary: Create a job from a stored file. Models are sliced on the server; G-code skips slicing.
+      description: |
+        This never touches the printer. The job ends in `ready`, holding a slice result (time, grams, preview, slot mapping) for the user to review. Then `POST /jobs/{id}/send` or `/print`.
+        Material is requested by type (and optionally colour), not by slot. The bridge resolves slots against the loaded spools (`docs/rewrite/jobs.md` §4). An unresolvable or ambiguous mapping does not fail creation: it shows in `slot_mapping.status`, and `/print` then needs an explicit mapping.
+      x-surface: [ui, mcp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCreate" }
+      responses:
+        "201":
+          description: Job created (status `slicing` for models, `ready` for G-code).
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503":
+          description: "`slicer_unavailable`: the pinned OrcaSlicer CLI is missing or broken."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v2/jobs/{job_id}:
+    parameters:
+      - { $ref: "#/components/parameters/JobId" }
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: One job, including its slice result and confirmation record.
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Job.
+          headers:
+            ETag: { schema: { type: string }, description: "Changes on every job row update." }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/preview:
+    get:
+      tags: [jobs]
+      operationId: getJobPreview
+      summary: Plate preview PNG of the sliced result.
+      description: |
+        The part as it stands on the bed, drawn from the G-code in its filament's colour, on a transparent ground. When the file holds no part, the picture its slicer put into the G-code.
+
+        A drawn picture carries a `kxHt` chunk: a grey PNG of the same size with the height of each pixel, from 0 (no part) and 1 (the bed) to 255 (the top of the part). With it a client can show the part as printed so far.
+      x-surface: [ui, mcp]
+      security:
+        - bearerAuth: []
+        - apiKeyHeader: []
+        - streamToken: []
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      responses:
+        "200":
+          description: PNG.
+          content:
+            image/png:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/send:
+    post:
+      tags: [jobs]
+      operationId: sendJob
+      summary: Upload the job's G-code to printer storage without printing ("send to printer").
+      description: Allowed from `ready`. `ready` → `sending` → `sent`. On failure the job goes back to `ready` with `last_error`, and a `printer.error` `upload_failed` is raised.
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      responses:
+        "202":
+          description: Upload started; follow the job or its events.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/print:
+    post:
+      tags: [jobs]
+      operationId: printJob
+      summary: Start printing. Requires an explicit human confirmation that the bed is clear and the plate is in place.
+      description: |
+        Allowed from `ready` or `sent`. This is the single start function that `/printer/print/start` also uses; the per-origin check table is `docs/rewrite/jobs.md` §3. For this operation the bridge enforces:
+        1. `confirmation` is present and `bed_clear` and `plate_in_place` are both `true`. A missing `confirmation` or a missing or `false` flag answers `422 confirmation_required`; this check runs before schema field errors.
+        2. `confirmed_via` belongs to the calling listener: `ui_dialog` on the UI listener, `mcp_elicitation` or `mcp_review` on the MCP listener (otherwise `422 validation_failed`). The stored audit record therefore cannot claim a UI dialog for an MCP call.
+        3. When `job.slice` is non-null, `slice_id` is required and equals `job.slice.slice_id`, so the user confirmed the result they saw (otherwise `409 slice_mismatch`). When `job.slice` is null (G-code and OrcaSlicer jobs, whose content is fixed by `file_id`), `slice_id` must be absent (otherwise `422 validation_failed`).
+        4. The link is online and the printer phase is `idle`, `finished`, `cancelled` or `failed` (otherwise `409 printer_offline` or `printer_busy`). A terminal phase may be the previous print's lingering report; `api/events.md` §6 keeps it from closing this job.
+        5. No other job is active (`starting`, `preparing`, `printing`, `paused`, or `sending` toward a print; otherwise `409 job_conflict`).
+        6. The job's slot mapping (or the request's explicit `slot_mapping`) points every used paint at a currently loaded slot of the same material family, re-validated against live slots (otherwise `409 slots_changed` or `422 mapping_unresolved`).
+
+        The caller's listener becomes the job's `origin` (`docs/rewrite/jobs.md` §3a). Then:
+        - File on printer storage: the bridge publishes one `print/start` built by the single payload builder (`docs/rewrite/protocol.md` §8.4) and the job is `starting`.
+        - File not on printer storage (a `ready` job, or a `sent` job the printer deleted; upstream rc2 re-upload rule, `bridge_endpoints.py:861-879`): the job is `sending` with the confirmation stored, and the response does not wait for the upload. After a successful upload the bridge re-checks rules 4-5, publishes `print/start` and moves to `starting`. On failure the job returns to `ready` with `last_error` and the confirmation is cleared.
+
+        A start is confirmed by printer reports, not by the MQTT reply (`api/events.md` §6). The 90 s confirmation window starts when `print/start` is published, never during the upload.
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrintRequest" }
+      responses:
+        "202":
+          description: Print request accepted. The job is `starting` (start published) or `sending` (upload to the printer first). Follow `print.job` events or `GET /jobs/{id}`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/pause:
+    post:
+      tags: [jobs]
+      operationId: pauseJob
+      summary: Pause the active print (MQTT `print/pause` with the job's taskid).
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      responses:
+        "202": { $ref: "#/components/responses/JobAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/resume:
+    post:
+      tags: [jobs]
+      operationId: resumeJob
+      summary: Resume a paused print (MQTT `print/resume`).
+      description: For MCP origin the Worker should ask the user first; a pause raised by the printer (for example filament runout) usually needs a physical fix.
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      responses:
+        "202": { $ref: "#/components/responses/JobAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/cancel:
+    post:
+      tags: [jobs]
+      operationId: cancelJob
+      summary: Cancel the print (MQTT `print/stop`). Irreversible.
+      x-surface: [ui, mcp]
+      x-printer-side-effect: true
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties:
+                confirm:
+                  type: boolean
+                  const: true
+                  description: Explicit acknowledgement that the print cannot be resumed.
+      responses:
+        "202": { $ref: "#/components/responses/JobAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/discard:
+    post:
+      tags: [jobs]
+      operationId: discardJob
+      summary: Abandon a job that never started printing (`slicing`, `ready` or `sent`).
+      description: Kills a running slice. The stored file stays. A G-code already sent to the printer stays on printer storage unless `delete_from_printer` is true.
+      x-surface: [ui, mcp]
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                delete_from_printer: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Job is `discarded`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/events:
+    get:
+      tags: [events]
+      operationId: listEvents
+      summary: Read the append-only event log by cursor (backs MCP events/poll).
+      description: Full semantics in `api/events.md` §3. The response mirrors a SEP-3415 poll result.
+      x-surface: [ui, mcp]
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string }
+          description: Opaque cursor from a previous page.
+        - name: start
+          in: query
+          schema: { type: string, enum: [now, oldest], default: now }
+          description: Only used without `after`. `now` returns no events and the head cursor.
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        - name: type
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [print.job, printer.error] }
+        - name: origin
+          in: query
+          schema:
+            type: string
+            enum: [mcp, ui, orca, printer, any]
+            default: any
+          description: Filters print.job entries only.
+        - name: job_id
+          in: query
+          schema: { type: string }
+        - name: include_cleared
+          in: query
+          schema: { type: boolean, default: true }
+        - name: max_age_ms
+          in: query
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: "./schemas/events-page.json" }
+              examples:
+                mcpPrint:
+                  externalValue: ./fixtures/v2/events-page.mcp-print.json
+                fromNow:
+                  externalValue: ./fixtures/v2/events-page.empty-from-now.json
+                truncated:
+                  externalValue: ./fixtures/v2/events-page.truncated.json
+        "400":
+          description: "`invalid_cursor`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v2/stream:
+    get:
+      tags: [events]
+      operationId: streamUpdates
+      summary: Server-Sent Events for the UI. Pushes state snapshots and event log entries.
+      description: |
+        Replaces the UI's 2 s `/api/state` polling and the `/api/log/stream` ring-buffer replay (ui-config report §4, §5.9).
+        - On connect, sends `event: state` with the full PrinterState, then every event log entry after `Last-Event-ID` (or after `?after=`; without either, from now).
+        - `event: state` is sent on change and coalesced to at most 2 per second. Each one carries the full snapshot, so a client never has to merge partial updates.
+        - `event: log` carries one event-log entry (`schemas/event.json`). Its SSE `id` is the cursor after that entry, so the browser's automatic reconnect resumes exactly.
+        - `event: job` carries a Job whenever a job row changes, including progress, for the UI's live job card. It has no SSE id and is not replayed.
+        - A `: keepalive` comment is sent every 15 s. The server never closes the stream on idle (upstream closes after 25 s, `bridge_endpoints.py:2458-2484`).
+        EventSource cannot send headers, so browsers use `?token=` (streamToken, scope `stream`).
+      x-surface: [ui]
+      security:
+        - bearerAuth: []
+        - apiKeyHeader: []
+        - streamToken: []
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string }
+        - name: Last-Event-ID
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: Endless text/event-stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Two static tokens, generated at deploy time and delivered as Nix secrets (systemd `LoadCredential`), each with a fixed scope:
+        - `ui` token: every operation tagged `ui`. Entered once in the UI and kept in `localStorage`. Inside OrcaSlicer's Device tab, OrcaSlicer injects it as `X-Api-Key` into every `fetch` when it is set as the printer's API key (`PrinterWebView.cpp:291-307`, moonraker report §4.6).
+        - `mcp` token: only operations tagged `mcp`, and only on the MCP listener. It is stored as a Worker secret.
+
+        The MCP listener is a second port bound to localhost and targeted by the Workers VPC service. It serves only `mcp` operations, so a leaked tunnel route can never reach settings, motion, storage deletes or the Moonraker surface. The README of server-config notes that the tunnel can reach any address the host can, which is why the token is still required behind it.
+        No `Access-Control-Allow-Origin: *` (upstream sends it on every response, `kobrax_moonraker_bridge.py:1037-1047`). The UI is same-origin.
+      bearerFormat: opaque
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: Same tokens as bearerAuth, in the header that OrcaSlicer already sends (`Moonraker.cpp:53-59`, `MoonrakerPrinterAgent.cpp:1398-1400`).
+    streamToken:
+      type: apiKey
+      in: query
+      name: token
+      description: Short-lived HMAC token from `POST /api/v2/camera/stream-token`, for `<img>`/EventSource URLs that cannot carry headers. It is scoped to camera or stream paths and expires after 5 minutes.
+
+  parameters:
+    SlotIndex:
+      name: slot_index
+      in: path
+      required: true
+      schema: { type: integer, minimum: 0, maximum: 3 }
+    FileId:
+      name: file_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^job_[0-9A-Z]{10,32}$" }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    PageToken:
+      name: page_token
+      in: query
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid token (`unauthorized`), or token scope does not allow this operation (`forbidden`, 403 on the MCP listener).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Problem:
+      description: Error with a stable `code`. Codes per status are listed in `Problem.code`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    CommandAccepted:
+      description: Command published to the printer. The state changes only when the printer reports it.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [command, sent_at]
+            properties:
+              command: { type: string, description: "MQTT type/action that was published, e.g. light/control.", examples: ["light/control"] }
+              sent_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+    JobAccepted:
+      description: Command published. The job status changes when the printer confirms (follow print.job events).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Job" }
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a stable machine code.
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference, examples: ["about:blank"] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          enum:
+            - unauthorized          # 401
+            - forbidden             # 403
+            - not_found             # 404
+            - invalid_cursor        # 400
+            - validation_failed     # 422
+            - confirmation_required # 422, print without both confirmations
+            - mapping_unresolved    # 422, a used paint has no slot
+            - unsupported_file_type # 415
+            - file_too_large        # 413
+            - printer_offline       # 409
+            - printer_busy          # 409, printer phase does not allow the action
+            - no_active_print       # 409
+            - job_conflict          # 409, another job is active or the file is in use
+            - invalid_transition    # 409, action not allowed in the job's status
+            - slice_mismatch        # 409, slice_id is not the job's current slice
+            - slots_changed         # 409, loaded slots no longer satisfy the mapping
+            - rate_limited          # 429
+            - printer_rejected      # 502, printer answered with a failure code
+            - printer_timeout       # 504, no printer answer in time
+            - slicer_unavailable    # 503
+            - camera_unavailable    # 503
+            - internal_error        # 500, the bridge itself failed (disk, database); details are in its log
+        printer_code: { type: [integer, "null"] }
+        errors:
+          type: array
+          description: Field errors for validation_failed.
+          items:
+            type: object
+            required: [pointer, message]
+            properties:
+              pointer: { type: string, description: "JSON Pointer into the request body." }
+              message: { type: string }
+        camera: { $ref: "#/components/schemas/CameraStatus" }
+
+    SystemInfo:
+      type: object
+      additionalProperties: false
+      required: [version, install_mode, started_at, printer, data_dir_bytes_free, slicer]
+      properties:
+        version: { type: string, examples: ["2.0.0"] }
+        install_mode: { $ref: "#/components/schemas/InstallMode" }
+        started_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        printer:
+          type: object
+          additionalProperties: false
+          required: [host, mqtt_port, model_id, device_id_suffix, settings_source]
+          properties:
+            host: { type: string, examples: ["192.168.1.50"] }
+            mqtt_port: { type: integer, examples: [9883] }
+            model_id: { type: string, examples: ["20030"], description: "Anycubic mode id; 20030 is the Kobra X." }
+            device_id_suffix: { type: string, description: "Last 4 characters only, for identification without exposing the id." }
+            settings_source: { type: string, enum: [nix, config_file] }
+        data_dir_bytes_free: { type: integer }
+        slicer:
+          type: object
+          additionalProperties: false
+          required: [name, version, available]
+          properties:
+            name: { type: string, const: OrcaSlicer }
+            version: { type: [string, "null"], description: "Pinned CLI version, null if not found." }
+            available: { type: boolean }
+
+    InstallMode:
+      type: string
+      enum: [nix, standalone, dev]
+      description: "nix: the binary is in the Nix store and is updated only by the server-config pipeline. standalone: a release binary outside Nix (update by hand). dev: a local build (no update check)."
+
+    UpdateStatus:
+      type: object
+      additionalProperties: false
+      required: [current_version, install_mode, latest, update_available, checked_at, check_error, apply]
+      properties:
+        current_version: { type: string, examples: ["2.0.0"] }
+        install_mode: { $ref: "#/components/schemas/InstallMode" }
+        latest:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [version, tag, published_at, notes_markdown, html_url]
+          properties:
+            version: { type: string, examples: ["2.1.0"] }
+            tag: { type: string, examples: ["v2.1.0"] }
+            published_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+            notes_markdown: { type: string, description: "Release notes; untrusted text, render as Markdown without raw HTML." }
+            html_url: { type: string, format: uri }
+        update_available:
+          type: boolean
+          description: "latest.version > current_version under semver precedence (1.0.0-rc1 < 1.0.0-rc2 < 1.0.0). Drafts and prereleases are ignored."
+        checked_at: { oneOf: [{ $ref: "./schemas/common.json#/$defs/Timestamp" }, { type: "null" }] }
+        check_error:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [no_token, github_unreachable, github_rejected, rate_limited, no_releases] }
+            message: { type: string }
+        apply:
+          type: object
+          additionalProperties: false
+          required: [mode, instructions]
+          properties:
+            mode:
+              type: string
+              enum: [pipeline, manual, none]
+              description: "pipeline (install_mode nix): the update lands through a signed server-config commit; the bridge never replaces itself. manual (standalone): download the release asset. none (dev)."
+            instructions: { type: string }
+            pipeline_pr_url:
+              type: [string, "null"]
+              format: uri
+              description: Open server-config bump PR for latest.version, if the release workflow opened one.
+
+    Preferences:
+      type: object
+      additionalProperties: false
+      required: [default_process_preset, auto_leveling, vibration_compensation, camera_on_print, delete_printer_file_after_print, tip_forming_after_feed, printer_filename_style]
+      properties:
+        default_process_preset: { type: string, default: "Balanced Fast 0.20 @Kobra X" }
+        auto_leveling: { type: boolean, default: true, description: "Default for print/start task_settings.auto_leveling (live value 1)." }
+        vibration_compensation: { type: boolean, default: false, description: "print/start task_settings.vibration_compensation, set by the single builder (protocol.md §8.4). Upstream user setting (`config_loader.py:71,136`; `bridge_endpoints.py:1133,2162`); live value 0." }
+        camera_on_print: { type: boolean, default: false, description: "Send video/startCapture when a print starts. Server-side only (upstream duplicates it in the UI)." }
+        delete_printer_file_after_print: { type: boolean, default: false, description: "Delete the G-code from printer storage after a clean finish. Only for jobs with a stored file." }
+        tip_forming_after_feed: { type: boolean, default: true, description: "Send feedFilament type 3 two seconds after a load/unload finishes, like the original slicer." }
+        printer_filename_style:
+          type: string
+          enum: [hash_suffix, original]
+          default: hash_suffix
+          description: "hash_suffix: `<stem>-<sha256[0:8]>.gcode` on printer storage (no collisions). original: keep the upload name (collides like upstream)."
+    PreferencesPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        default_process_preset: { type: string }
+        auto_leveling: { type: boolean }
+        vibration_compensation: { type: boolean }
+        camera_on_print: { type: boolean }
+        delete_printer_file_after_print: { type: boolean }
+        tip_forming_after_feed: { type: boolean }
+        printer_filename_style: { type: string, enum: [hash_suffix, original] }
+
+    PrinterState:
+      type: object
+      additionalProperties: false
+      required: [link, printer, active_job_id, progress, temperatures, fan, light, speed_mode, filament, storage, pause, updated_at]
+      properties:
+        link: { $ref: "#/components/schemas/Link" }
+        printer:
+          type: object
+          additionalProperties: false
+          required: [name, model, firmware_version, phase, raw_state, preparation_step]
+          properties:
+            name: { type: string, examples: ["Anycubic Kobra X"] }
+            model: { type: string, const: "Anycubic Kobra X" }
+            firmware_version: { type: [string, "null"], examples: ["1.2.0.6"] }
+            phase: { $ref: "./schemas/common.json#/$defs/PrinterPhase" }
+            raw_state:
+              type: [string, "null"]
+              description: Last raw state string from the printer (for example free, nozzle_heating, stoped). For diagnostics only; clients must not branch on it.
+            preparation_step:
+              type: [string, "null"]
+              description: Raw sub-step while phase is preparing (for example hotbed_heating). Used for UI display only. It never produces events.
+        active_job_id: { type: [string, "null"], description: "The job that owns the current print, including observed prints (origin printer). GET /api/v2/jobs/{id} gives its name and printer_filename." }
+        progress:
+          type: [object, "null"]
+          description: null when no print is active.
+          additionalProperties: false
+          required: [fraction, layer, total_layers, elapsed_s, remaining_s, slicer_estimate_s, z_mm_estimated]
+          properties:
+            fraction: { type: number, minimum: 0, maximum: 1, description: "Frozen during preparation steps (upstream issue 102)." }
+            layer: { type: [integer, "null"] }
+            total_layers: { type: [integer, "null"] }
+            elapsed_s: { type: [integer, "null"], description: "Printer print_time (minutes on the wire) in seconds." }
+            remaining_s: { type: [integer, "null"], description: "Printer remain_time (minutes on the wire) in seconds." }
+            slicer_estimate_s: { type: [integer, "null"] }
+            z_mm_estimated: { type: [number, "null"], description: "first_layer_height + (layer-1) * layer_height; the printer reports no Z." }
+        temperatures:
+          type: object
+          additionalProperties: false
+          required: [nozzle, bed]
+          properties:
+            nozzle: { $ref: "#/components/schemas/Heater" }
+            bed: { $ref: "#/components/schemas/Heater" }
+        fan:
+          type: object
+          additionalProperties: false
+          required: [part_cooling_percent]
+          properties:
+            part_cooling_percent: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        light:
+          type: object
+          additionalProperties: false
+          required: ["on", brightness_percent, requested]
+          description: "on and brightness_percent come only from light/report; null until the first one. No query returns the light state (info/report has no light field), and whether light/report follows light/control is unverified (README §5)."
+          properties:
+            "on": { type: [boolean, "null"] }
+            brightness_percent: { type: [integer, "null"], minimum: 0, maximum: 100 }
+            requested:
+              type: [object, "null"]
+              description: "Last light/control the bridge sent, kept apart from the reported value so the UI can show 'requested' without writing state optimistically. Cleared by the next light/report. Clients must not present it as the printer's state."
+              additionalProperties: false
+              required: ["on", brightness_percent, at]
+              properties:
+                "on": { type: boolean }
+                brightness_percent: { type: integer, minimum: 0, maximum: 100 }
+                at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        speed_mode:
+          type: object
+          additionalProperties: false
+          required: [mode, raw]
+          properties:
+            mode: { oneOf: [{ $ref: "#/components/schemas/SpeedMode" }, { type: "null" }] }
+            raw: { type: [integer, "null"], description: "Wire value: 1 quiet, 2 normal, 3 sport." }
+        filament:
+          type: object
+          additionalProperties: false
+          required: [mode, active_slot, slots]
+          properties:
+            mode: { $ref: "#/components/schemas/FilamentMode" }
+            active_slot: { type: [integer, "null"] }
+            slots:
+              type: array
+              items: { $ref: "#/components/schemas/FilamentSlot" }
+        storage:
+          type: [object, "null"]
+          description: From buried/report (sent once per print start), so null until the first print after startup.
+          additionalProperties: false
+          required: [total_bytes, used_bytes]
+          properties:
+            total_bytes: { type: integer }
+            used_bytes: { type: integer }
+        pause:
+          type: [object, "null"]
+          description: Set while paused with a printer-supplied reason. The message is untrusted text.
+          additionalProperties: false
+          required: [printer_code, message, help_url, error_id]
+          properties:
+            printer_code: { type: [integer, "null"] }
+            message: { type: string }
+            help_url: { type: [string, "null"], format: uri }
+            error_id: { type: string, description: "The raised printer.error for this pause." }
+        updated_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+
+    Link:
+      type: object
+      additionalProperties: false
+      required: [status, reason, since, message]
+      properties:
+        status: { $ref: "./schemas/common.json#/$defs/LinkStatus" }
+        reason: { $ref: "./schemas/common.json#/$defs/LinkReason" }
+        since: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        message: { type: [string, "null"] }
+
+    Heater:
+      type: object
+      additionalProperties: false
+      required: [current, target]
+      properties:
+        current: { type: [number, "null"] }
+        target: { type: [number, "null"] }
+
+    SpeedMode:
+      type: string
+      enum: [quiet, normal, sport]
+
+    FilamentMode:
+      type: string
+      enum: [toolhead, ace_direct, ace_hub]
+      description: Topology detected from multiColorBox box ids (`bridge_ams.py:93-110`). The live Kobra X reports toolhead (box id -1).
+
+    FilamentSlot:
+      type: object
+      additionalProperties: false
+      required: [index, status, raw_status, material, material_family, color, sku, remaining_percent, spool_weight_g, profile, activity, is_active]
+      properties:
+        index: { type: integer, minimum: 0, maximum: 3, description: "Global slot index; equals ams_index for print/start in toolhead mode." }
+        status:
+          type: string
+          enum: [loaded, empty, unknown]
+          description: "loaded = raw status 5 (the only value upstream understands); empty when the printer reports a status other than 5 for a slot without material; unknown for any other combination."
+        raw_status: { type: [integer, "null"] }
+        material: { type: [string, "null"], description: 'Printer-reported type, verbatim (may be a combined RFID string such as "GEEETECH PLA Bas", upstream issue 101).' }
+        material_family: { type: [string, "null"], examples: ["PLA"], description: "Normalized family (`bridge_ams.py:554-587`)." }
+        color: { oneOf: [{ $ref: "./schemas/common.json#/$defs/ColorHex" }, { type: "null" }] }
+        sku: { type: [string, "null"], examples: ["AHPLBK-107"] }
+        remaining_percent: { type: [integer, "null"] }
+        spool_weight_g: { type: [integer, "null"] }
+        profile:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [id, name, vendor, source]
+          properties:
+            id: { type: string, examples: ["PKXPLA01"] }
+            name: { type: string, examples: ["Anycubic PLA KX"] }
+            vendor: { type: string, examples: ["Anycubic"] }
+            source: { type: string, enum: [user_override, rfid_match, generic] }
+        activity: { type: string, enum: [idle, loading, unloading] }
+        is_active: { type: boolean, description: "Loaded in the toolhead right now." }
+
+    FilamentProfile:
+      type: object
+      additionalProperties: false
+      required: [id, name, vendor, material_family, source, nozzle_temp, bed_temp]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        vendor: { type: string }
+        material_family: { type: string }
+        source: { type: string, enum: [system, user] }
+        nozzle_temp: { type: [integer, "null"] }
+        bed_temp: { type: [integer, "null"] }
+
+    PrinterStorageFile:
+      type: object
+      additionalProperties: false
+      required: [filename, size_bytes, modified_at, file_id]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer }
+        modified_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        file_id: { type: [string, "null"], description: "Matching stored file when the bridge knows it." }
+
+    FileKind:
+      type: string
+      enum: [gcode, model_3mf, model_stl]
+
+    StoredFile:
+      type: object
+      additionalProperties: false
+      required: [id, kind, filename, size_bytes, uploaded_at, has_thumbnail, metadata]
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{64}$", description: "SHA-256 of the stored bytes." }
+        kind: { $ref: "#/components/schemas/FileKind" }
+        filename: { type: string, description: "Display name. Untrusted text; escape before rendering." }
+        size_bytes: { type: integer }
+        uploaded_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        has_thumbnail: { type: boolean }
+        metadata:
+          oneOf:
+            - { $ref: "#/components/schemas/GcodeMetadata" }
+            - { $ref: "#/components/schemas/ModelMetadata" }
+
+    GcodeMetadata:
+      type: object
+      additionalProperties: false
+      required: [type, printer_model, process_preset, estimated_duration_s, layer_height_mm, first_layer_height_mm, layer_count, paints, total_grams, objects]
+      properties:
+        type: { type: string, const: gcode }
+        printer_model: { type: [string, "null"], examples: ["Anycubic Kobra X"], description: "From `; printer_model =`. A value other than Anycubic Kobra X is a warning shown before print." }
+        process_preset: { type: [string, "null"], examples: ["Balanced Fast 0.20 @Kobra X"], description: "From `; print_settings_id =`." }
+        estimated_duration_s: { type: [integer, "null"] }
+        layer_height_mm: { type: [number, "null"] }
+        first_layer_height_mm: { type: [number, "null"] }
+        layer_count: { type: [integer, "null"] }
+        paints:
+          type: array
+          description: One entry per filament channel (T-number) in the G-code. Upstream calls this slot_index, which collides with the AMS slot (files report §3).
+          items: { $ref: "#/components/schemas/Paint" }
+        total_grams: { type: [number, "null"] }
+        objects:
+          type: array
+          items: { type: string }
+          description: Object names for skip (from the G-code labels when present; upstream gets them from the printer's file/fileDetails).
+
+    ModelMetadata:
+      type: object
+      additionalProperties: false
+      required: [type, plates, paints]
+      properties:
+        type: { type: string, const: model }
+        plates: { type: integer, minimum: 1, description: "Plates in a 3MF project; 1 for STL." }
+        paints:
+          type: array
+          description: Filament channels the 3MF assigns. Empty for STL.
+          items: { $ref: "#/components/schemas/Paint" }
+
+    Paint:
+      type: object
+      additionalProperties: false
+      required: [paint_index, material, color, used, grams]
+      properties:
+        paint_index: { type: integer, minimum: 0, description: "G-code tool number (T<n>), 0-based." }
+        material: { type: [string, "null"] }
+        color: { oneOf: [{ $ref: "./schemas/common.json#/$defs/ColorHex" }, { type: "null" }] }
+        used: { type: boolean }
+        grams: { type: [number, "null"] }
+
+    PresetCatalog:
+      type: object
+      additionalProperties: false
+      required: [revision, printer, default_process, process, filament]
+      properties:
+        revision: { type: string, description: "Hash of the content of presets/ (12 hex characters)." }
+        printer: { type: string, examples: ["Anycubic Kobra X 0.4 nozzle"] }
+        default_process: { type: string, const: "Balanced Fast 0.20 @Kobra X" }
+        process:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, layer_height_mm, is_default]
+            properties:
+              id:
+                type: string
+                examples:
+                  - "Quality 0.12 @Kobra X"
+                  - "Quality Fast 0.12 @Kobra X"
+                  - "Balanced 0.20 @Kobra X"
+                  - "Balanced Fast 0.20 @Kobra X"
+                  - "Fast 0.28 @Kobra X"
+              layer_height_mm: { type: number }
+              is_default: { type: boolean }
+        filament:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, material_family]
+            properties:
+              id: { type: string, examples: ["Anycubic PLA KX"] }
+              material_family: { type: string }
+
+    MaterialRequest:
+      type: object
+      additionalProperties: false
+      required: [material]
+      properties:
+        paint_index:
+          type: integer
+          minimum: 0
+          description: Which filament channel this request is for. Omitted means channel 0. In v1 server-side slicing is single-material (docs/rewrite/README.md D4).
+        material: { type: string, examples: ["PLA"], description: "Material family or variant as the user names it (PLA, PLA Matte, PETG)." }
+        color:
+          oneOf: [{ $ref: "./schemas/common.json#/$defs/ColorHex" }, { type: "null" }]
+          description: Desired colour. The MCP client converts colour names to hex. null means any colour.
+        slot_index:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: Explicit slot, which bypasses resolution. Used by the UI's manual mapping.
+
+    JobCreate:
+      type: object
+      additionalProperties: false
+      required: [file_id]
+      properties:
+        file_id: { type: string, pattern: "^[0-9a-f]{64}$" }
+        name: { type: string, description: "Display name; defaults to the file name without extension." }
+        process_preset: { type: string, description: "Defaults to preferences.default_process_preset. Ignored for G-code." }
+        plate: { type: integer, minimum: 1, default: 1, description: "3MF plate to slice." }
+        materials:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/MaterialRequest" }
+          description: Required for models. For G-code, defaults to the materials declared in the file.
+
+    PrintRequest:
+      type: object
+      additionalProperties: false
+      description: "The schema is deliberately loose on the confirmation: a missing or false flag is answered with 422 confirmation_required by the handler (printJob rule 1), not with validation_failed."
+      properties:
+        slice_id: { type: string, description: "Required when job.slice is non-null, and must equal job.slice.slice_id; it proves the confirmation refers to the reviewed result. Must be absent when job.slice is null (G-code and OrcaSlicer jobs)." }
+        confirmation:
+          type: object
+          additionalProperties: false
+          required: [confirmed_via]
+          properties:
+            bed_clear: { type: boolean, description: "Must be true, or the handler answers 422 confirmation_required." }
+            plate_in_place: { type: boolean, description: "Must be true, or the handler answers 422 confirmation_required." }
+            confirmed_via:
+              type: string
+              enum: [ui_dialog, mcp_elicitation, mcp_review]
+              description: "How the human confirmed. Stored on the job for audit. Bound to the calling listener: ui_dialog only on the UI listener, mcp_elicitation (a form the MCP client shows) and mcp_review (the MCP server's card or signed-in page) only on the MCP listener (otherwise 422 validation_failed). The bridge cannot verify that a human answered; the MCP Worker is responsible for asking."
+        slot_mapping:
+          type: array
+          description: Explicit paint → slot mapping. Required when job.slot_mapping.status is not resolved; otherwise the resolved mapping is used.
+          items:
+            type: object
+            additionalProperties: false
+            required: [paint_index, slot_index]
+            properties:
+              paint_index: { type: integer, minimum: 0 }
+              slot_index: { type: integer, minimum: 0, maximum: 3 }
+        auto_leveling: { type: boolean, description: "Defaults to preferences.auto_leveling." }
+        skip_objects:
+          type: array
+          items: { type: string }
+          description: "Objects to exclude before printing. Not in v1, which answers 422 validation_failed when this array is non-empty (docs/rewrite/README.md D5)."
+
+    SlotMapping:
+      type: object
+      additionalProperties: false
+      required: [status, entries, resolved_against]
+      properties:
+        status:
+          type: string
+          enum: [resolved, ambiguous, unsatisfiable]
+          description: "resolved: every used paint has exactly one best slot. ambiguous: several slots fit equally (candidates listed). unsatisfiable: no loaded slot of that material family, or no colour within tolerance."
+        entries:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [paint_index, requested, slot_index, resolution, delta_e, candidates]
+            properties:
+              paint_index: { type: integer }
+              requested: { $ref: "#/components/schemas/MaterialRequest" }
+              slot_index: { type: [integer, "null"] }
+              resolution: { type: [string, "null"], enum: [explicit, only_match, best_color, positional, null], description: "positional: OrcaSlicer upload, paint N → slot N (docs/rewrite/jobs.md §4)." }
+              delta_e: { type: [number, "null"], description: "CIEDE2000 distance between requested and slot colour." }
+              candidates:
+                type: array
+                items: { type: integer }
+                description: Slot indices that fit, best first.
+        resolved_against:
+          oneOf: [{ $ref: "./schemas/common.json#/$defs/Timestamp" }, { type: "null" }]
+          description: observed_at of the slot data used. Re-validated at print time.
+
+    SliceResult:
+      type: object
+      additionalProperties: false
+      required: [slice_id, gcode_file_id, process_preset, filament_presets, presets_revision, slicer_version, estimated_duration_s, total_grams, paints, layer_count, layer_height_mm, sliced_at, warnings]
+      properties:
+        slice_id: { type: string }
+        gcode_file_id: { type: string, pattern: "^[0-9a-f]{64}$", description: "The produced G-code, stored like any upload (with paint_info)." }
+        process_preset: { type: [string, "null"] }
+        filament_presets:
+          type: array
+          items: { type: string }
+        presets_revision: { type: [string, "null"] }
+        slicer_version: { type: [string, "null"] }
+        estimated_duration_s: { type: [integer, "null"], description: "From `; estimated printing time (normal mode) =`." }
+        total_grams: { type: [number, "null"], description: "From `; total filament used [g] =`." }
+        paints:
+          type: array
+          items: { $ref: "#/components/schemas/Paint" }
+        layer_count: { type: [integer, "null"] }
+        layer_height_mm: { type: [number, "null"] }
+        sliced_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        warnings:
+          type: array
+          items: { type: string }
+          description: For example "G-code was sliced for a different printer".
+
+    Job:
+      type: object
+      additionalProperties: false
+      required: [id, origin, status, name, file_id, printer_filename, process_preset, slot_mapping, slice, confirmation, printer_task_id, progress, created_at, started_at, ended_at, error, last_error, related_job_id]
+      properties:
+        id: { type: string, pattern: "^job_[0-9A-Z]{10,32}$" }
+        origin: { $ref: "./schemas/common.json#/$defs/JobOrigin" }
+        status: { $ref: "./schemas/common.json#/$defs/JobStatus" }
+        name: { type: string }
+        file_id: { type: [string, "null"] }
+        printer_filename: { type: [string, "null"] }
+        process_preset: { type: [string, "null"] }
+        slot_mapping: { oneOf: [{ $ref: "#/components/schemas/SlotMapping" }, { type: "null" }] }
+        slice: { oneOf: [{ $ref: "#/components/schemas/SliceResult" }, { type: "null" }] }
+        confirmation:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [bed_clear, plate_in_place, confirmed_via, confirmed_at]
+          properties:
+            bed_clear: { type: boolean }
+            plate_in_place: { type: boolean }
+            confirmed_via: { type: string, enum: [ui_dialog, mcp_elicitation, mcp_review, orca_click] }
+            confirmed_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        printer_task_id: { type: [string, "null"], description: "taskid from print/report, once confirmed." }
+        progress:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [fraction, layer, total_layers, remaining_s]
+          properties:
+            fraction: { type: number, minimum: 0, maximum: 1 }
+            layer: { type: [integer, "null"] }
+            total_layers: { type: [integer, "null"] }
+            remaining_s: { type: [integer, "null"] }
+        created_at: { $ref: "./schemas/common.json#/$defs/Timestamp" }
+        started_at: { oneOf: [{ $ref: "./schemas/common.json#/$defs/Timestamp" }, { type: "null" }] }
+        ended_at: { oneOf: [{ $ref: "./schemas/common.json#/$defs/Timestamp" }, { type: "null" }] }
+        error: { $ref: "./schemas/common.json#/$defs/JobError" }
+        last_error:
+          $ref: "./schemas/common.json#/$defs/JobError"
+          description: Most recent recoverable error (for example an upload that failed and returned the job to ready).
+        related_job_id: { type: [string, "null"], description: "Links an observed job to the job whose start timed out, or a lost job to its successor." }
+
+    CameraStatus:
+      type: object
+      additionalProperties: false
+      required: [source_known, capture, pipeline, frame_age_ms, last_error, retry_at]
+      properties:
+        source_known: { type: boolean, description: "The printer has reported a stream URL (info/report data.urls.rtspUrl)." }
+        capture: { type: string, enum: [unknown, requested, confirmed, stopped] }
+        pipeline: { type: string, enum: [idle, starting, running, backoff, failed] }
+        frame_age_ms: { type: [integer, "null"] }
+        last_error: { type: [string, "null"] }
+        retry_at: { oneOf: [{ $ref: "./schemas/common.json#/$defs/Timestamp" }, { type: "null" }] }
