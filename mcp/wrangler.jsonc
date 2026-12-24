@@ -1,0 +1,35 @@
+// An example. Copy it to wrangler.local.jsonc, which Git ignores, put your own
+// values there and deploy with `npm run deploy` (docs/deploy.md).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kx-bridge-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-19",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "rules": [{ "type": "Text", "globs": ["**/*.vendor.js"], "fallthrough": false }],
+  "workers_dev": false,
+  "routes": [{ "pattern": "printer.example.com", "custom_domain": true }],
+  "preview_urls": false,
+  "upload_source_maps": false,
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  // KX-Bridge is reached only through these Workers VPC Services, behind a
+  // Cloudflare Tunnel: BRIDGE is its MCP listener, BRIDGE_UI its web interface.
+  // The ids come from `npx wrangler vpc service create`.
+  "vpc_services": [
+    { "binding": "BRIDGE", "service_id": "00000000-0000-0000-0000-000000000000", "remote": true },
+    { "binding": "BRIDGE_UI", "service_id": "00000000-0000-0000-0000-000000000000", "remote": true }
+  ],
+  "vars": {
+    // The public URL of /mcp on this Worker.
+    "MCP_RESOURCE": "https://printer.example.com/mcp",
+    // The OpenID Connect provider that signs the owner in, this Worker's client
+    // id there, and the owner's account (the `sub` of its ID token).
+    "OIDC_ISSUER": "https://auth.example.com",
+    "OIDC_CLIENT_ID": "printer",
+    "OWNER_ID": "0"
+  }
+  // Secrets (never in this file), set with `npx wrangler secret put <NAME>`:
+  // the bridge's two tokens, BRIDGE_TOKEN (mcp) and BRIDGE_UI_TOKEN (ui), and
+  // OIDC_CLIENT_SECRET if the provider gives one.
+}

@@ -1,0 +1,36 @@
+{
+  "name": "kx-bridge-mcp",
+  "version": "1.0.0",
+  "description": "Self-hosted remote MCP server that prints on an Anycubic Kobra X through KX-Bridge, on Cloudflare Workers",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "scripts": {
+    "vendor": "mkdir -p src/ui && cp node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js src/ui/mcp-app.vendor.js",
+    "postinstall": "npm run vendor",
+    "generate": "npx openapi-typescript@7.13.0 ../api/openapi.yaml -o src/bridge-api.d.ts",
+    "types": "wrangler types --strict-vars=false",
+    "typecheck": "npm run types && tsc --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "deploy": "wrangler deploy --config wrangler.local.jsonc"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "agents": "0.38.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.5",
+    "wrangler": "4.169.0"
+  }
+}

@@ -2,9 +2,13 @@
 
 KX-Bridge is free software under the **GNU General Public License v3.0** ([LICENSE](LICENSE)), except for the parts below.
 
+## The MCP server, MIT
+
+Everything in `mcp/` is under the MIT license ([mcp/LICENSE](mcp/LICENSE)). It is a separate program that talks to the bridge over HTTP. `mcp/src/bridge-api.d.ts` is generated from `api/`.
+
 ## Origin
 
-This is a derivative of [KX-Bridge](https://gitea.it-drui.de/viewit/KX-Bridge-Release) by viewit and contributors, GPLv3. The printer's protocol, its quirks and the first version of the OrcaSlicer interface come from their work. The Git history keeps their code and authorship.
+The bridge is a derivative of [KX-Bridge](https://gitea.it-drui.de/viewit/KX-Bridge-Release) by viewit and contributors, GPLv3. The printer's protocol, its quirks and the first version of the OrcaSlicer interface come from their work. The Git history keeps their code and authorship.
 
 ## From OrcaSlicer, AGPLv3
 

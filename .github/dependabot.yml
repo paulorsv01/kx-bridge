@@ -1,0 +1,26 @@
+# Weekly, with minor and patch updates of each project in one pull request. A
+# major update gets its own.
+version: 2
+updates:
+  # nix/package.nix has a hash of ui/package-lock.json (npmDepsHash). An update
+  # here fails the nix check until that hash is updated in the same pull request.
+  - package-ecosystem: npm
+    directory: /ui
+    schedule: { interval: weekly }
+    groups:
+      ui: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /mcp
+    schedule: { interval: weekly }
+    groups:
+      mcp: { update-types: [minor, patch] }
+  - package-ecosystem: cargo
+    directory: /rust
+    schedule: { interval: weekly }
+    groups:
+      rust: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
