@@ -17,8 +17,6 @@ use crate::Tokens;
 pub struct Config {
     /// Database, stored files and work directories.
     pub data_dir: PathBuf,
-    /// Data directory of the upstream bridge, whose print history is imported once.
-    pub legacy_data_dir: Option<PathBuf>,
     /// The built UI: one HTML document.
     pub ui_file: Option<PathBuf>,
     pub listen: Listen,

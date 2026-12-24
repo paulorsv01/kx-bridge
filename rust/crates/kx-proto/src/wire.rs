@@ -144,8 +144,8 @@ pub fn encode_command(command: &Command) -> Request {
             (Family::Slicer, json!({"fan_speed_pct": percent.min(&100)}), FIRE_AND_FORGET)
         }
         Command::SetTemperatureIdle { nozzle_target, bed_target } => {
-            // `type` 0 nozzle, 1 bed, 2 both; both targets always present
-            // (live capture of Anycubic Slicer Next, bridge_endpoints.py:1714-1732).
+            // `type` 0 nozzle, 1 bed, 2 both; both targets always present, as
+            // captured from Anycubic Slicer Next.
             let kind = match (nozzle_target, bed_target) {
                 (Some(_), Some(_)) => 2,
                 (None, Some(_)) => 1,
@@ -188,7 +188,7 @@ pub fn encode_command(command: &Command) -> Request {
         }
         Command::PrintStart(start) => {
             // Confirmed by state transition (api/events.md §6), never by a
-            // reply; a refusal within upstream's 15 s is still attributed.
+            // reply; a refusal within 15 s is still attributed.
             let policy = ReplyPolicy { wait: None, window: Duration::from_secs(15), attribute_without_msgid: true };
             (Family::Slicer, print_start_payload(start), policy)
         }
@@ -332,7 +332,7 @@ impl Message {
     }
 
     /// `multiColorBox/report` with `state: failed` and a list `data`: the
-    /// printer refusing a `setInfo` (upstream #100), not a unit fault.
+    /// printer refusing a `setInfo`, not a unit fault.
     pub fn is_set_info_refusal(&self) -> bool {
         self.suffix == "multiColorBox/report"
             && self.state.as_deref() == Some("failed")
@@ -564,8 +564,8 @@ mod tests {
         decode_report(&decode_message(&topic, payload.to_string().as_bytes()).unwrap())
     }
 
-    /// Scope item 36: the payload of protocol.md §8.4, the one that prints
-    /// today. A changed or missing field is refused by the firmware.
+    /// The payload of protocol.md §8.4, the one known to print. A changed or
+    /// missing field is refused by the firmware.
     #[test]
     fn print_start_payload_matches_the_golden() {
         let start = PrintStart {
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(info.camera_url.as_deref(), Some(""), "the camera decides what an empty URL means");
     }
 
-    /// Scope item 14: an ACK-shaped report carries no state to act on.
+    /// An ACK-shaped report carries no state to act on.
     #[test]
     fn an_ack_shaped_print_report_has_no_state() {
         let Report::Print(ack) = report("print/report", json!({"type": "print", "code": 0, "data": null})) else {

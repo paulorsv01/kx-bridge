@@ -91,7 +91,8 @@ pub struct PendingPrint {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileRow {
     pub file: StoredFile,
-    /// The name the file has (or will have) on printer storage (decision D3).
+    /// The name the file has (or will have) on printer storage
+    /// (docs/design.md D3).
     pub printer_filename: Option<String>,
 }
 
@@ -183,20 +184,6 @@ impl Store {
     /// The log epoch (api/events.md §1).
     pub fn epoch(&self) -> &str {
         &self.epoch
-    }
-
-    // ----- meta flags ----------------------------------------------------
-
-    pub fn flag(&self, key: &str) -> StoreResult<Option<String>> {
-        Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
-    }
-
-    pub fn set_flag(&mut self, key: &str, value: &str) -> StoreResult<()> {
-        self.conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
-        Ok(())
     }
 
     // ----- jobs ----------------------------------------------------------
@@ -567,7 +554,7 @@ impl Store {
         })
     }
 
-    /// Appends an entry outside any other write (tests and imports).
+    /// Appends an entry outside any other write.
     #[cfg(test)]
     pub fn append_for_test(&mut self, payload: EventPayload, now: Timestamp) -> StoreResult<EventEntry> {
         let tx = self.conn.transaction()?;
@@ -742,40 +729,6 @@ impl Store {
             [serde_json::to_string(status)?],
         )?;
         Ok(())
-    }
-
-    /// Inserts a terminal job without an event (history import, scope item 43a).
-    pub fn import_job(&mut self, job: &Job) -> StoreResult<bool> {
-        let ordinal: i64 = self.conn.query_row("SELECT COALESCE(MAX(ordinal), 0) + 1 FROM jobs", [], |r| r.get(0))?;
-        let n = self.conn.execute(
-            "INSERT OR IGNORE INTO jobs (id, status, origin, active, created_at, ordinal, printer_filename, body, internal)
-             VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, '{}')",
-            params![
-                job.id.as_str(),
-                job.status.as_str(),
-                job.origin.as_str(),
-                job.created_at.unix_millis(),
-                ordinal,
-                job.printer_filename,
-                serde_json::to_string(job)?,
-            ],
-        )?;
-        Ok(n > 0)
-    }
-
-    /// Runs `f` inside one transaction (history import).
-    pub fn with_transaction<T>(&mut self, f: impl FnOnce(&mut Self) -> StoreResult<T>) -> StoreResult<T> {
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        match f(self) {
-            Ok(value) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(value)
-            }
-            Err(error) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(error)
-            }
-        }
     }
 }
 

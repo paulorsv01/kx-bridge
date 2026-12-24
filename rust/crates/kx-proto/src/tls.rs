@@ -1,9 +1,10 @@
-//! rustls client configuration for the printer (decision D2).
+//! rustls client configuration for the printer (docs/design.md D2).
 //!
 //! The printer negotiated TLS 1.3 with `TLS13_AES_256_GCM_SHA384` and a
-//! self-signed `O=AnyCubic` certificate (verified live), so rustls with its
-//! default aws-lc-rs provider is enough; no OpenSSL. The client authenticates
-//! with the Anycubic Slicer certificate loaded from the configured paths.
+//! self-signed `O=AnyCubic` certificate (observed on the printer), so rustls
+//! with its default aws-lc-rs provider is enough; no OpenSSL. The client
+//! authenticates with the Anycubic Slicer certificate loaded from the
+//! configured paths.
 //!
 //! There is no CA to verify the server against, so [`PinningVerifier`] pins
 //! the certificate's SHA-256 fingerprint ([`ServerCertPin`]). The handshake

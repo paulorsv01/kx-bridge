@@ -231,7 +231,6 @@ struct Bench {
 fn config(dir: &Path) -> CoreConfig {
     CoreConfig {
         data_dir: dir.to_owned(),
-        legacy_data_dir: None,
         version: "2.0.0".into(),
         install_mode: InstallMode::Nix,
         settings_source: SettingsSource::Nix,
@@ -362,7 +361,8 @@ fn print_starts(sent: &[Command]) -> Vec<&kx_core::ports::PrintStart> {
 
 // ----- files --------------------------------------------------------------
 
-/// Scope items 22, 23 and 25.
+/// The same bytes are one file. `paint_info` goes in before hashing, and what
+/// is not a G-code or a model is refused.
 #[tokio::test(start_paused = true)]
 async fn files_are_content_addressed_and_keep_the_newest_name() {
     let bench = Bench::new().await;
@@ -460,14 +460,14 @@ async fn a_model_is_sliced_uploaded_and_printed() {
     assert_eq!(statuses, [Slicing, Ready, Sending, Starting, Printing, Completed]);
 }
 
-/// Scope item 36: the printer already has the file.
+/// The printer already has the file.
 #[tokio::test(start_paused = true)]
 async fn a_file_on_the_printer_is_not_uploaded_again() {
     let bench = Bench::new().await;
     let job = bench.gcode_job().await;
     bench.core.send_job(Surface::Ui, job.id.clone()).await.unwrap();
     bench.status(&job, JobStatus::Sent).await;
-    assert_eq!(print_starts(&bench.link.sent()).len(), 0, "sending never prints (scope item 34)");
+    assert_eq!(print_starts(&bench.link.sent()).len(), 0, "sending never prints");
     let started = bench.core.print_job(Surface::Ui, job.id.clone(), confirmed(None)).await.unwrap();
     assert_eq!(started.status, JobStatus::Starting);
     assert_eq!(bench.link.uploads.lock().unwrap().len(), 1);
@@ -527,7 +527,7 @@ async fn discarding_stops_the_slice() {
     bench.until(|_| !work.exists()).await;
 }
 
-/// Scope items 57 and 58 (the core's part of the OrcaSlicer flow).
+/// OrcaSlicer uploads first and asks for the print in a second request.
 #[tokio::test(start_paused = true)]
 async fn an_orca_upload_waits_for_the_print_click() {
     let bench = Bench::new().await;
@@ -569,7 +569,7 @@ async fn an_offline_printer_refuses_commands_at_once() {
     assert_eq!(bench.link.sent(), []);
 }
 
-/// Scope item 18: the user's profile holds while the material family does.
+/// The user's profile holds while the material family does.
 #[tokio::test(start_paused = true)]
 async fn slots_take_a_material_and_a_profile() {
     let bench = Bench::new().await;

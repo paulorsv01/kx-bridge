@@ -35,9 +35,7 @@ use crate::ports::{
 };
 use crate::store::{FileRow, Store, StoreResult};
 use crate::update::{Checker, GITHUB_API};
-use crate::{
-    CoreConfig, CoreDeps, StartError, gcode, legacy, material, mesh, model, phase, picture, profiles, toolpath,
-};
+use crate::{CoreConfig, CoreDeps, StartError, gcode, material, mesh, model, phase, picture, profiles, toolpath};
 
 const TICK: Duration = Duration::from_secs(1);
 /// How long the camera may take to show that the printer sends video.
@@ -132,12 +130,7 @@ pub async fn start(config: CoreConfig, deps: CoreDeps) -> Result<Service, StartE
         }
         std::fs::create_dir_all(&path).map_err(|source| StartError::DataDir { path, source })?;
     }
-    let mut store = Store::open(&config.data_dir.join("kx-core.db"))?;
-    if let Some(legacy) = &config.legacy_data_dir
-        && let Err(error) = legacy::import(&mut store, legacy)
-    {
-        tracing::warn!(%error, "could not import the previous bridge's history");
-    }
+    let store = Store::open(&config.data_dir.join("kx-core.db"))?;
 
     // Subscribe first: whatever arrives from here on is not missed.
     let reports = deps.link.reports();

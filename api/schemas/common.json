@@ -13,13 +13,13 @@
     "ColorHex": {
       "type": "string",
       "pattern": "^#[0-9A-F]{6}$",
-      "description": "sRGB colour as #RRGGBB, upper case. Same format as /kx/filament/slots color_hex (api/fixtures/live-0.9.29/kx_filament_slots.json).",
+      "description": "sRGB colour as #RRGGBB, upper case.",
       "examples": ["#212721"]
     },
     "JobOrigin": {
       "type": "string",
       "enum": ["mcp", "ui", "orca", "printer"],
-      "description": "Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/rewrite/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client), and history imported from the upstream store, whose starter is unknown."
+      "description": "Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client)."
     },
     "JobStatus": {
       "type": "string",
@@ -39,7 +39,7 @@
         "lost",
         "discarded"
       ],
-      "description": "Job lifecycle status. See docs/rewrite/jobs.md for the allowed transitions. Terminal: slice_failed, completed, cancelled, failed, lost, discarded."
+      "description": "Job lifecycle status. See docs/jobs.md for the allowed transitions. Terminal: slice_failed, completed, cancelled, failed, lost, discarded."
     },
     "TerminalJobStatus": {
       "type": "string",
@@ -61,12 +61,12 @@
         "failed",
         "unknown"
       ],
-      "description": "Stable projection of the printer's raw MQTT state string. Mapping table in docs/rewrite/protocol.md section 7. unknown is used while the link is not online or before the first report."
+      "description": "Stable projection of the printer's raw MQTT state string. Mapping table in docs/protocol.md section 7. unknown is used while the link is not online or before the first report."
     },
     "LinkStatus": {
       "type": "string",
       "enum": ["online", "connecting", "offline"],
-      "description": "State of the single MQTT connection supervisor (docs/rewrite/protocol.md section 5)."
+      "description": "State of the single MQTT connection supervisor (docs/protocol.md section 5)."
     },
     "LinkReason": {
       "type": ["string", "null"],
@@ -97,7 +97,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "Stable bridge error code, e.g. slicer_failed, print_start_unconfirmed, printer_failed, printer_rejected, upload_failed, upload_interrupted, lost_track.",
+          "description": "Stable bridge error code: slicer_failed, slicer_timeout, model_invalid, print_start_unconfirmed, printer_failed, printer_rejected, printer_paused, upload_failed, upload_interrupted or lost_track.",
           "examples": ["printer_failed"]
         },
         "message": { "type": "string" },
@@ -108,7 +108,7 @@
         "help_url": {
           "type": ["string", "null"],
           "format": "uri",
-          "description": "https://wiki.anycubic.com/en/error-codes/<code>-code when printer_code is non-zero (same link the 1.0.0-rc2 UI builds, web/themes/default/app.js:1580-1583)."
+          "description": "https://wiki.anycubic.com/en/error-codes/<code>-code when printer_code is non-zero."
         }
       }
     }

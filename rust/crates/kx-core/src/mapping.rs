@@ -1,4 +1,4 @@
-//! Which slot prints which paint (docs/rewrite/jobs.md §4), and the
+//! Which slot prints which paint (docs/jobs.md §4), and the
 //! positional `ams_box_mapping` the printer takes (protocol.md §8.4).
 
 use std::collections::BTreeMap;
@@ -237,7 +237,7 @@ pub(crate) mod tests {
         (mapping.status, mapping.entries.remove(0))
     }
 
-    /// Scope item 33: the table of jobs.md §4 against the live slot colours.
+    /// The table of jobs.md §4, against the colours of four real spools.
     #[test]
     fn colours_resolve_as_the_contract_table_says() {
         for (color, distance, slot) in
@@ -292,8 +292,8 @@ pub(crate) mod tests {
         Paint { paint_index, material: Some(material.to_owned()), color: None, used, grams: None }
     }
 
-    /// Scope item 37a: the slot was chosen in Orca, so two similar spools are
-    /// no reason to refuse; an empty slot or another material is.
+    /// The slot was chosen in Orca, so two similar spools are no reason to
+    /// refuse; an empty slot or another material is.
     #[test]
     fn orca_uploads_map_by_position() {
         let mut slots = vec![slot(0, "PLA", "#75787B"), slot(1, "PLA", "#7A7D80")];
@@ -311,8 +311,8 @@ pub(crate) mod tests {
         assert_eq!(resolve_positional(&paints, &slots, None).status, SlotMappingStatus::Unsatisfiable);
     }
 
-    /// Scope item 37: printing T3 with slot 2 empty used to be refused by the
-    /// printer because the gap pointed at the empty tray.
+    /// Printing T3 with slot 2 empty: the printer refuses the print when the
+    /// gap points at the empty tray.
     #[test]
     fn gaps_point_at_a_loaded_slot_and_colours_are_live() {
         let mut slots = live();

@@ -24,7 +24,7 @@ use super::BoxFuture;
 
 /// The printer boundary. One instance per bridge; cheap to share (`Arc`).
 ///
-/// Contract references: docs/rewrite/protocol.md §4-§8, scope items 1-11.
+/// Contract: docs/protocol.md §4-§8.
 pub trait PrinterLink: Send + Sync + 'static {
     /// The supervisor's link state (protocol.md §5). The receiver wakes on
     /// every transition. kx-core derives `PrinterState.link` and the
@@ -32,8 +32,7 @@ pub trait PrinterLink: Send + Sync + 'static {
     fn link(&self) -> watch::Receiver<Link>;
 
     /// Every inbound message, decoded, in arrival order. Each MQTT message is
-    /// delivered once, also when it answers a poll (api/events.md §4: upstream
-    /// applies polled replies twice).
+    /// delivered once, also when it answers a poll (api/events.md §4).
     ///
     /// The channel holds at least 256 messages. On `RecvError::Lagged` the
     /// consumer logs and continues; the next poll tick restores the state.
@@ -42,7 +41,7 @@ pub trait PrinterLink: Send + Sync + 'static {
     /// Publishes `command` on its topic (protocol.md §8.3).
     ///
     /// - Offline: fails at once with [`LinkError::Offline`] and never waits
-    ///   for the backoff (scope item 11).
+    ///   for the backoff.
     /// - Commands without a reply to wait for return
     ///   [`CommandOutcome::Published`] right after the publish.
     /// - Commands with a timeout in §8.3 wait for it. A success reply with the
@@ -58,18 +57,18 @@ pub trait PrinterLink: Send + Sync + 'static {
     /// `printer.error command_rejected`.
     fn send(&self, command: Command) -> BoxFuture<'_, Result<CommandOutcome, LinkError>>;
 
-    /// Lists printer storage with `file/listLocal`, paging until a short page
-    /// (scope item 28). Concurrent callers each get their answer (item 6).
-    /// Times out after 8 s per page with [`LinkError::Timeout`].
+    /// Lists printer storage with `file/listLocal`, paging until a short page.
+    /// Concurrent callers each get their answer. Times out after 8 s per page
+    /// with [`LinkError::Timeout`].
     fn list_storage(&self) -> BoxFuture<'_, Result<Vec<StorageEntry>, LinkError>>;
 
     /// Deletes one file with `file/deleteBatch` and waits for the
     /// `file/report` (8 s).
     fn delete_from_storage(&self, printer_filename: String) -> BoxFuture<'_, Result<(), LinkError>>;
 
-    /// Uploads a G-code to printer storage over HTTP 18910 (protocol.md §8.5,
-    /// scope item 27): streamed from disk, never buffered, read timeout 180 s.
-    /// The upload URL comes from the latest `info/report`.
+    /// Uploads a G-code to printer storage over HTTP 18910 (protocol.md §8.5):
+    /// streamed from disk, never buffered, given up after 180 s without
+    /// progress. The upload URL comes from the latest `info/report`.
     fn upload(&self, request: UploadRequest) -> BoxFuture<'_, Result<(), UploadError>>;
 
     /// Turns the `print/query` poll on while a job is active, including while
@@ -158,8 +157,8 @@ pub enum FeedKind {
 pub struct PrintStart {
     pub printer_filename: String,
     pub file_size_bytes: u64,
-    /// Rule 7: `http://localhost:<port>/serve/<printer_filename>` until a
-    /// capture shows the printer fetches it.
+    /// Rule 7: `http://localhost:<port>/serve/<printer_filename>`, which
+    /// nothing serves. Whether the printer ever fetches it is unverified.
     pub url: String,
     /// Positional: entry N is tool TN (rule 3).
     pub ams_box_mapping: Vec<AmsBoxMapping>,
@@ -248,7 +247,7 @@ pub struct StorageEntry {
 pub struct UploadRequest {
     /// The stored file on disk; streamed as the `gcode` multipart field.
     pub path: PathBuf,
-    /// The `filename` multipart field (decision D3 naming is kx-core's).
+    /// The `filename` multipart field. kx-core chooses it (docs/design.md D3).
     pub printer_filename: String,
     pub size_bytes: u64,
 }
@@ -292,7 +291,7 @@ pub enum Report {
     /// `multiColorBox/report` with slot data. A `state: failed` report with a
     /// list `data` is never delivered here: kx-proto turns it into a
     /// [`Report::Rejection`] of the last `setInfo` (or logs it when none is
-    /// in flight, scope item 19).
+    /// in flight).
     MultiColorBox(MultiColorBoxReport),
     /// `light/report`.
     Light(LightReport),
@@ -323,7 +322,7 @@ pub struct InfoReport {
 /// `info/report data.project`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectReport {
-    /// Raw state, preferred over `data.state` (scope item 16).
+    /// Raw state, preferred over `data.state`.
     pub state: Option<String>,
     pub filename: Option<String>,
     /// Percent 0..100 on the wire.
@@ -341,7 +340,7 @@ pub struct ProjectReport {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PrintReport {
     /// Top-level `state`. `None` means an ACK-shaped report, which changes no
-    /// phase (scope item 14).
+    /// phase.
     pub state: Option<String>,
     /// Top-level `code` (200 success, 0 generic ACK, others failure).
     pub code: Option<i64>,
@@ -392,7 +391,7 @@ pub struct FeedStatus {
     pub feed_type: Option<i64>,
 }
 
-/// One slot as sent (`api/fixtures/live-0.9.29/api_state.json`).
+/// One slot as sent (protocol.md §8.2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SlotReport {
     pub index: i64,
@@ -400,7 +399,7 @@ pub struct SlotReport {
     pub material: Option<String>,
     /// `color` `[r, g, b]`.
     pub color: Option<[u8; 3]>,
-    /// 5 means loaded; other values are unverified.
+    /// 5 means loaded. 4 is read as empty; other values are unverified.
     pub status: Option<i64>,
     pub sku: Option<String>,
     pub consumables_percent: Option<i64>,

@@ -114,7 +114,6 @@ fn core_config(config: &Config) -> anyhow::Result<CoreConfig> {
     };
     Ok(CoreConfig {
         data_dir: config.data_dir.clone(),
-        legacy_data_dir: config.legacy_data_dir.clone(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         settings_source: if install_mode == InstallMode::Nix {
             SettingsSource::Nix

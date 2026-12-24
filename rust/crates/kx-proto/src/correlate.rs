@@ -2,11 +2,11 @@
 //!
 //! Two rules, kept apart on purpose:
 //! - **Success needs a msgid match.** A report without a msgid updates state
-//!   and never confirms a waiting request (scope item 5).
+//!   and never confirms a waiting request.
 //! - **A rejection may be attributed without a msgid**, but only when exactly
 //!   one request of that `type/action` is in flight. A refused
 //!   `multiColorBox/setInfo` has its own shape and goes to the last `setInfo`
-//!   sent within 10 s (scope item 19).
+//!   sent within 10 s.
 
 use kx_core::ports::{CommandRejection, RequestId};
 use tokio::sync::oneshot;
@@ -158,7 +158,7 @@ mod tests {
         Command::SetSlotInfo { box_id: -1, slot_index, material: "PLA".into(), color: ColorHex::from_rgb(1, 2, 3) }
     }
 
-    /// Scope item 5: a spontaneous report must not confirm a pending pause.
+    /// A spontaneous report must not confirm a pending pause.
     #[tokio::test]
     async fn a_report_without_msgid_never_confirms_a_request() {
         let mut c = Correlator::default();
@@ -174,8 +174,8 @@ mod tests {
         assert_eq!(rx.try_recv(), Ok(Ok(())));
     }
 
-    /// Scope item 5: with one candidate the failure is attributed, with two
-    /// it is attributed to neither.
+    /// With one candidate the failure is attributed, with two it is
+    /// attributed to neither.
     #[tokio::test]
     async fn a_failure_without_msgid_needs_exactly_one_candidate() {
         let refused = message("print/report", json!({"type": "print", "action": "pause", "code": 10112, "msg": "no"}));
@@ -193,8 +193,8 @@ mod tests {
         assert_eq!(c.on_message(&refused, now), None);
     }
 
-    /// Scope items 19 and 48a: each refused `setInfo` is its own rejection
-    /// with its slot, and a refusal with none in flight is nobody's.
+    /// Each refused `setInfo` is its own rejection with its slot, and a
+    /// refusal with none in flight is nobody's.
     #[tokio::test]
     async fn a_refused_set_info_goes_to_the_last_one_sent() {
         let refused = message(

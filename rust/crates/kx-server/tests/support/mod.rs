@@ -57,7 +57,6 @@ impl Bench {
         });
         let config = CoreConfig {
             data_dir: dir.path().join("data"),
-            legacy_data_dir: None,
             version: "2.0.0".into(),
             install_mode: InstallMode::Dev,
             settings_source: SettingsSource::ConfigFile,

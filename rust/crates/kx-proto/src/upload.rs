@@ -1,5 +1,5 @@
-//! G-code upload to printer storage over HTTP 18910 (protocol.md §8.5, scope
-//! item 27). The body is streamed from disk: files reach tens of megabytes.
+//! G-code upload to printer storage over HTTP 18910 (protocol.md §8.5). The
+//! body is streamed from disk: files reach tens of megabytes.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -16,8 +16,8 @@ string_enum! {
 
 impl FileKind {
     /// The kind for an upload name, or `None` for an unsupported extension
-    /// (`415 unsupported_file_type`, scope item 22). `.gcode.3mf` and
-    /// `.bgcode` are rejected in v1 (decision D7).
+    /// (`415 unsupported_file_type`). `.bgcode` and `.gcode.3mf`
+    /// (docs/design.md D7) are refused.
     pub fn from_filename(filename: &str) -> Option<Self> {
         let lower = filename.to_ascii_lowercase();
         if lower.ends_with(".gcode.3mf") {

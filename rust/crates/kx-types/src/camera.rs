@@ -26,7 +26,7 @@ string_enum! {
 }
 
 /// openapi `CameraStatus`. Never carries the printer's stream URL or token
-/// (README decision C9).
+/// (docs/design.md C9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraStatus {

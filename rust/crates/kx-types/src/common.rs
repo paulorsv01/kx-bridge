@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 string_enum! {
     /// `common.json#/$defs/JobOrigin`: who ordered the print. Derived from
-    /// the calling surface, never from a request body (docs/rewrite/jobs.md §3a).
+    /// the calling surface, never from a request body (docs/jobs.md §3a).
     pub enum JobOrigin {
         Mcp = "mcp",
         Ui = "ui",
@@ -14,7 +14,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// `common.json#/$defs/JobStatus`. Transitions: docs/rewrite/jobs.md §2.
+    /// `common.json#/$defs/JobStatus`. Transitions: docs/jobs.md §2.
     pub enum JobStatus {
         Slicing = "slicing",
         SliceFailed = "slice_failed",
@@ -52,7 +52,7 @@ impl JobStatus {
 
 string_enum! {
     /// `common.json#/$defs/PrinterPhase`: stable projection of the raw MQTT
-    /// state. Mapping table: docs/rewrite/protocol.md §7.
+    /// state. Mapping table: docs/protocol.md §7.
     pub enum PrinterPhase {
         Idle = "idle",
         Busy = "busy",
@@ -151,8 +151,7 @@ pub mod job_error_code {
 }
 
 /// `https://wiki.anycubic.com/en/error-codes/<code>-code` for a non-zero
-/// printer code, else `None` (common.json `JobError.help_url`; the 1.0.0-rc2 UI
-/// builds the same link, `web/themes/default/app.js:1580-1583`).
+/// printer code, else `None` (common.json `JobError.help_url`).
 pub fn anycubic_help_url(printer_code: i64) -> Option<String> {
     (printer_code != 0).then(|| format!("https://wiki.anycubic.com/en/error-codes/{printer_code}-code"))
 }

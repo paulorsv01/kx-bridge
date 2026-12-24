@@ -1,5 +1,5 @@
 //! Filament material names: normalization, polymer families and the combined
-//! RFID strings third-party tags carry (docs/rewrite/jobs.md §4).
+//! RFID strings third-party tags carry (docs/jobs.md §4).
 
 /// Families a normalized name can start with. Longer names come first so
 /// `PETG` is not read as `PET` and `PCTG` is not read as `PC`.
@@ -27,7 +27,7 @@ pub fn family(material: &str) -> String {
     FAMILIES.iter().find(|f| name.starts_with(**f)).map_or(name, |f| (*f).to_owned())
 }
 
-/// A combined tag such as `GEEETECH PLA Bas` (upstream issue 101).
+/// A combined tag such as `GEEETECH PLA Bas`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RfidMaterial {
     /// Spelled as in the profile library.
@@ -90,7 +90,7 @@ mod tests {
         assert_eq!(normalize("Silk PLA"), normalize("PLA-Silk"));
     }
 
-    /// Upstream issue 101: the vendor prefix hid the polymer.
+    /// The vendor prefix must not hide the polymer.
     #[test]
     fn rfid_tags_split_into_vendor_family_and_variant() {
         let vendors = ["Generic", "Geeetech"];

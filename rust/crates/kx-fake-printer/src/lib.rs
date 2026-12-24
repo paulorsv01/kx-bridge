@@ -1,6 +1,6 @@
 //! A fake Kobra X for tests, on loopback only.
 //!
-//! It speaks the printer's side of docs/rewrite/protocol.md: MQTT 3.1.1 behind
+//! It speaks the printer's side of docs/protocol.md: MQTT 3.1.1 behind
 //! mutual TLS with a self-signed certificate, and the HTTP API (`/info`,
 //! `/ctrl`, `/gcode_upload`). By default it reacts to commands like a printer;
 //! [`FakePrinter::set_reactive`] turns that off so a test can script replies.
@@ -291,7 +291,7 @@ impl FakePrinter {
     }
 }
 
-/// The four slots of the live printer (`api/fixtures/live-0.9.29/api_state.json`).
+/// Four slots with the fields and colours a real Kobra X reported.
 fn live_slots() -> Vec<Value> {
     [[117, 120, 123], [255, 127, 50], [158, 166, 180], [33, 39, 33]]
         .iter()

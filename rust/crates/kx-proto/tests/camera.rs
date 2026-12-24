@@ -61,7 +61,7 @@ fn is_running(pid: &str) -> bool {
     !output.stdout.is_empty()
 }
 
-/// Scope items 62 and 70: any mix of consumers shares one ffmpeg with one input.
+/// Any mix of consumers shares one ffmpeg with one input.
 #[tokio::test]
 async fn all_consumers_share_one_printer_connection() {
     let ffmpeg = FakeFfmpeg::new(STEADY);
@@ -79,8 +79,7 @@ async fn all_consumers_share_one_printer_connection() {
     assert_eq!(camera.status().pipeline, PipelineState::Running);
 }
 
-/// Scope item 61: empty and repeated URLs change nothing; a new one restarts
-/// ffmpeg with it.
+/// Empty and repeated URLs change nothing; a new one restarts ffmpeg with it.
 #[tokio::test]
 async fn only_a_new_url_restarts_the_pipeline() {
     let ffmpeg = FakeFfmpeg::new(STEADY);
@@ -97,8 +96,8 @@ async fn only_a_new_url_restarts_the_pipeline() {
     assert!(runs[1].contains("/live/rotated"));
 }
 
-/// Scope items 63 and 64: a failure backs off, a reset retries at once, and
-/// no child is left behind. The public error never shows the token (C9).
+/// A failure backs off, a reset retries at once, and no child is left behind.
+/// The public error never shows the token (docs/design.md C9).
 #[tokio::test]
 async fn reset_cuts_the_backoff_and_children_are_reaped() {
     let ffmpeg = FakeFfmpeg::new("echo \"$* failed\" >&2; exit 1");
@@ -118,8 +117,8 @@ async fn reset_cuts_the_backoff_and_children_are_reaped() {
     }
 }
 
-/// Scope items 65 and 68: silence is an error within the timeout, and an old
-/// frame is never served as a fresh one.
+/// Silence is an error within the timeout, and an old frame is never served
+/// as a fresh one.
 #[tokio::test]
 async fn silence_and_stale_frames_are_errors() {
     let ffmpeg = FakeFfmpeg::new("frame full >&0; exec sleep 60");
@@ -134,7 +133,7 @@ async fn silence_and_stale_frames_are_errors() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-/// Scope item 66: a subscriber that never reads does not stop the others.
+/// A subscriber that never reads does not stop the others.
 #[tokio::test]
 async fn a_stuck_subscriber_does_not_block_the_producer() {
     let ffmpeg = FakeFfmpeg::new(STEADY);
@@ -146,7 +145,7 @@ async fn a_stuck_subscriber_does_not_block_the_producer() {
     timeout(Duration::from_secs(10), frames.wait_for(|n| *n >= target)).await.expect("frames keep coming").unwrap();
 }
 
-/// Scope item 69: ffmpeg stops once nobody watches, and starts again on demand.
+/// ffmpeg stops once nobody watches, and starts again on demand.
 #[tokio::test]
 async fn ffmpeg_stops_after_the_last_consumer() {
     let ffmpeg = FakeFfmpeg::new(STEADY);

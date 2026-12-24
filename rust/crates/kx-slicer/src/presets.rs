@@ -105,7 +105,7 @@ pub fn changed(preset: &Preset, changes: &Settings) -> Preset {
     preset
 }
 
-/// `data/settings.json`, which `data/extract-settings.py` writes.
+/// `data/settings.json`, which `examples/extract_settings.rs` writes.
 #[derive(Deserialize)]
 struct Extracted {
     process: Vec<SettingsPage>,
@@ -343,7 +343,7 @@ pub(crate) mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../presets")
     }
 
-    /// Scope items 30 and 31, on the presets the bridge ships.
+    /// The presets the bridge ships, their order and the default one.
     #[test]
     fn the_shipped_presets_load() {
         let presets = Presets::load(&dir()).unwrap();

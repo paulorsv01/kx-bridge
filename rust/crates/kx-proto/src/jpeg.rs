@@ -1,4 +1,4 @@
-//! Splits a byte stream of concatenated JPEGs into frames (scope item 67).
+//! Splits a byte stream of concatenated JPEGs into frames.
 
 use bytes::{Bytes, BytesMut};
 
@@ -71,7 +71,7 @@ mod tests {
         out
     }
 
-    /// Scope item 67: split markers, garbage and several frames per read.
+    /// Split markers, garbage and several frames per read.
     #[test]
     fn frames_survive_any_read_boundary() {
         let a = vec![0xFF, 0xD8, 1, 2, 0xFF, 0x00, 3, 0xFF, 0xD9];

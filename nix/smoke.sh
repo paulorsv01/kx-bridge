@@ -22,20 +22,29 @@ expect 404 -H "$as_mcp" "$mcp/api/v2/system"
 curl -sf -H "$as_mcp" "$mcp/api/v2/printer" | jq -e '.link.status != "online"' >/dev/null
 
 # A 10 mm cube, as text STL.
-python='
-v = [(x, y, z) for x in (0, 10) for y in (0, 10) for z in (0, 10)]
-quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-print("solid cube")
-for a, b, c, d in quads:
-    for corners in ((a, b, c), (a, c, d)):
-        print("facet normal 0 0 0\nouter loop")
-        for i in corners:
-            print("vertex %d %d %d" % v[i])
-        print("endloop\nendfacet")
-print("endsolid cube")'
+facet() {
+  echo "facet normal 0 0 0
+outer loop"
+  for i in "$@"; do echo "vertex $((i / 4 * 10)) $((i / 2 % 2 * 10)) $((i % 2 * 10))"; done
+  echo "endloop
+endfacet"
+}
+cube() {
+  echo "solid cube"
+  while read -r a b c d; do
+    facet "$a" "$b" "$c"
+    facet "$a" "$c" "$d"
+  done <<< "0 1 3 2
+4 6 7 5
+0 4 5 1
+2 3 7 6
+0 2 6 4
+1 5 7 3"
+  echo "endsolid cube"
+}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-python3 -c "$python" > "$work/cube.stl"
+cube > "$work/cube.stl"
 file=$(curl -sf -H "$as_ui" -F "file=@$work/cube.stl" "$ui/api/v2/files" | jq -r .id)
 job=$(curl -sf -H "$as_ui" --json "{\"file_id\": \"$file\", \"materials\": [{\"material\": \"PLA\"}]}" "$ui/api/v2/jobs" | jq -r .id)
 for _ in $(seq 120); do

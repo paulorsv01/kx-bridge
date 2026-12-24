@@ -1,5 +1,5 @@
-//! Printer connection settings. They come from the deployment (Nix) and are
-//! read-only at runtime (README decision C10).
+//! Printer connection settings. They come from the configuration file and are
+//! read-only at runtime (docs/design.md C10).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -18,16 +18,16 @@ pub struct ProtoConfig {
     /// Device id for the topics. `None`: fetched with the credentials.
     pub device_id: Option<String>,
     /// MQTT credentials. `None`: derived from `/info` + `/ctrl` at startup
-    /// and again once after CONNACK code 5 (protocol.md §3, scope items 9-10).
+    /// and again once after CONNACK code 4 or 5 (protocol.md §3).
     pub credentials: Option<MqttCredentials>,
-    /// Anycubic Slicer client certificate (PEM), from a Nix secret path.
-    /// Never embedded in the binary or committed (decision D2).
+    /// Anycubic Slicer client certificate (PEM). It belongs to Anycubic, so
+    /// it is never embedded in the binary or committed.
     pub client_cert_path: PathBuf,
     /// Its private key (PEM).
     pub client_key_path: PathBuf,
     /// How the self-signed printer certificate is trusted.
     pub server_cert_pin: ServerCertPin,
-    /// Poll tick, 3 s (protocol.md §8.1). Not user-editable in v1.
+    /// Poll tick, 3 s (protocol.md §8.1). Not a user setting.
     pub poll_interval: Duration,
 }
 
@@ -44,7 +44,7 @@ impl std::fmt::Debug for MqttCredentials {
     }
 }
 
-/// Server certificate trust (decision D2). The printer presents a
+/// Server certificate trust (docs/design.md D2). The printer presents a
 /// self-signed `O=AnyCubic` certificate; there is no CA to verify against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerCertPin {
@@ -58,10 +58,10 @@ pub enum ServerCertPin {
 /// Settings of [`crate::FfmpegCamera`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraConfig {
-    /// The pinned ffmpeg binary (from Nix).
+    /// The ffmpeg binary.
     pub ffmpeg_path: PathBuf,
-    /// Stop ffmpeg this long after the last consumer, 60 s (scope item 69).
+    /// Stop ffmpeg this long after the last consumer, 60 s.
     pub idle_stop: Duration,
-    /// Wait for the first frame, 5 s (scope item 65).
+    /// Wait for the first frame, 5 s.
     pub first_frame_timeout: Duration,
 }

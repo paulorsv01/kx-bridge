@@ -21,9 +21,10 @@ pub struct Health {
 }
 
 string_enum! {
-    /// openapi `InstallMode`, fixed at build time (docs/rewrite/update.md §2).
+    /// openapi `InstallMode`, fixed at build time (docs/update.md §2).
     pub enum InstallMode {
-        /// Nix store; updated only by the server-config pipeline.
+        /// Nix store; updated only through the server-config repository
+        /// (docs/update.md §3).
         Nix = "nix",
         /// Release binary outside Nix (update by hand).
         Standalone = "standalone",
@@ -40,7 +41,7 @@ string_enum! {
     }
 }
 
-/// openapi `SystemInfo`. Never returns credentials (README decision C9).
+/// openapi `SystemInfo`. Never returns credentials (docs/design.md C9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SystemInfo {
@@ -79,7 +80,7 @@ pub struct SlicerInfo {
     pub available: bool,
 }
 
-/// openapi `UpdateStatus` (docs/rewrite/update.md).
+/// openapi `UpdateStatus` (docs/update.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateStatus {
@@ -127,7 +128,8 @@ pub struct UpdateCheckError {
 string_enum! {
     /// `UpdateStatus.apply.mode`.
     pub enum ApplyMode {
-        /// install_mode nix: lands through a signed server-config commit.
+        /// install_mode nix: lands through a signed commit in the server-config
+        /// repository.
         Pipeline = "pipeline",
         /// install_mode standalone: download the release asset.
         Manual = "manual",
@@ -158,16 +160,17 @@ pub struct UpdateApply {
 }
 
 string_enum! {
-    /// `Preferences.printer_filename_style` (decision D3).
+    /// `Preferences.printer_filename_style` (docs/design.md D3).
     pub enum PrinterFilenameStyle {
         /// `<stem>-<sha256[0:8]>.gcode` on printer storage (no collisions).
         HashSuffix = "hash_suffix",
-        /// Keep the upload name (collides like upstream).
+        /// Keep the upload name; different files with one name then collide.
         Original = "original",
     }
 }
 
-/// openapi `Preferences`, stored in SQLite and applied live (decision C10).
+/// openapi `Preferences`, stored in SQLite and applied live
+/// (docs/design.md C10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {

@@ -42,7 +42,7 @@
     },
     "process_preset": {
       "type": ["string", "null"],
-      "description": "Process preset used to slice, e.g. \"Balanced Fast 0.20 @Kobra X\". null for jobs created from G-code or observed jobs."
+      "description": "Process preset used to slice, e.g. \"Balanced Fast 0.20 @Kobra X\". For G-code, the preset its header names. null when that is absent, and for observed jobs."
     },
     "progress": {
       "type": ["number", "null"],
@@ -57,7 +57,7 @@
     },
     "started_at": {
       "oneOf": [{ "$ref": "common.json#/$defs/Timestamp" }, { "type": "null" }],
-      "description": "When the printer confirmed the start (entered preparing or printing)."
+      "description": "When the printer first showed evidence of the start (api/events.md section 6)."
     },
     "ended_at": {
       "oneOf": [{ "$ref": "common.json#/$defs/Timestamp" }, { "type": "null" }],

@@ -52,7 +52,7 @@ fn paint(paint_index: u32, color: &str) -> Paint {
 }
 
 impl Bench {
-    /// Online, idle, with the four live spools.
+    /// Online and idle, with PLA in all four slots.
     fn new() -> Self {
         let now = Timestamp::parse("2026-12-23T18:00:00Z").unwrap();
         let store = Store::open_in_memory().unwrap();
@@ -182,7 +182,7 @@ impl Bench {
     }
 
     /// Every event since the beginning, checked against the contract's
-    /// schema (scope item 51).
+    /// schema.
     fn log(&self) -> Vec<String> {
         let page = self.page(&EventsQuery { start: EventsStart::Oldest, limit: 1000, ..EventsQuery::default() });
         page.events
@@ -230,7 +230,7 @@ fn grey_job(bench: &mut Bench, seed: u8) -> Job {
     bench.create(Surface::Ui, &gcode_file(seed, "x.gcode", vec![paint(0, "#75787B")]))
 }
 
-/// Scope item 35, one case each.
+/// The refusals of jobs.md §3, one case each.
 #[test]
 fn a_print_needs_a_confirmation_from_its_own_surface() {
     let mut bench = Bench::new();
@@ -298,7 +298,7 @@ fn the_slice_the_user_reviewed_must_be_the_current_one() {
     request.materials = Some(vec![grey]);
     let (job, task) = bench.domain.create_job(Surface::Mcp, &request, &catalog(), &settings(), bench.now).unwrap();
     let task = task.unwrap();
-    // Scope item 31: the default preset; and the filament the mapping chose.
+    // The default preset, and the filament the mapping chose.
     assert_eq!(task.process_preset, "Balanced Fast 0.20 @Kobra X");
     assert_eq!((task.filaments[0].preset.as_str(), task.warnings.len()), ("Anycubic PLA KX", 0));
     assert_eq!((job.status, job.name.as_str()), (JobStatus::Slicing, "cube"));
@@ -346,7 +346,7 @@ fn an_open_mapping_needs_a_slot_and_a_changed_slot_is_refused() {
     assert_eq!(start.url, "http://localhost:7125/serve/x-01010101.gcode");
 }
 
-/// Scope items 38, 39, 44a and 51: a whole print ordered through the MCP.
+/// A whole print, created in the UI and ordered through the MCP.
 #[test]
 fn a_print_follows_the_printer_and_carries_the_origin_of_who_ordered_it() {
     let mut bench = Bench::new();
@@ -375,7 +375,7 @@ fn a_print_follows_the_printer_and_carries_the_origin_of_who_ordered_it() {
     assert_eq!(bench.jobs().len(), 1);
 }
 
-/// Scope item 48: every report arrives twice (poll and push).
+/// The same state arrives again and again, by poll and by push.
 #[test]
 fn repeated_reports_write_no_events() {
     let mut bench = Bench::new();
@@ -392,7 +392,7 @@ fn repeated_reports_write_no_events() {
     assert_eq!(bench.log()[before..], ["mcp paused", "print_paused_by_printer raised"]);
 }
 
-/// Scope item 38: no evidence within 90 s.
+/// No evidence within 90 s.
 #[test]
 fn a_start_nobody_confirms_fails_and_the_late_print_is_linked() {
     let mut bench = Bench::new();
@@ -409,7 +409,7 @@ fn a_start_nobody_confirms_fails_and_the_late_print_is_linked() {
     assert_eq!((late.origin, late.related_job_id.as_ref()), (JobOrigin::Printer, Some(&job.id)));
 }
 
-/// Scope item 38a: the previous print of the same file keeps being reported.
+/// The previous print of the same file keeps being reported.
 #[test]
 fn a_reprint_is_not_closed_by_the_print_before_it() {
     let mut bench = Bench::new();
@@ -444,7 +444,8 @@ fn an_old_task_id_seen_late_is_not_evidence() {
     assert_eq!(bench.status(&job.id), JobStatus::Starting);
 }
 
-/// Scope item 38b.
+/// The first evidence may already be a pause or the end. The job keeps its
+/// origin, and no second job appears.
 #[test]
 fn a_start_can_be_seen_first_as_paused_or_cancelled() {
     for (state, status) in
@@ -477,7 +478,7 @@ fn the_print_start_telemetry_confirms_a_start() {
     assert_eq!(bench.status(&job.id), JobStatus::Preparing);
 }
 
-/// Scope item 40.
+/// A print from the touchscreen is observed with origin `printer`.
 #[test]
 fn a_print_started_elsewhere_gets_a_job() {
     let mut bench = Bench::new();
@@ -491,7 +492,7 @@ fn a_print_started_elsewhere_gets_a_job() {
     assert_eq!(bench.jobs().len(), 1, "a lagging report does not start it again");
 }
 
-/// Scope item 41: a lingering `failed` neither blocks nor closes the next print.
+/// A lingering `failed` neither blocks nor closes the next print.
 #[test]
 fn a_failed_print_does_not_block_the_next() {
     let mut bench = Bench::new();
@@ -531,7 +532,7 @@ impl Bench {
     }
 }
 
-/// Scope item 42: jobs.md §6, row by row.
+/// jobs.md §6, row by row.
 #[test]
 fn a_restart_reconciles_the_running_job() {
     for (state, same_file, expected) in [
@@ -589,8 +590,8 @@ fn a_printer_that_stays_idle_releases_the_job() {
     assert_eq!(bench.status(&job), JobStatus::Lost);
 }
 
-/// Scope item 36a: the 90 s begin at the publish, and a failed upload spends
-/// the confirmation.
+/// The 90 s begin at the publish, and a failed upload spends the
+/// confirmation.
 #[test]
 fn a_print_that_uploads_first_starts_after_the_upload() {
     let mut bench = Bench::new();
@@ -650,7 +651,7 @@ fn rejection(request: &str, command: &'static str) -> CommandRejection {
     }
 }
 
-/// Scope item 48a.
+/// Two refusals of one command are two errors; the same one again is not.
 #[test]
 fn every_refused_request_is_its_own_error() {
     let mut bench = Bench::new();
@@ -684,7 +685,7 @@ fn a_refused_start_fails_the_job_in_either_order() {
     }
 }
 
-/// Scope item 49, and the pause banner after a restart.
+/// The pause survives a restart, and resuming clears it.
 #[test]
 fn a_printer_pause_is_an_error_until_it_resumes() {
     let mut bench = Bench::new();
@@ -710,8 +711,7 @@ fn a_printer_pause_is_an_error_until_it_resumes() {
     );
 }
 
-/// Scope item 50: a blip is nothing, a loss is one raised and one cleared,
-/// and the job waits.
+/// A blip is nothing, a loss is one raised and one cleared, and the job waits.
 #[test]
 fn a_lost_link_is_debounced() {
     let mut bench = Bench::new();
@@ -744,7 +744,7 @@ fn refused_credentials_are_one_error() {
     assert_eq!(bench.log(), ["credentials_rejected raised", "credentials_rejected cleared"]);
 }
 
-/// Scope item 43.
+/// After a cancelled or failed print the file stays.
 #[test]
 fn the_printer_copy_is_deleted_only_after_a_clean_end() {
     for (state, deletes) in [("finished", true), ("stoped", false), ("failed", false)] {
@@ -758,7 +758,7 @@ fn the_printer_copy_is_deleted_only_after_a_clean_end() {
     }
 }
 
-/// Scope item 37a and the Orca checks of jobs.md §3.
+/// The Orca checks of jobs.md §3, by either name of the file.
 #[test]
 fn an_orca_click_prints_by_position() {
     let mut bench = Bench::new();

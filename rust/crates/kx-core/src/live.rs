@@ -1,5 +1,5 @@
 //! The printer state owner: folds reports into one state and projects the
-//! `PrinterState` snapshot from it (docs/rewrite/protocol.md §7-§8.2).
+//! `PrinterState` snapshot from it (docs/protocol.md §7-§8.2).
 //!
 //! Nothing here is written optimistically. What a command asked for stays in
 //! `light_requested`, apart from what the printer reported.
@@ -17,10 +17,11 @@ use crate::ports::{
 };
 use crate::profiles::Library;
 
-/// Raw slot status 5 is the only value anybody has decoded.
+/// Raw slot statuses. 5 was seen on loaded slots. Any value but these two
+/// reads as `unknown`.
 const SLOT_LOADED: i64 = 5;
 const SLOT_EMPTY: i64 = 4;
-/// The toolhead unit's box id. The live Kobra X reports its four slots there.
+/// The toolhead unit's box id. The Kobra X reports its four slots there.
 const TOOLHEAD_BOX: i64 = -1;
 const FEED_LOADED: i64 = 10;
 const FEED_UNLOADED: i64 = 11;
@@ -138,7 +139,7 @@ impl Live {
         self.speed_raw = report.print_speed_mode.or(self.speed_raw);
 
         // The device flag (`busy`/`free`) would hide `paused`, so it only
-        // counts when the project says nothing (scope item 16).
+        // counts when the project says nothing.
         let project = report.project.clone().unwrap_or_default();
         let (raw, from_project) = match (&project.state, &report.device_state) {
             (Some(state), _) => (state, true),
@@ -160,7 +161,7 @@ impl Live {
         Some(self.observe(phase, raw, filename, task_id(project.task_id), measures, (None, None), at))
     }
 
-    /// `None` for an ACK-shaped report: no state, no change (scope item 14).
+    /// `None` for an ACK-shaped report: no state, no change.
     pub fn print(&mut self, report: &PrintReport, at: Timestamp) -> Option<Sighting> {
         self.updated_at = at;
         self.speed_raw = report.print_speed_mode.or(self.speed_raw);
@@ -206,7 +207,7 @@ impl Live {
         let changes_file = filename.is_some() && filename != self.filename;
         let is_new_print = !phase::is_printing(self.phase) || changes_task || changes_file;
         if !phase::is_printing(phase) {
-            // A finished print's leftovers do not come back (scope item 17).
+            // A finished print's leftovers do not come back.
             self.progress = None;
         } else {
             if is_new_print && self.progress.is_some() && (changes_task || changes_file) {
@@ -241,7 +242,7 @@ impl Live {
         progress.remaining_s = seconds(measures.remain_time_min).or(progress.remaining_s);
         progress.total_layers = count(measures.total_layers).filter(|n| *n > 0).or(progress.total_layers);
         // Preparation steps report their own progress, which would make the
-        // print's jump back and forth (upstream issue 102).
+        // print's jump back and forth.
         if phase != PrinterPhase::Preparing {
             if let Some(percent) = measures.percent.filter(|p| p.is_finite()) {
                 progress.fraction = (percent / 100.0).clamp(0.0, 1.0);
@@ -326,8 +327,8 @@ impl Live {
         done
     }
 
-    /// The unit that feeds the toolhead. ACE units are out of scope for v1;
-    /// a direct one takes its place when there is no toolhead unit.
+    /// The unit that feeds the toolhead. ACE units beside it are ignored;
+    /// without a toolhead unit, the one with the lowest id takes its place.
     fn unit(&self) -> Option<&BoxReport> {
         self.boxes.iter().find(|b| b.id == TOOLHEAD_BOX).or_else(|| self.boxes.iter().min_by_key(|b| b.id))
     }
@@ -485,7 +486,6 @@ fn keep(field: &mut Option<String>, reported: &Option<String>) {
 fn percent(value: i64) -> u8 {
     value.clamp(0, 100) as u8
 }
-
 /// The firmware fills the field with these when no task runs.
 fn task_id(raw: Option<String>) -> Option<String> {
     raw.filter(|id| !matches!(id.as_str(), "" | "0" | "-1"))
@@ -538,7 +538,7 @@ mod tests {
         }
     }
 
-    /// Scope items 13 and 14.
+    /// Neither a raw state nobody knows nor a bare ACK moves the phase.
     #[test]
     fn unknown_states_and_acks_change_no_phase() {
         let mut live = online();
@@ -548,7 +548,8 @@ mod tests {
         assert_eq!(live.phase(), PrinterPhase::Printing);
     }
 
-    /// Scope item 15.
+    /// Minutes become seconds and percent a fraction; a preparation step's
+    /// own progress is not the print's.
     #[test]
     fn units_convert_and_progress_freezes_while_preparing() {
         let mut live = online();
@@ -561,7 +562,8 @@ mod tests {
         assert_eq!(state.printer.preparation_step.as_deref(), Some("nozzle_heating"));
     }
 
-    /// Scope items 16 and 17.
+    /// The project's state wins over the device flag, and the reports that
+    /// still name a finished print bring no progress back.
     #[test]
     fn the_project_state_wins_and_a_finished_print_leaves_no_progress() {
         let mut live = online();
@@ -604,7 +606,7 @@ mod tests {
         assert_eq!(snapshot(&live).printer.phase, PrinterPhase::Unknown);
     }
 
-    /// Scope item 20: a command is a request until the printer reports.
+    /// A command is a request until the printer reports.
     #[test]
     fn a_light_command_does_not_change_the_light() {
         let mut live = online();
@@ -641,7 +643,7 @@ mod tests {
         }
     }
 
-    /// Scope item 18, with the live printer's shape.
+    /// Four slots under box id -1, as the Kobra X reports them.
     #[test]
     fn slots_project_from_the_toolhead_unit() {
         let mut live = online();

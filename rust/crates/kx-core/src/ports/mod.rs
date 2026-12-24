@@ -1,7 +1,8 @@
 //! Boundary traits between kx-core and the crates it runs against.
 //!
 //! kx-proto implements [`PrinterLink`] and [`Camera`]; kx-slicer implements
-//! [`Slicer`]; tests implement [`Clock`].
+//! [`Slicer`]. [`Clock`] has its implementations here: [`SystemClock`], and
+//! [`ManualClock`] for tests.
 //!
 //! The traits use [`BoxFuture`] instead of `async fn` so they stay usable as
 //! `Arc<dyn Trait>`. Implementations write `Box::pin(async move { ... })`.

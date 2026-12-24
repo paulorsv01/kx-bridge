@@ -32,7 +32,7 @@ pub type CoreHandle = Arc<dyn CoreApi>;
 pub type CoreResult<T> = Result<T, CoreError>;
 
 /// Which surface made a call. The listener decides it, never a request body
-/// (docs/rewrite/jobs.md §3a). It sets `Job.origin`, which confirmation
+/// (docs/jobs.md §3a). It sets `Job.origin`, which confirmation
 /// channels a print accepts, and which checks a start runs (jobs.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
@@ -275,11 +275,11 @@ pub trait CoreApi: Send + Sync + 'static {
     /// `getJobPreview`: PNG bytes.
     fn job_preview(&self, job_id: JobId) -> BoxFuture<'_, CoreResult<Bytes>>;
 
-    /// `sendJob`: upload only, never `print/start` (scope item 34).
+    /// `sendJob`: upload only, never `print/start`.
     fn send_job(&self, surface: Surface, job_id: JobId) -> BoxFuture<'_, CoreResult<Job>>;
 
     /// `printJob`: the single start function, with the checks of jobs.md §3
-    /// for `surface` (scope items 35-36a). Only `Ui` and `Mcp` call it.
+    /// for `surface`. Only `Ui` and `Mcp` call it.
     fn print_job(&self, surface: Surface, job_id: JobId, request: PrintRequest) -> BoxFuture<'_, CoreResult<Job>>;
 
     /// `pauseJob` (also Moonraker `PAUSE`/`M25` on the active job).
@@ -316,12 +316,14 @@ pub trait CoreApi: Send + Sync + 'static {
 
     /// `POST /server/files/upload`: store, upload to printer storage, wrap in
     /// a `sent` job with origin `orca`. Never starts a print, whatever Orca's
-    /// `print` field says (moonraker-compat §2.5, decision C5). `.gcode` only
-    /// (`.gcode.3mf` is `unsupported_file_type`, decision D7).
+    /// `print` field says (moonraker-compat §2.5, docs/design.md C5).
+    /// `.gcode` only (`.gcode.3mf` is `unsupported_file_type`,
+    /// docs/design.md D7).
     fn orca_upload(&self, upload: StagedUpload) -> BoxFuture<'_, CoreResult<OrcaUpload>>;
 
     /// `POST /printer/print/start {"filename"}`: resolve that file's job (not
     /// the last upload) and run the single start function with the Orca
-    /// checks; the click is the confirmation (`orca_click`, decision D6).
+    /// checks; the click is the confirmation (`orca_click`,
+    /// docs/design.md D6).
     fn orca_print_start(&self, printer_filename: String) -> BoxFuture<'_, CoreResult<Job>>;
 }

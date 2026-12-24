@@ -1,5 +1,5 @@
 //! MQTT credentials from the printer's HTTP API on port 18910
-//! (protocol.md §3, scope item 10).
+//! (protocol.md §3).
 //!
 //! 1. `GET /info` returns a `token`.
 //! 2. `POST /ctrl?ts=..&nonce=..&sign=..&did=random` with
@@ -8,10 +8,8 @@
 //! 3. `info` is AES-CBC with PKCS7 padding; the key is the UTF-8 bytes of
 //!    `token[16:32]` and the IV the UTF-8 bytes of `data.token`.
 //!
-//! The key is 16 bytes, so the cipher is AES-**128**-CBC, whatever the
-//! upstream comments say: pycryptodome picks the AES variant from the key
-//! length (`credentials.py:37-40`). [`decrypt_info`] does the same, so a
-//! firmware that hands out a longer token keeps working.
+//! The key is 16 bytes, so the cipher is AES-**128**-CBC. The rest of a token
+//! longer than 32 characters is ignored.
 
 use std::time::Duration;
 
@@ -22,7 +20,7 @@ use md5::{Digest, Md5};
 use rand::RngExt as _;
 use serde::Deserialize;
 
-/// Per-request timeout, 10 s (`credentials.py:53`).
+/// Per-request timeout, 10 s.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What `/ctrl` decrypts to. Never logged: `Debug` hides the secrets.
@@ -58,7 +56,7 @@ pub enum CredentialsError {
     Decrypt(String),
 }
 
-/// `sign = md5_hex(md5_hex(token[0:16]) + ts + nonce)` (`credentials.py:32-34`).
+/// `sign = md5_hex(md5_hex(token[0:16]) + ts + nonce)`.
 pub fn signature(token: &str, ts_millis: i64, nonce: &str) -> String {
     let first = hex::encode(Md5::digest(prefix(token, 16).as_bytes()));
     hex::encode(Md5::digest(format!("{first}{ts_millis}{nonce}").as_bytes()))
@@ -195,19 +193,19 @@ mod tests {
     /// `/ctrl` plaintext with made-up values.
     const INFO_B64: &str = "LAHmclmSjOIXRLPOjHextEGS2sBk4Oagi2+B2w3aBmrJl/a5fFkhhQmmiE51QPAzbylEQLLuLiY/SKGljk4dmHFkZFuvRcG8t1iVWLN+v5HWKTwFpkYSRLpe+ZHNgiCl95rioYTAW5O4BSHuUGWA1iOKN6V0iH77/5j8hllFm/kiHUgbI6/y4SBykRLdvPkFJ8C6ERpCeuJpiru8LJRYJvpHiXICxg8ORzM3b+HLKYMSk8sXVVI7O6EjwlPXpNaxt+4EUPqaSYdx1Iwevl1FRi0CZc2XNZ+kdXStjgyhr2Q=";
 
-    /// Scope item 10. Known answer computed with Python's hashlib:
+    /// Known answer computed with Python's hashlib:
     /// `md5(md5(b"0123456789abcdef").hexdigest() + "1734900000000AbC123")`.
     /// Catches a changed concatenation order, the wrong token slice or a
     /// raw/hex digest mix-up.
     #[test]
-    fn signature_matches_the_upstream_algorithm() {
+    fn signature_matches_a_known_request() {
         assert_eq!(signature(TOKEN, 1_734_900_000_000, "AbC123"), "b7944cdcbac286d49817efac5656a355");
     }
 
-    /// Scope item 10. Known answer produced by OpenSSL AES-128-CBC with the
-    /// key `token[16:32]` and the IV `data.token`. Catches the wrong key
-    /// slice, swapped key and IV, or a hard-coded AES-256 that rejects the
-    /// 16-byte key.
+    /// Known answer produced by OpenSSL AES-128-CBC with the key
+    /// `token[16:32]` and the IV `data.token`. Catches the wrong key slice,
+    /// swapped key and IV, or a hard-coded AES-256 that rejects the 16-byte
+    /// key.
     #[test]
     fn decrypts_the_ctrl_info_with_key_token_16_32_and_iv_data_token() {
         let creds = decrypt_info(INFO_B64, TOKEN, IV).expect("decrypts");

@@ -1,30 +1,15 @@
-.env
-__pycache__/
-*.pyc
-build/
-dist/
-*.spec
-releases/
-
-!kx-bridge.spec
-
-# Laufzeit-Daten und Drucker-Credentials — nie committen
-config/config.ini
-config/*.ini
-!config/config.ini.example
-data/
-
-!data/orca_filaments.json
-!rust/crates/kx-core/data/
-!rust/crates/kx-slicer/data/
-.runner-token
-
-# Dev-only Dateien — nicht ins öffentliche Repo
-CLAUDE.md
-release.sh
-release_lib.sh
-docker-publish-testing.sh
-local-stack/
-AGENT_TOOLS.md
-agents.md
+.DS_Store
 .claude/
+
+# Builds
+/result
+/rust/target/
+/ui/dist/
+/ui/node_modules/
+
+# Local configuration and secrets
+/kx-bridge.toml
+.env
+*.crt
+*.key
+*.pem

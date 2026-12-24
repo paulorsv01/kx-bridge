@@ -1,5 +1,5 @@
 //! Jobs (`/api/v2/jobs`): the job row, slicing result, slot mapping and the
-//! request bodies of the job operations. Lifecycle: docs/rewrite/jobs.md.
+//! request bodies of the job operations. Lifecycle: docs/jobs.md.
 
 use serde::{Deserialize, Serialize};
 
@@ -48,7 +48,8 @@ string_enum! {
         UiDialog = "ui_dialog",
         McpElicitation = "mcp_elicitation",
         McpReview = "mcp_review",
-        /// An OrcaSlicer Print click (decision D6). Never accepted in a request body.
+        /// An OrcaSlicer Print click (docs/design.md D6). Never accepted in a
+        /// request body.
         OrcaClick = "orca_click",
     }
 }
@@ -374,8 +375,8 @@ pub struct PrintRequest {
     /// Defaults to `preferences.auto_leveling`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_leveling: Option<bool>,
-    /// Object skip is deferred (decision D5): a non-empty list answers
-    /// `422 validation_failed` in v1.
+    /// Object skip is not supported (docs/design.md D5): a non-empty list
+    /// answers `422 validation_failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_objects: Option<Vec<String>>,
 }

@@ -1,6 +1,6 @@
 # A tag vX.Y.Z on main becomes a GitHub release and a pull request that brings
 # it to the home server. The server applies it only after the owner lands that
-# pull request with a signed commit (docs/rewrite/update.md).
+# pull request with a signed commit (docs/update.md).
 name: release
 
 on:

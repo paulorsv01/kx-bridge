@@ -114,7 +114,7 @@ pub struct UploadTask {
 pub enum StartRequest<'a> {
     /// The UI or the MCP, with a confirmation in the body.
     Confirmed(Surface, &'a PrintRequest),
-    /// An OrcaSlicer Print click, which is the confirmation (decision D6).
+    /// An OrcaSlicer Print click, which is the confirmation (docs/design.md D6).
     OrcaClick,
 }
 
@@ -175,7 +175,7 @@ pub fn stem(filename: &str) -> &str {
 }
 
 /// The file's name on printer storage. The hash keeps two different files
-/// with the same name apart (decision D3).
+/// with the same name apart (docs/design.md D3).
 pub fn printer_filename(file: &StoredFile, style: PrinterFilenameStyle) -> String {
     let clean = |text: &str| -> String {
         let text: String =

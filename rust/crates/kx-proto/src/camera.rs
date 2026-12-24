@@ -1,4 +1,4 @@
-//! [`FfmpegCamera`]: the camera actor (protocol.md §9, scope items 61-70).
+//! [`FfmpegCamera`]: the camera actor (protocol.md §9).
 //!
 //! One task owns the source URL and the only ffmpeg child, so a second
 //! pipeline cannot exist by construction. Everything else talks to it through
@@ -393,7 +393,7 @@ async fn watch_pipeline(shared: &Shared, pipeline: Pipeline, url: &str, generati
             }
         }
     };
-    // Reaps the child as well (scope item 64).
+    // Reaps the child as well.
     let _ = child.kill().await;
     ended
 }
@@ -439,7 +439,8 @@ fn redact(line: &str, url: &str) -> String {
 mod tests {
     use super::*;
 
-    /// `CameraStatus.last_error` is public (decision C9): no URL, no token.
+    /// `CameraStatus.last_error` is public, so it holds no URL and no token
+    /// (docs/design.md C9).
     #[test]
     fn stderr_lines_lose_the_url_and_its_token() {
         let url = "http://10.0.0.2:18088/live/abcdef";

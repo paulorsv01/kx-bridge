@@ -30,7 +30,7 @@ pub struct PrinterState {
 }
 
 /// openapi `Link`: connectivity, modelled apart from the print phase
-/// (README decision C1).
+/// (docs/design.md C1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
@@ -60,7 +60,8 @@ pub struct PrinterInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrintProgress {
-    /// 0..1, frozen during preparation steps (upstream issue 102).
+    /// 0..1, frozen during preparation steps: the printer sends each step's
+    /// own progress then.
     pub fraction: f64,
     pub layer: Option<u32>,
     pub total_layers: Option<u32>,
@@ -98,7 +99,7 @@ pub struct Fan {
 
 /// `PrinterState.light`. `on` and `brightness_percent` come only from
 /// `light/report`; `requested` is the last command, kept apart so the state
-/// is never written optimistically (scope item 20).
+/// is never written optimistically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Light {
@@ -155,8 +156,8 @@ pub struct SpeedModeState {
 }
 
 string_enum! {
-    /// openapi `FilamentMode`: topology from the multiColorBox box ids. The
-    /// live Kobra X reports `toolhead` (box id -1).
+    /// openapi `FilamentMode`: topology from the multiColorBox box ids. A
+    /// Kobra X without an ACE unit reports `toolhead` (box id -1).
     pub enum FilamentMode {
         Toolhead = "toolhead",
         AceDirect = "ace_direct",
@@ -176,7 +177,7 @@ pub struct FilamentState {
 string_enum! {
     /// `FilamentSlot.status`.
     pub enum SlotStatus {
-        /// Raw status 5, the only value upstream understands.
+        /// Raw status 5.
         Loaded = "loaded",
         Empty = "empty",
         Unknown = "unknown",

@@ -2,8 +2,6 @@
 # Everything a user changes at runtime is a preference in the UI instead.
 
 data_dir = "/var/lib/kx-bridge"
-# Imports the print history of the Python bridge once.
-# legacy_data_dir = "/var/lib/3d-printer/data"
 ui_file = "/usr/share/kx-bridge/index.html"
 
 [listen]

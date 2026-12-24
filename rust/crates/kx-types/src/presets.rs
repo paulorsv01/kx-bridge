@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The default process preset (README §2, scope item 31).
+/// The process preset a job gets when it names none.
 pub const DEFAULT_PROCESS_PRESET: &str = "Balanced Fast 0.20 @Kobra X";
 
 /// openapi `PresetCatalog`.

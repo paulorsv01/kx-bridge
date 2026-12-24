@@ -139,7 +139,8 @@ async fn the_websocket_pushes_only_what_was_subscribed() {
     assert_eq!(json_of(call(rpc(0, "server.connection.identify", json!({}))).await)["result"]["connection_id"], 1);
     assert_eq!(call(Message::Ping("orca".into())).await, Message::Pong("orca".into()));
     assert_eq!(json_of(call(rpc(2, "printer.print.start", json!({}))).await)["error"]["code"], -32601);
-    // What Orca asked the 0.9.29 bridge for, less the noise.
+    // A few of the objects Orca subscribes to; the answer names only those
+    // the bridge has.
     let objects = json!({ "objects": { "extruder": null, "display_status": null, "heater_bed": null } });
     let subscribed = json_of(call(rpc(1, "printer.objects.subscribe", objects)).await);
     let status = subscribed["result"]["status"].as_object().unwrap();

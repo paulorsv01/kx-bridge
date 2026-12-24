@@ -56,8 +56,7 @@ async fn next_report(
     timeout(Duration::from_secs(5), find).await.expect("the report arrives")
 }
 
-/// Scope items 1, 2 and 7: mutual TLS, one subscription per connect, and a
-/// reconnect after a drop.
+/// Mutual TLS, one subscription per connect, and a reconnect after a drop.
 #[tokio::test]
 async fn connects_with_mutual_tls_and_subscribes_after_every_connect() {
     let printer = FakePrinter::start().await;
@@ -71,7 +70,7 @@ async fn connects_with_mutual_tls_and_subscribes_after_every_connect() {
     online(&link).await;
 }
 
-/// Scope items 3 and 4: topic family and envelope per command.
+/// Topic family and envelope per command.
 #[tokio::test]
 async fn commands_go_to_their_topic_with_the_envelope() {
     let printer = FakePrinter::start().await;
@@ -114,7 +113,7 @@ async fn commands_go_to_their_topic_with_the_envelope() {
     assert!(query.data().is_null() && query.payload.as_object().unwrap().contains_key("data"));
 }
 
-/// Scope item 5 end to end: no msgid means unconfirmed, a msgid confirms.
+/// No msgid means unconfirmed, a msgid confirms.
 #[tokio::test]
 async fn a_reply_confirms_only_with_the_msgid() {
     let printer = FakePrinter::start().await;
@@ -135,8 +134,8 @@ async fn a_reply_confirms_only_with_the_msgid() {
     assert!(matches!(unconfirmed, Ok(CommandOutcome::Unconfirmed(_))), "{unconfirmed:?}");
 }
 
-/// Scope item 19: a refused slot edit is one rejection, never a slot report,
-/// and later reports still arrive.
+/// A refused slot edit is one rejection, never a slot report, and later
+/// reports still arrive.
 #[tokio::test]
 async fn a_refused_slot_edit_is_delivered_as_a_rejection() {
     let printer = FakePrinter::start().await;
@@ -161,7 +160,7 @@ async fn a_refused_slot_edit_is_delivered_as_a_rejection() {
     next_report(&mut reports, |r| matches!(r, Report::MultiColorBox(b) if b.boxes[0].slots.len() == 4)).await;
 }
 
-/// Scope items 6 and 28: 215 files over two pages, for two concurrent callers.
+/// 215 files over two pages, for two concurrent callers.
 #[tokio::test]
 async fn storage_listing_pages_for_every_concurrent_caller() {
     let printer = FakePrinter::start().await;
@@ -178,7 +177,7 @@ async fn storage_listing_pages_for_every_concurrent_caller() {
     assert_eq!(printer.storage().len(), 214);
 }
 
-/// Scope item 9: refused credentials are fetched again once and then work.
+/// Refused credentials are fetched again once and then work.
 #[tokio::test]
 async fn refused_credentials_are_fetched_again() {
     let printer = FakePrinter::start().await;
@@ -188,7 +187,7 @@ async fn refused_credentials_are_fetched_again() {
     assert_eq!(printer.connections(), 1);
 }
 
-/// Scope item 10: without configured credentials they come from `/ctrl`.
+/// Without configured credentials they come from `/ctrl`.
 #[tokio::test]
 async fn missing_credentials_are_derived_from_the_http_api() {
     let printer = FakePrinter::start().await;
@@ -196,7 +195,7 @@ async fn missing_credentials_are_derived_from_the_http_api() {
     online(&link).await;
 }
 
-/// Decision D2: another certificate under an existing pin is refused.
+/// Another certificate under an existing pin is refused (docs/design.md D2).
 #[tokio::test]
 async fn a_changed_printer_certificate_is_refused() {
     let printer = FakePrinter::start().await;
@@ -207,7 +206,7 @@ async fn a_changed_printer_certificate_is_refused() {
     assert_eq!(printer.connections(), 0);
 }
 
-/// Scope item 11: offline publishes fail at once instead of waiting.
+/// Offline publishes fail at once instead of waiting.
 #[tokio::test]
 async fn publishing_offline_fails_at_once() {
     let printer = FakePrinter::start().await;
@@ -220,8 +219,8 @@ async fn publishing_offline_fails_at_once() {
     assert!(started.elapsed() < Duration::from_millis(100));
 }
 
-/// Scope item 8: a printer that goes silent without closing the socket is
-/// offline within 20 s, also when commands are being sent.
+/// A printer that goes silent without closing the socket is offline within
+/// 20 s, also when commands are being sent.
 #[tokio::test]
 async fn a_silent_printer_is_offline_within_20_seconds() {
     let printer = FakePrinter::start().await;
@@ -235,7 +234,7 @@ async fn a_silent_printer_is_offline_within_20_seconds() {
     assert!(started.elapsed() > Duration::from_secs(10), "a short stall must not drop the link");
 }
 
-/// Scope item 27: multipart fields, declared length and streaming from disk.
+/// Multipart fields, declared length and streaming from disk.
 #[tokio::test]
 async fn uploads_stream_the_file_as_multipart() {
     let printer = FakePrinter::start().await;

@@ -11,13 +11,12 @@
 //!   held as [`api::CoreHandle`]).
 //! - [`store`]: SQLite storage for jobs and events. Internal.
 //!
-//! Contract: `api/openapi.yaml`, `api/events.md`, `docs/rewrite/{jobs,protocol,update}.md`.
+//! Contract: `api/openapi.yaml`, `api/events.md`, `docs/{jobs,protocol,update}.md`.
 
 pub mod api;
 mod domain;
 mod events;
 mod gcode;
-mod legacy;
 mod live;
 mod mapping;
 pub mod material;
@@ -39,14 +38,11 @@ pub use api::{CoreApi, CoreError, CoreHandle, CoreResult, Surface};
 use kx_types::{InstallMode, SettingsSource};
 
 /// Static configuration of the core, built by the binary (kx-server's
-/// `main.rs`) from Nix-provided settings.
+/// `main.rs`) from the configuration file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreConfig {
     /// SQLite database, file store and staging live here.
     pub data_dir: PathBuf,
-    /// Upstream store to import once at first start (scope item 43a), for
-    /// example `/var/lib/3d-printer/data`.
-    pub legacy_data_dir: Option<PathBuf>,
     pub version: String,
     pub install_mode: InstallMode,
     pub settings_source: SettingsSource,
@@ -81,8 +77,7 @@ pub enum StartError {
     Store(#[from] store::StoreError),
 }
 
-/// Opens the store, imports the legacy history once, reconciles active jobs
-/// (jobs.md §6), spawns the state owner on the current tokio runtime and
+/// Opens the store, reconciles active jobs (jobs.md §6), spawns the state owner on the current tokio runtime and
 /// returns the handle.
 pub async fn start(config: CoreConfig, deps: CoreDeps) -> Result<CoreHandle, StartError> {
     Ok(Arc::new(service::start(config, deps).await?))

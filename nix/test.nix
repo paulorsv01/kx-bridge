@@ -5,7 +5,7 @@ self: {
   nodes.machine = { pkgs, ... }: {
     imports = [ self.nixosModules.default ];
     virtualisation = { memorySize = 4096; cores = 2; diskSize = 4096; };
-    environment.systemPackages = [ pkgs.curl pkgs.jq pkgs.python3 ];
+    environment.systemPackages = [ pkgs.curl pkgs.jq ];
     services.kx-bridge = {
       enable = true;
       # Nothing answers there.

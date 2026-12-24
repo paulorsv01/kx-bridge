@@ -59,7 +59,7 @@ struct Shared {
     print_polling: AtomicBool,
     state: Mutex<State>,
     /// File actions run one at a time: their answers are matched by action
-    /// only, so two overlapping ones could swap answers (scope item 6).
+    /// only, so two overlapping ones could swap answers.
     file_actions: tokio::sync::Mutex<()>,
 }
 
@@ -111,7 +111,7 @@ struct Identity {
 /// While the refused credentials are being fetched again the link is
 /// `connecting` with reason `credentials_rejected`; it becomes `offline` with
 /// that reason only when fresh ones are refused too, which is what raises the
-/// error (scope item 9).
+/// error.
 async fn supervise(shared: Arc<Shared>, tls: Arc<rustls::ClientConfig>) {
     let mut failures = 0;
     let mut identity = shared.configured_identity();
@@ -235,7 +235,7 @@ impl Shared {
     }
 
     /// Hands a request to the session and waits until it was written. Fails at
-    /// once while offline (scope item 11).
+    /// once while offline.
     async fn publish(&self, request: &Request, id: &RequestId) -> Result<(), LinkError> {
         let (written, was_written) = oneshot::channel();
         {

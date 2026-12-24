@@ -1,6 +1,5 @@
 //! [`Slicer`]: server-side slicing. kx-slicer implements it with the pinned
-//! OrcaSlicer CLI and the presets under `presets/` (docs/rewrite/jobs.md §5,
-//! scope items 30-32).
+//! OrcaSlicer CLI and the presets under `presets/` (docs/jobs.md §5).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,9 +30,9 @@ pub trait Slicer: Send + Sync + 'static {
 
     /// Slices one plate of a model into G-code under `request.work_dir`.
     ///
-    /// Runs as a child process with a 10 min timeout and no network.
-    /// Dropping the returned future must kill the child (`kill_on_drop`):
-    /// that is how kx-core cancels a slice when a job is discarded.
+    /// Runs as a child process with a 10 min timeout. Dropping the returned
+    /// future must kill it: that is how kx-core cancels a slice when a job is
+    /// discarded.
     fn slice(&self, request: SliceRequest) -> BoxFuture<'_, Result<SliceOutput, SliceError>>;
 }
 

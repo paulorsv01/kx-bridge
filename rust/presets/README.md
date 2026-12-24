@@ -1,6 +1,6 @@
 # Slicing presets
 
-The OrcaSlicer presets the bridge slices with (docs/rewrite/jobs.md §5, scope items 30-32). `kx-slicer` reads this directory at startup and serves the catalogue at `GET /api/v2/presets`.
+The OrcaSlicer presets the bridge slices with (docs/jobs.md §5). `kx-slicer` reads this directory at startup and serves the catalogue at `GET /api/v2/presets`.
 
 ## Layout
 
@@ -14,17 +14,34 @@ The OrcaSlicer presets the bridge slices with (docs/rewrite/jobs.md §5, scope i
 
 The files keep OrcaSlicer's own JSON format, so they can be imported into the desktop slicer and diffed against it.
 
-## Provenance
+## Where they come from
 
-- **Build:** OrcaSlicer-KX **2.4.2-kx1** (viewit's fork of OrcaSlicer 2.4.2 with Kobra X patches). The macOS desktop app reports this version in `OrcaSlicer.conf`, and every user preset carries `"version": "2.4.2"`.
-- **User presets** come from that app's `user/default/{process,machine,filament}` directory. Five process presets and one filament preset are copied unchanged. The process preset "Anycubic Default 0.20 @Kobra X" and the other filament presets (PLA+, Matte, Silk, Default) are not exposed.
-- **One edit:** `print_host` and `print_host_webui` are removed from `user/machine/Kobra X.json`. They held a LAN address and do not affect slicing. `kx-slicer` also drops them when it flattens.
-- **System parents** come from the same app's `system/Anycubic` bundle, version 02.04.00.02, byte-identical to the files used by the slicing spike. Against upstream OrcaSlicer v2.4.2, the process and filament parents are identical and the machine parent adds one key: `"bed_temperature_formula": "by_first_filament"`.
-- **Start G-code:** the machine parent's stock `G9111 bedTemp=… extruderTemp=…` macro with the firmware print-area comments. `docs/kobra_x_custom_start_gcode.md` describes what `G9111` does step by step; its explicit variants are drafts and are not used here.
+- **Build:** OrcaSlicer-KX **2.4.2-kx1**, a fork of OrcaSlicer 2.4.2 with Kobra X patches. `nix/orca-slicer-kx.nix` packages the same build.
+- **User presets** come from the `user/default/{process,machine,filament}` directory of its desktop app, unchanged except for one edit: `print_host` and `print_host_webui` are removed from `user/machine/Kobra X.json`. They held a LAN address and do not affect slicing. `kx-slicer` also drops them when it merges the presets.
+- **System parents** come from the same app's `system/Anycubic` bundle, version 02.04.00.02. The process and filament parents are identical to those of OrcaSlicer v2.4.2, and the machine parent adds one key: `"bed_temperature_formula": "by_first_filament"`.
+- **Start G-code:** the machine parent's own, a `G9111 bedTemp=… extruderTemp=…` macro followed by comments with the print area. See [Start G-code](#start-g-code).
+
+## Start G-code
+
+What is known here comes from decompiling the firmware binary `avata_main`. `G9111` does this, in order:
+
+1. `G9112 ENDTEMP=0`: scans the bed with the camera for foreign objects.
+2. Starts heating without waiting, then `LEVIQ_PREHEATING … MOVE_TO_SWEEP=1`.
+3. `LEVIQ_WIPING`: wipes the nozzle on the silicone pad.
+4. `LEVIQ_AUTO_ZOFFSET IS_SAVE=0`: measures the Z offset with the strain gauge, with the fan at full speed.
+5. Lifts to Z15 and checks the bed mesh with `QUICK_SWEEP_VERIFY`.
+6. Waits for the print temperatures.
+
+When changing it:
+
+- Keep the comments with the print area. The firmware reads them.
+- Do not add filament handling. `G9111` has none, because the firmware loads the filament at the first `T[n]`.
+- The firmware does not have `BED_MESH_CLEAR`, `BED_MESH_PROFILE`, `OPEN_STEALTHCHOP`, `G28 W`, `LEVIQ2_AUTO_ZOFFSET` or `LEVIQ3_AUTO_ZOFFSET`, which appear in start G-codes shared online.
+- `LEVIQ_TEMP_OFFSET` exists, but it was not found in `G9111`.
 
 ## Why the bridge flattens them
 
-The OrcaSlicer 2.4.2 CLI loads `--load-settings` and `--load-filaments` files as flat configs. It resolves `inherits` only for Bambu printers, so any key missing from a user preset silently falls back to an OrcaSlicer default. The raw Kobra X machine preset has 15 keys and fails validation (exit 205). `kx-slicer` therefore merges each chain, vendor base first and user preset last:
+The OrcaSlicer 2.4.2 CLI loads `--load-settings` and `--load-filaments` files as flat configs. It resolves `inherits` only for Bambu printers, so any key missing from a user preset silently falls back to an OrcaSlicer default. The Kobra X machine preset holds only a few keys and fails validation on its own (exit 205). `kx-slicer` therefore merges each chain, vendor base first and user preset last:
 
 - machine `Kobra X` → `Anycubic Kobra X 0.4 nozzle` → `fdm_machine_common`
 - process `<name> @Kobra X` → `0.20mm Standard @Anycubic Kobra X` → `fdm_process_common`
@@ -41,4 +58,4 @@ Parents are found by their `name` field, not by file name (`0.20mm Standard @Any
 1. Export or copy the changed preset from the desktop slicer into `user/<type>/`. Remove `print_host` and `print_host_webui`.
 2. If it inherits from a vendor preset that is not here, copy that parent chain into `system/Anycubic/<type>/`.
 3. List a new preset in `manifest.json`. The layer height and material family come from the preset itself.
-4. Re-run the golden test (`crates/kx-slicer/tests/golden.rs`) before moving to another OrcaSlicer build. Its numbers are the gate for any preset or slicer upgrade.
+4. Run the golden test (`crates/kx-slicer/tests/golden.rs`), also before moving to another OrcaSlicer build. Its numbers are the gate for any preset or slicer upgrade.

@@ -11,7 +11,7 @@ pub const NEXT_POLL_MS_ACTIVE: u64 = 5_000;
 pub const NEXT_POLL_MS_IDLE: u64 = 30_000;
 
 string_enum! {
-    /// `event.json` `type`. The only types in v1.
+    /// `event.json` `type`. There are no other types.
     pub enum EventType {
         PrintJob = "print.job",
         PrinterError = "printer.error",

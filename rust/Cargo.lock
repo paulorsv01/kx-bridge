@@ -1437,6 +1437,7 @@ dependencies = [
 name = "kx-slicer"
 version = "2.0.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "hex",
  "image",
@@ -1444,6 +1445,7 @@ dependencies = [
  "kx-types",
  "pretty_assertions",
  "quick-xml",
+ "regex",
  "rustix",
  "serde",
  "serde_json",

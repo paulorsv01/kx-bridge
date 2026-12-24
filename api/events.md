@@ -40,7 +40,7 @@ Primary sources for the MCP side:
 | Field | Rule |
 |---|---|
 | `event_id` | `<epoch>:<seq>`, opaque to clients. Stable for the life of the entry, so a replay returns the same id. The Worker passes it as `eventId`. |
-| `type` | `print.job` or `printer.error`. These are the only types in v1. |
+| `type` | `print.job` or `printer.error`. There are no other types. |
 | `occurred_at` | When the bridge observed the transition. This is not the MQTT message timestamp: firmware clocks are not trusted. The Worker passes it as `timestamp`, and `maxAgeMs` is judged against it. |
 | `data` | Payload. It validates against the schema for its `type`. |
 
@@ -91,12 +91,12 @@ These rules follow SEP-3415 `events/poll`. Each rule names what it protects agai
 1. **Opaque.** Internally the cursor is `base64url("v1:<epoch>:<seq>")`, where `seq` is the last log position the server scanned. Clients must not parse it. *Protects:* the freedom to change the encoding.
 2. **From now.** A call without `after` and with `start=now` returns `events: []` and the head cursor. *Protects:* the SDK's first `check(…, null)`, whose events are dropped anyway, and new subscribers who would otherwise flood with history.
 3. **Always advances.** The returned `cursor` points past every entry the server scanned, matched or not. A filtered subscription during a quiet period still moves forward, so its cursor stays inside retention. *Protects:* a cursor that drifts out of retention behind filtered entries.
-4. **Paging.** At most `limit` matching entries per page. The server also stops after scanning 10 × `limit` entries. If either cap stops the scan, `has_more: true`, and the page may be empty. *Protects:* unbounded scans through the tunnel.
+4. **Paging.** At most `limit` matching entries per page. The server also stops after scanning 10 × `limit` entries. If either cap stops the scan before the end of the log, `has_more: true`, and the page may be empty. *Protects:* unbounded scans through the tunnel.
 5. **Replay is exact.** The same cursor returns the same entries with the same `event_id`s until retention removes them. Delivery is at-least-once, so consumers deduplicate by `event_id`. *Protects:* events lost across Worker isolate restarts.
 6. **Truncation.** The server sets `truncated: true` and resumes from the oldest entry it can serve when:
    - the entry right after the cursor was pruned: `oldest_retained_seq > cursor_seq + 1`, or, when the log is empty, `head_seq > cursor_seq`. `seq` has no gaps (rule 9), so a cursor that is exactly caught up (`cursor_seq + 1 == oldest_retained_seq`) is not truncated;
    - the cursor's epoch differs from the current epoch, in which case it resumes from the oldest entry of the current epoch;
-   - `max_age_ms` moves the start past the cursor.
+   - `max_age_ms` moves the start past the cursor and skips entries.
 
    It never returns an error for these cases. *Protects:* the SEP-3415 rule that an expired cursor is not an error.
 7. **Malformed cursor.** A cursor that does not decode returns `400` with problem code `invalid_cursor`. The Worker maps this to JSON-RPC `InvalidParams` (-32602).
@@ -109,19 +109,19 @@ These rules follow SEP-3415 `events/poll`. Each rule names what it protects agai
 
 A `print.job` event is written **only when a job row's `status` changes**. These never produce one: progress, layer, temperature and remaining-time updates; a printer preparation sub-step (`nozzle_heating` → `hotbed_heating`, ...); and repeated MQTT reports.
 
-Every transition in the table in docs/rewrite/jobs.md §2 writes exactly one `print.job` event, in the transaction that changes the row. That table is the only list of transitions and their triggers. How a printer phase moves the owning job is in jobs.md §2 ("Printer phase → job status"), and how a report is matched to a job is in section 6 below.
+Every transition in the table in docs/jobs.md §2 writes exactly one `print.job` event, in the transaction that changes the row. That table is the only list of transitions and their triggers. How a printer phase moves the owning job is in jobs.md §2 ("Printer phase → job status"), and how a report is matched to a job is in section 6 below.
 
 The `origin` in each event is the job's origin at the time of the transition (jobs.md §3a). A job created by the UI and printed through the MCP carries `origin: mcp` from the print request on, so the Worker's default `origin=mcp` subscription follows it from there.
 
 ### Dedup rules
 
-The rules exist because today every polled reply is applied twice: once by the per-topic callback and once by the poll loop (`kobrax_moonraker_bridge.py:962-990`, `kobrax_client.py:544-572`; state report §1.3). Terminal `info/report`s can also resurrect old fields (`bridge_mqtt.py:182-214`).
+The printer repeats itself. The bridge polls it every 3 s and each answer states the current phase again. After a print ends, `info/report` keeps naming that print and its final state. These rules turn the repetition into one event per change.
 
 1. Events are edge-triggered on the **derived job status**, never on message receipt. If the old and new status are equal, nothing is written.
-2. The bridge derives a `PrinterPhase` from each report. A raw state it does not know keeps the previous phase, and it logs the raw string at WARN once per distinct value. This replaces the two different fallbacks in `bridge_mqtt.py:49` (`printing`) and `bridge_mqtt.py:175` (`standby`), which caused the flicker in upstream issue #106.
-3. After a job reaches a terminal status, later reports that still name the same file in a terminal state (`finished`, `stoped`, `canceled`, `failed`) are ignored for that job. This replaces the upstream `info/report` resurrection. The same leftover state must not close a **new** job either: while a job is `starting`, only reports that differ from the start baseline count (section 6, rule 2). Without that, a reprint of the same file (same `printer_filename` under D3 `hash_suffix`) is closed as `completed` by the previous print's lingering `info/report project.state=finished` (scope item 17).
-4. `print/report` without a top-level `state` changes no phase. Upstream `_on_print` forces `printing` in this case (`bridge_mqtt.py:48-52`). Whether firmware ACKs look like this is an open question (state report §4.2).
-5. A status regression (for example `printing` → `preparing` after a pause/resume cycle on firmware 2.x) is not a transition. Once a job has reached `printing`, a `preparing` phase keeps it in `printing`.
+2. The bridge derives a `PrinterPhase` from each report (docs/protocol.md §7). A raw state it does not know keeps the previous phase, and it logs the raw string at WARN once per distinct value. Guessing a phase instead would make the status flicker.
+3. After a job reaches a terminal status, later reports that still name the same file in a terminal state (`finished`, `stoped`, `canceled`, `failed`) change nothing. A report that still shows that print as running creates no new job either, when it carries the same `taskid`, or, without a `taskid` to compare, when it names the same file within 15 s of the end. The same leftover state must not close a **new** job: while a job is `starting`, only reports that differ from the start baseline count (section 6, rule 2). Without that, a reprint of the same file would be closed as `completed` by the previous print's lingering `project.state=finished`.
+4. `print/report` without a top-level `state` changes no phase. Whether the firmware's ACKs look like this is unverified.
+5. A status regression is not a transition. Once a job has reached `printing`, a `preparing` phase keeps it in `printing`, and after a pause it returns the job to `printing`. Firmware 2.x may run preparation steps again after a resume (unverified).
 
 ## 5. What produces `printer.error`
 
@@ -129,38 +129,38 @@ An error has an identity: `(kind, key)`. While an error with the same identity i
 
 Kinds whose "Cleared when" is **Never** are point events: each one is raised once and is never in a raised state that could swallow a later occurrence. Their `key` identifies the occurrence (a job or a request), so a duplicate delivery of the same report still writes nothing, and a second occurrence always writes a new event.
 
-| `kind` | Raised when | `key` (dedup identity) | Cleared when | Evidence for the source |
+| `kind` | Raised when | `key` (dedup identity) | Cleared when | Notes |
 |---|---|---|---|---|
-| `print_paused_by_printer` | `print/report` with state `pause` or `paused`, a non-empty top-level `msg` and a `code` other than 200 (success) | `job_id` + `code` + `msg` | Phase leaves `paused` (resume, cancel, finish, fail) | `bridge_mqtt.py:71-80`; UI banner `app.js:1578-1588` |
-| `print_failed` | Phase becomes `failed` | `job_id` (point event) | Never. It is a terminal fact, and `cleared` is not emitted. | `bridge_constants.py:44`; no reason captured today (state report §5.2) |
-| `print_start_unconfirmed` | `starting` timed out (a rejected `print/start` is a `command_rejected`) | `job_id` (point event) | Never | Weak reply matching, `kobrax_client.py:542-564` (mqtt report §9) |
-| `command_rejected` | A non-success reply the bridge can attribute to one request it sent (docs/rewrite/protocol.md §8.6): a msgid match; the file action of an ACK-then-report pair; or a `multiColorBox/report` with `state: "failed"` (its `data` is a list), which is the printer refusing the last `multiColorBox/setInfo` (`printer_code` 10501 when the printer sends one). `10112` on file actions is another known code. `detail.command` is the request's `type/action`, `detail.request_id` its msgid, and `detail.slot_index` the slot of a refused `setInfo`. | `detail.request_id` (point event) | Never. One event per rejected request. | `bridge_ams.py:391-398` (logs "multiColorBox setInfo rejected by printer"); `tests/test_multicolor_box_failed_state.py:1-11`; gitea #100 (`code: 10501`, "设置失败", on `setInfo` to an ACE box); `tests/test_printer_files_endpoint.py` |
-| `upload_failed` | HTTP upload to printer port 18910 fails or the response is not success | `file_id` | Next successful upload of that file | `kobrax_client.py:743-842` |
-| `connection_lost` | Supervisor leaves `online` for `connecting`/`offline` and does not recover within 15 s | singleton | Link is `online` again | TCP_USER_TIMEOUT 15 s `kobrax_client.py:128-141`; offline paths `kobrax_moonraker_bridge.py:972-1017` |
-| `credentials_rejected` | CONNACK return code 5 | singleton | Successful CONNACK | `kobrax_moonraker_bridge.py:1029-1034` |
+| `print_paused_by_printer` | The active job is `paused` and a `print/report` carries a non-empty top-level `msg` and no success `code` (200) | `job_id` + `code` + `msg` | The job leaves `paused` (resume, cancel, finish, fail, lost) | The UI shows it as the pause reason (`PrinterState.pause`). |
+| `print_failed` | The printer reports `failed` for the active job | `job_id` (point event) | Never. It is a terminal fact, and `cleared` is not emitted. | `message` and `printer_code` come from the report when it has them. What a `failed` report carries is unverified. |
+| `print_start_unconfirmed` | `starting` timed out (a rejected `print/start` is a `command_rejected`) | `job_id` (point event) | Never | The reply to `print/start` proves nothing, so only reports count (section 6). |
+| `command_rejected` | A non-success reply the bridge can attribute to one request it sent (docs/protocol.md §8.6): a msgid match; a failure without a msgid while only one request of that `type/action` is in flight; the file action of an ACK-then-report pair; or a `multiColorBox/report` with `state: "failed"` (its `data` is a list), which is the printer refusing the last `multiColorBox/setInfo` | `detail.request_id` (point event) | Never. One event per rejected request. | `detail.command` is the request's `type/action`, `detail.request_id` its msgid, and `detail.slot_index` the slot of a refused `setInfo`. Known codes: `10501` ("设置失败", setting failed) for a `setInfo`, reported for a slot of an ACE unit, and `10112` for file actions. |
+| `upload_failed` | HTTP upload to printer port 18910 fails or the response is not success | `file_id` of the G-code | Next successful upload of that file | |
+| `connection_lost` | The link leaves `online` and is not back within 15 s | singleton | Link is `online` again | A silent disconnect is itself noticed after 15 s without a byte from the printer ([protocol.md §5](../docs/protocol.md)). Not raised when the reason is `credentials_rejected`, which has its own kind. |
+| `credentials_rejected` | CONNACK return code 4 or 5 for credentials the bridge has just fetched | singleton | Link is `online` again | The bridge first fetches refused credentials again. Only a second refusal raises this. |
 
 Rules:
 
-1. `connection_lost` is debounced by 15 s. It matches the half-open detection budget, so a single reconnect that succeeds within the budget is not an error. While `connection_lost` is raised, no other kind is raised from MQTT data, because none arrives.
-2. While the link is offline, an active job does **not** change status. Its fate is decided when the link returns (docs/rewrite/jobs.md section 6). This keeps `print.job` from emitting a false `failed` on a Wi-Fi blip.
+1. `connection_lost` is debounced by 15 s, so a single reconnect that succeeds within that time is not an error. While `connection_lost` is raised, no other kind is raised from MQTT data, because none arrives.
+2. While the link is offline, an active job does **not** change status. Its fate is decided when the link returns (docs/jobs.md §6). This keeps `print.job` from emitting a false `failed` on a Wi-Fi blip.
 3. Camera problems are not printer errors. They are reported by `GET /api/v2/camera`.
-4. `message` for `print_paused_by_printer` is the printer's text verbatim. It is external input: the UI must render it as text (upstream injects it into `innerHTML`, `app.js:1583`).
+4. `message` for `print_paused_by_printer` is the printer's text verbatim. It is external input, so the UI must render it as text, never as HTML.
 
 ## 6. Matching printer reports to a job
 
-The printer does not echo the bridge's job id, and `print/start` replies are weak evidence (mqtt report §9). Ownership is decided like this:
+The printer does not echo the bridge's job id, and a reply to `print/start` is weak evidence: whether replies carry the request's msgid is unverified (docs/protocol.md §8.6). Ownership is decided like this:
 
 1. When a job enters `starting` (the moment `print/start` is published, jobs.md §3), the bridge stores on the job row `printer_filename`, `start_requested_at` and a **start baseline**: the last observed `PrinterPhase`, report filename and `taskid`. The row survives a restart, so reconciliation (jobs.md §6) uses the same rules.
 2. A report is **evidence for this start** only when all of these hold:
    - it was received after `start_requested_at`;
    - its filename equals `printer_filename`;
-   - it differs from the baseline: its phase or filename is not the baseline's, or it carries a `taskid` that is not the baseline `taskid` (a report without a `taskid`, such as `info/report`, never differs by `taskid`, and neither does a terminal report when the baseline has no `taskid`: it may be the old print naming itself for the first time);
+   - it differs from the baseline: its phase or filename is not the baseline's, or it carries a `taskid` that is not the baseline `taskid`. A report without a `taskid`, such as `info/report`, never differs by `taskid`. Neither does a terminal report when the baseline has no `taskid`: it may be the old print naming itself for the first time;
    - its phase is not `idle`, `busy` or `unknown`.
 
-   The baseline rule exists because the printer keeps repeating the previous print's terminal `project.state` and filename in `info/report` after it ends (scope item 17), and the start precondition allows `finished`, `cancelled` and `failed`. A reprint of the same file would otherwise read the old `finished` and close as `completed` before the printer moved. The live history shows such reprints (`api/fixtures/live-0.9.29/server_history_list_limit_5.json`).
-3. The first piece of evidence within 90 s confirms the start, whatever its phase: `preparing`, `printing`, `resuming`, `pausing`/`paused` (the printer paused at once, or the pause fell between two 3 s polls), `stopping`, or a terminal phase (the printer cancelled or failed the print right away). The job then moves by the phase table in jobs.md §2, so `starting` can go straight to `paused`, `completed`, `cancelled` or `failed`. The `taskid` from that report is stored on the job (needed for pause/resume/stop, `bridge_endpoints.py:1298-1314`). A `buried/report` `PrintStart` whose `task_name` matches also confirms (→ `preparing`).
-4. A print the bridge sees without an owning job (no job in `starting`, or the filename differs) creates a job with origin `printer`. Upstream drops such prints from history when the file is not in its store (`bridge_mqtt.py:85-87`). While a job is `starting`, a report for its own file that is not yet evidence (for example the baseline `finished`) creates nothing.
-5. After the start is confirmed, `taskid` is the identity. A report with a different `taskid` while a job is active means a different print. The old job becomes `lost`, and an observed job is created for the new one.
+   The baseline rule exists because the printer keeps repeating the previous print's terminal `project.state` and filename in `info/report` after it ends, and a print may start from the phases `finished`, `cancelled` and `failed`. A reprint of the same file would otherwise read the old `finished` and close as `completed` before the printer moved.
+3. The first piece of evidence within 90 s confirms the start, whatever its phase: `preparing`, `printing`, `resuming`, `pausing`/`paused` (the printer paused at once, or the pause fell between two 3 s polls), `stopping`, or a terminal phase (the printer cancelled or failed the print right away). The job then moves by the phase table in jobs.md §2, so `starting` can go straight to `paused`, `completed`, `cancelled` or `failed`. The `taskid` from that report is stored on the job, because pause, resume and stop need it. A `buried/report` `PrintStart` whose `task_name` is the job's file, with or without its extension, also confirms (→ `preparing`).
+4. A running print the bridge sees while no job is active creates a job with origin `printer`, so prints started at the touchscreen are in the history too. While a job is `starting`, a report that is not evidence for it (for example the baseline `finished`) creates nothing. When the print of a job that ended as `print_start_unconfirmed` shows up later, the observed job links to it through `related_job_id`.
+5. After the start is confirmed, `taskid` is the identity, or the file name when either side has no `taskid`. A report of another running print while a job is active means a different print. The old job becomes `lost`, and an observed job is created for the new one, linked through the old job's `related_job_id`.
 
 ## 7. Examples
 

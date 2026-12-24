@@ -1,8 +1,8 @@
 //! One MQTT session: connect, then run until it breaks (protocol.md §4-§5).
 //!
 //! The session owns its socket because rumqttc's event loop has no hook for
-//! the options that detect an unplugged printer (scope item 8). It uses
-//! rumqttc's MQTT 3.1.1 codec.
+//! the options that detect an unplugged printer. It uses rumqttc's MQTT 3.1.1
+//! codec.
 
 use std::io;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ const MAX_PACKET: usize = 8 * 1024 * 1024;
 /// Silence after which the session sends a PINGREQ.
 const PING_AFTER: Duration = Duration::from_secs(5);
 /// Silence after which the printer counts as gone. Together with
-/// `TCP_USER_TIMEOUT` (Linux) this keeps detection under 20 s (scope item 8).
+/// `TCP_USER_TIMEOUT` (Linux) this keeps detection under 20 s.
 /// Any inbound byte counts, so it does not depend on the printer answering
 /// PINGREQ: poll replies arrive every 3 s.
 const DEAD_AFTER: Duration = Duration::from_secs(15);

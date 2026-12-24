@@ -1,9 +1,9 @@
-//! Raw printer states to [`PrinterPhase`] (docs/rewrite/protocol.md §7).
+//! Raw printer states to [`PrinterPhase`] (docs/protocol.md §7).
 
 use kx_types::{JobStatus, PrinterPhase};
 
 /// The phase of a raw state, or `None` for a string this bridge does not
-/// know: the previous phase then stays (scope item 13).
+/// know: the previous phase then stays.
 pub fn from_raw(raw: &str) -> Option<PrinterPhase> {
     Some(match raw {
         "free" => PrinterPhase::Idle,
@@ -72,7 +72,7 @@ pub fn job_status(phase: PrinterPhase, current: JobStatus) -> Option<JobStatus> 
 mod tests {
     use super::*;
 
-    /// Scope item 12: every row of the table, firmware 2.0.x steps included.
+    /// Every row of the table, firmware 2.0.x steps included.
     #[test]
     fn raw_states_map_as_the_protocol_table_says() {
         use PrinterPhase::*;

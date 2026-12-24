@@ -1,4 +1,4 @@
-//! The update check (docs/rewrite/update.md §2-§3). It only tells: nothing
+//! The update check (docs/update.md §2-§3). It only tells: nothing
 //! here downloads or replaces a binary.
 
 use std::time::Duration;

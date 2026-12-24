@@ -1,10 +1,9 @@
-//! Kobra X LAN protocol (docs/rewrite/protocol.md): MQTT 3.1.1 over mutual
+//! Kobra X LAN protocol (docs/protocol.md): MQTT 3.1.1 over mutual
 //! TLS on port 9883, HTTP on port 18910 (credentials and G-code upload), and
 //! the HTTP-FLV camera through ffmpeg.
 //!
 //! Implements [`kx_core::ports::PrinterLink`] ([`KobraLink`]) and
-//! [`kx_core::ports::Camera`] ([`FfmpegCamera`]). Scope items 1-11, 27-28
-//! and 61-70.
+//! [`kx_core::ports::Camera`] ([`FfmpegCamera`]).
 //!
 //! Safety rule: nothing in this crate's tests talks to a real printer. Tests
 //! run against a fake broker and a fake HTTP 18910 server on loopback.

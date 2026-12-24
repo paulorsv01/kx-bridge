@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Bridge identity and read-only connection settings. Never returns credentials.
-         * @description Replaces `GET /api/settings`, which returns the MQTT password in clear text to any origin (`bridge_endpoints.py:2098-2105`; `api/fixtures/live-0.9.29/api_settings.json`, redacted). Connection settings come from the deployment (Nix) and are read-only here.
+         * @description Connection settings come from the deployment (Nix) and are read-only here.
          */
         get: operations["getSystem"];
         put?: never;
@@ -49,8 +49,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Our own update status (fork releases on GitHub).
-         * @description See `docs/rewrite/update.md`. Reads the cached result of the last check and never blocks on GitHub. (Upstream `/api/update/check` took 5.8 s live because it calls Gitea inline; see `api/fixtures/live-0.9.29/index.json`.)
+         * Update status, from the project's releases on GitHub.
+         * @description See `docs/update.md`. Reads the cached result of the last check and never blocks on GitHub.
          */
         get: operations["getUpdateStatus"];
         put?: never;
@@ -94,7 +94,7 @@ export interface paths {
         head?: never;
         /**
          * Partially update preferences. Missing fields are left unchanged.
-         * @description Upstream rewrites the whole config.ini and restarts the process on every save. A partial body also deletes `printer_name` there (`bridge_endpoints.py:2182-2186`, `2218-2221`). Here a PATCH touches only the fields it names and applies them live.
+         * @description A PATCH touches only the fields it names. They apply at once, without a restart.
          */
         patch: operations["updatePreferences"];
         trace?: never;
@@ -108,11 +108,10 @@ export interface paths {
         };
         /**
          * Snapshot of the printer state owned by the bridge.
-         * @description Replaces `/api/state` (`bridge_endpoints.py:1902-1962`; `api/fixtures/live-0.9.29/api_state.json`). Changes:
-         *     - the link (connectivity) is modelled apart from the print phase, so offline is no longer `print_state: error`;
-         *     - there are no bridge settings and no base64 thumbnail in the snapshot (the print settings `auto_leveling`, `vibration_compensation` and `camera_on_print` move to `GET /api/v2/preferences`);
-         *     - the file being printed (`/api/state.filename`) is no longer a printer field. It is on the active job: `active_job_id` → `GET /api/v2/jobs/{id}` (`name`, `printer_filename`, `origin`). Prints the bridge did not start have an observed job too;
-         *     - stable enums replace raw strings (the raw printer state stays available as `raw_state`).
+         * @description - `link` (connectivity) is apart from the print phase, so an offline printer is not a print error.
+         *     - The snapshot has no bridge settings and no thumbnail. The print settings `auto_leveling`, `vibration_compensation` and `camera_on_print` are in `GET /api/v2/preferences`.
+         *     - The file being printed is on the active job, not here: `active_job_id` → `GET /api/v2/jobs/{id}` (`name`, `printer_filename`, `origin`). Prints the bridge did not start have an observed job too.
+         *     - The enums are stable. The printer's own state string is in `raw_state`.
          */
         get: operations["getPrinterState"];
         put?: never;
@@ -185,11 +184,11 @@ export interface paths {
         put?: never;
         /**
          * Set nozzle and/or bed target temperature.
-         * @description The bridge picks the wire form (`docs/rewrite/protocol.md` §8.3):
+         * @description The bridge picks the wire form (`docs/protocol.md` §8.3):
          *     - idle: `tempature/set` on the web topic with `type` 0/1/2;
          *     - printing: one `print/update` message per setting, also on the web topic.
          *
-         *     The slicer topic causes a printer system error (`bridge_endpoints.py:1715-1720`).
+         *     On the slicer topic the same message makes the printer raise a system error.
          */
         post: operations["setTemperatures"];
         delete?: never;
@@ -241,7 +240,7 @@ export interface paths {
         };
         /**
          * Camera pipeline status. Never exposes the printer's stream URL or token.
-         * @description Upstream `GET /api/camera` returns the raw printer URL with its token (`bridge_endpoints.py:1735-1736`; `api/fixtures/live-0.9.29/api_camera.json`, token redacted). v2 reports only health.
+         * @description Reports only health. The printer's stream URL carries a token that opens the camera to anyone on the network.
          */
         get: operations["getCameraStatus"];
         put?: never;
@@ -261,9 +260,9 @@ export interface paths {
         };
         /**
          * Latest full-resolution JPEG frame.
-         * @description Starts the camera pipeline if needed and waits up to 5 s for the first frame. A frame older than `max_age_ms` is never served as `200`. Upstream serves stale frames with `200` plus an `X-Frame-Age` header that MCP clients ignore (camera report §5).
-         *     This operation never sends `video/startCapture`. Whether the printer serves frames without it is unverified (`docs/rewrite/protocol.md` §9, README §5; checking needs a printer side effect). Until that is settled, an MCP snapshot works only while the printer is already pushing video: after a UI capture start, or during a print with `preferences.camera_on_print = true`. Otherwise it may answer `503`, and the body's `camera.capture` (not `confirmed`) tells the Worker why. If the check shows that capture is required, add a preference that lets this operation request capture on demand, rather than making the MCP depend on `camera_on_print`.
-         *     Reference frame: 1280x720 JPEG (the live capture was not copied into the repo because it shows the room).
+         * @description Starts the camera pipeline if needed and waits up to 5 s for the first frame. A frame older than `max_age_ms` is never served as `200`. A stale frame looks like a current one, and MCP clients ignore headers that say otherwise.
+         *     This operation never sends `video/startCapture`. Whether the printer serves frames without it is unverified (`docs/protocol.md` §9). A snapshot is certain to work only while the printer already pushes video: after a capture start in the UI, or during a print with `preferences.camera_on_print = true`. Otherwise it may answer `503`, and the body's `camera.capture` (not `confirmed`) tells the client why.
+         *     The printer's frame is a 1280x720 JPEG.
          */
         get: operations["getCameraSnapshot"];
         put?: never;
@@ -283,7 +282,7 @@ export interface paths {
         };
         /**
          * MJPEG stream, 640 px wide, about 15 fps.
-         * @description Wire format kept from upstream (`bridge_endpoints.py:1797-1856`): `multipart/x-mixed-replace;boundary=kobraxframe`, each part with its own `Content-Type: image/jpeg` and `Content-Length`. The server waits up to 5 s for the first frame **before** committing `200`; otherwise it answers `503`.
+         * @description Wire format: `multipart/x-mixed-replace;boundary=kobraxframe`, each part with its own `Content-Type: image/jpeg` and `Content-Length`. The server waits up to 5 s for the first frame **before** committing `200`; otherwise it answers `503`.
          *     An `<img>` cannot send headers, so browsers authenticate with `?token=` (streamToken).
          */
         get: operations["getCameraStream"];
@@ -323,8 +322,8 @@ export interface paths {
         put?: never;
         /**
          * Ask the printer to start or stop pushing video (MQTT `video/startCapture` / `video/stopCapture`).
-         * @description Reports `printer_timeout` when `startCapture` is not confirmed within 8 s. Upstream reports `ok` even then (`bridge_endpoints.py:1744-1746`).
-         *     Confirmation is whichever comes first: a success reply whose msgid matches the request, or the first frame decoded by the camera pipeline after the request. Whether the printer echoes the msgid on `video/*` replies is unverified (`docs/rewrite/protocol.md` §8.6, README §5), so the frame path keeps this endpoint usable if it does not.
+         * @description Reports `printer_timeout` when `startCapture` is not confirmed within 8 s.
+         *     Confirmation is whichever comes first: a success reply whose msgid matches the request, or the first frame decoded by the camera pipeline after the request. Whether the printer echoes the msgid on `video/*` replies is unverified (`docs/protocol.md` §8.6), so the frame path keeps this endpoint usable if it does not.
          */
         post: operations["setCameraCapture"];
         delete?: never;
@@ -359,7 +358,7 @@ export interface paths {
         };
         /**
          * The 4 slots with material, colour and resolved filament profile.
-         * @description Merges `/api/state.ams_slots` and `/kx/filament/slots` (`api/fixtures/live-0.9.29/api_state.json`, `kx_filament_slots.json`). The live Kobra X reports its unit as box id -1 (`filament_mode` `toolhead`).
+         * @description What the printer last reported, with the profile the bridge resolved for each slot. The Kobra X reports its spools at the toolhead as box id -1 (`mode` is `toolhead`).
          */
         get: operations["listFilamentSlots"];
         put?: never;
@@ -386,8 +385,8 @@ export interface paths {
         /**
          * Set what is in a slot.
          * @description Two independent parts:
-         *     - `material`/`color` go to the printer (MQTT `multiColorBox/setInfo`, web topic, printer must be idle, slot must be loaded; `bridge_endpoints.py:1488-1524`). The change is visible only after the printer reports it. A `multiColorBox/report state=failed` is the printer refusing this `setInfo` (upstream #100, code 10501) and raises `printer.error` `command_rejected` with `detail.command = multiColorBox/setInfo` and the slot index.
-         *     - `profile_id` is a bridge-side mapping to a filament profile, stored in SQLite and kept only while the material family matches (`bridge_ams.py:683-722`).
+         *     - `material`/`color` go to the printer (MQTT `multiColorBox/setInfo`, web topic). The printer must be online and at rest, no job may be active, and the slot must be loaded. The change is visible only after the printer reports it. A `multiColorBox/report` with `state: failed` is the printer refusing this `setInfo` (code 10501) and raises `printer.error` `command_rejected` with `detail.command = multiColorBox/setInfo` and the slot index.
+         *     - `profile_id` is a bridge-side mapping to a filament profile, stored in SQLite and used only while the loaded material is of the profile's family.
          */
         patch: operations["updateFilamentSlot"];
         trace?: never;
@@ -403,7 +402,7 @@ export interface paths {
         put?: never;
         /**
          * Load or unload a slot (MQTT `multiColorBox/feedFilament` type 1/2). Refused while a job is active.
-         * @description The automatic tip-forming retract that follows (type 3, `bridge_ams.py:424-441`) is a bridge behaviour behind a preference, not a client call.
+         * @description The tip-forming retract that follows (type 3) is sent by the bridge itself when `preferences.tip_forming_after_feed` is on. It is not a client call.
          */
         post: operations["feedFilamentSlot"];
         delete?: never;
@@ -456,14 +455,14 @@ export interface paths {
         };
         /**
          * Stored files (models and G-code), newest first, paginated. No thumbnails inline.
-         * @description Upstream `/kx/files` returns all rows with base64 thumbnails and SVGs inline (about 610 KB for 34 files, `api/fixtures/live-0.9.29/kx_files.sample.json`).
+         * @description `has_thumbnail` says whether `GET /files/{id}/thumbnail` has a picture. Pictures inside the listing would make it hundreds of kilobytes for a few dozen files.
          */
         get: operations["listFiles"];
         put?: never;
         /**
          * Upload a .3mf, .stl or .gcode file into the bridge store. Nothing is sent to the printer.
-         * @description Storage is content-addressed: `id` is the SHA-256 of the stored bytes. A second upload of identical bytes returns `200` with the existing file and updates its `filename`. This fixes the same-name and same-content collisions of the upstream store (`gcode_store.py:98-112,166-177`).
-         *     For OrcaSlicer G-code sliced for the Kobra X, `paint_info` is injected **before** hashing (upstream #109, `gcode_meta.py:186-240`), so the store, the printer copy and any re-upload are byte-identical.
+         * @description Storage is content-addressed: `id` is the SHA-256 of the stored bytes. A second upload of identical bytes returns `200` with the existing file and updates its `filename`. Two different files may have the same name.
+         *     OrcaSlicer G-code for the Kobra X without a `paint_info` header gets one, because the printer's touchscreen needs it. This happens **before** hashing, so the store, the printer copy and any re-upload are byte-identical.
          *     Limit: 1 GiB (OrcaSlicer's own client-side limit).
          */
         post: operations["uploadFile"];
@@ -583,8 +582,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Slicing presets versioned in the repository under presets/.
-         * @description The default process preset is "Balanced Fast 0.20 @Kobra X". Presets must use the firmware-verified start G-code (`docs/kobra_x_custom_start_gcode.md`).
+         * The slicing presets that ship with the bridge.
+         * @description The default process preset is "Balanced Fast 0.20 @Kobra X". The presets are in `rust/presets/`, and its README describes their start G-code.
          */
         get: operations["listPresets"];
         put?: never;
@@ -628,7 +627,7 @@ export interface paths {
         /**
          * Create a job from a stored file. Models are sliced on the server; G-code skips slicing.
          * @description This never touches the printer. The job ends in `ready`, holding a slice result (time, grams, preview, slot mapping) for the user to review. Then `POST /jobs/{id}/send` or `/print`.
-         *     Material is requested by type (and optionally colour), not by slot. The bridge resolves slots against the loaded spools (`docs/rewrite/jobs.md` §4). An unresolvable or ambiguous mapping does not fail creation: it shows in `slot_mapping.status`, and `/print` then needs an explicit mapping.
+         *     Material is requested by type (and optionally colour), not by slot. The bridge resolves slots against the loaded spools (`docs/jobs.md` §4). An unresolvable or ambiguous mapping does not fail creation: it shows in `slot_mapping.status`, and `/print` then needs an explicit mapping.
          */
         post: operations["createJob"];
         delete?: never;
@@ -726,17 +725,17 @@ export interface paths {
         put?: never;
         /**
          * Start printing. Requires an explicit human confirmation that the bed is clear and the plate is in place.
-         * @description Allowed from `ready` or `sent`. This is the single start function that `/printer/print/start` also uses; the per-origin check table is `docs/rewrite/jobs.md` §3. For this operation the bridge enforces:
+         * @description Allowed from `ready` or `sent`. This is the single start function that `/printer/print/start` also uses; the per-origin check table is `docs/jobs.md` §3. For this operation the bridge enforces:
          *     1. `confirmation` is present and `bed_clear` and `plate_in_place` are both `true`. A missing `confirmation` or a missing or `false` flag answers `422 confirmation_required`; this check runs before schema field errors.
          *     2. `confirmed_via` belongs to the calling listener: `ui_dialog` on the UI listener, `mcp_elicitation` or `mcp_review` on the MCP listener (otherwise `422 validation_failed`). The stored audit record therefore cannot claim a UI dialog for an MCP call.
          *     3. When `job.slice` is non-null, `slice_id` is required and equals `job.slice.slice_id`, so the user confirmed the result they saw (otherwise `409 slice_mismatch`). When `job.slice` is null (G-code and OrcaSlicer jobs, whose content is fixed by `file_id`), `slice_id` must be absent (otherwise `422 validation_failed`).
          *     4. The link is online and the printer phase is `idle`, `finished`, `cancelled` or `failed` (otherwise `409 printer_offline` or `printer_busy`). A terminal phase may be the previous print's lingering report; `api/events.md` §6 keeps it from closing this job.
          *     5. No other job is active (`starting`, `preparing`, `printing`, `paused`, or `sending` toward a print; otherwise `409 job_conflict`).
-         *     6. The job's slot mapping (or the request's explicit `slot_mapping`) points every used paint at a currently loaded slot of the same material family, re-validated against live slots (otherwise `409 slots_changed` or `422 mapping_unresolved`).
+         *     6. The job's slot mapping (or the request's explicit `slot_mapping`) points every used paint at a currently loaded slot of the same material family, re-validated against live slots (otherwise `409 slots_changed`, whose `detail` names the slot and the material, or `422 mapping_unresolved`).
          *
-         *     The caller's listener becomes the job's `origin` (`docs/rewrite/jobs.md` §3a). Then:
-         *     - File on printer storage: the bridge publishes one `print/start` built by the single payload builder (`docs/rewrite/protocol.md` §8.4) and the job is `starting`.
-         *     - File not on printer storage (a `ready` job, or a `sent` job the printer deleted; upstream rc2 re-upload rule, `bridge_endpoints.py:861-879`): the job is `sending` with the confirmation stored, and the response does not wait for the upload. After a successful upload the bridge re-checks rules 4-5, publishes `print/start` and moves to `starting`. On failure the job returns to `ready` with `last_error` and the confirmation is cleared.
+         *     The caller's listener becomes the job's `origin` (`docs/jobs.md` §3a). Then:
+         *     - File on printer storage: the bridge publishes one `print/start` built by the single payload builder (`docs/protocol.md` §8.4) and the job is `starting`.
+         *     - File not on printer storage (a `ready` job, or a `sent` job whose file was deleted from the printer): the job is `sending` with the confirmation stored, and the response does not wait for the upload. After a successful upload the bridge re-checks rules 4 and 6, publishes `print/start` and moves to `starting`. On failure the job returns to `ready` with `last_error` and the confirmation is cleared.
          *
          *     A start is confirmed by printer reports, not by the MQTT reply (`api/events.md` §6). The 90 s confirmation window starts when `print/start` is published, never during the upload.
          */
@@ -775,7 +774,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused print (MQTT `print/resume`).
-         * @description For MCP origin the Worker should ask the user first; a pause raised by the printer (for example filament runout) usually needs a physical fix.
+         * @description An MCP client should ask the user first: a pause raised by the printer (for example filament runout) usually needs a physical fix.
          */
         post: operations["resumeJob"];
         delete?: never;
@@ -850,12 +849,11 @@ export interface paths {
         };
         /**
          * Server-Sent Events for the UI. Pushes state snapshots and event log entries.
-         * @description Replaces the UI's 2 s `/api/state` polling and the `/api/log/stream` ring-buffer replay (ui-config report §4, §5.9).
-         *     - On connect, sends `event: state` with the full PrinterState, then every event log entry after `Last-Event-ID` (or after `?after=`; without either, from now).
+         * @description - On connect, sends `event: state` with the full PrinterState, then every event log entry after `Last-Event-ID` (or after `?after=`; without either, from now).
          *     - `event: state` is sent on change and coalesced to at most 2 per second. Each one carries the full snapshot, so a client never has to merge partial updates.
          *     - `event: log` carries one event-log entry (`schemas/event.json`). Its SSE `id` is the cursor after that entry, so the browser's automatic reconnect resumes exactly.
          *     - `event: job` carries a Job whenever a job row changes, including progress, for the UI's live job card. It has no SSE id and is not replayed.
-         *     - A `: keepalive` comment is sent every 15 s. The server never closes the stream on idle (upstream closes after 25 s, `bridge_endpoints.py:2458-2484`).
+         *     - A `: keepalive` comment is sent every 15 s. The server never closes the stream on idle.
          *     EventSource cannot send headers, so browsers use `?token=` (streamToken, scope `stream`).
          */
         get: operations["streamUpdates"];
@@ -922,7 +920,7 @@ export interface components {
             };
         };
         /**
-         * @description nix: the binary is in the Nix store and is updated only by the server-config pipeline. standalone: a release binary outside Nix (update by hand). dev: a local build (no update check).
+         * @description nix: the binary is in the Nix store and is updated only by the pipeline of server-config, the repository that deploys it (docs/update.md §3). standalone: a release binary outside Nix (update by hand). dev: a local build (no update check).
          * @enum {string}
          */
         InstallMode: "nix" | "standalone" | "dev";
@@ -967,17 +965,17 @@ export interface components {
             /** @default Balanced Fast 0.20 @Kobra X */
             default_process_preset: string;
             /**
-             * @description Default for print/start task_settings.auto_leveling (live value 1).
+             * @description Default for print/start task_settings.auto_leveling.
              * @default true
              */
             auto_leveling: boolean;
             /**
-             * @description print/start task_settings.vibration_compensation, set by the single builder (protocol.md §8.4). Upstream user setting (`config_loader.py:71,136`; `bridge_endpoints.py:1133,2162`); live value 0.
+             * @description print/start task_settings.vibration_compensation, set by the single builder (protocol.md §8.4).
              * @default false
              */
             vibration_compensation: boolean;
             /**
-             * @description Send video/startCapture when a print starts. Server-side only (upstream duplicates it in the UI).
+             * @description Send video/startCapture when a print starts. The bridge does this, not the UI.
              * @default false
              */
             camera_on_print: boolean;
@@ -992,7 +990,7 @@ export interface components {
              */
             tip_forming_after_feed: boolean;
             /**
-             * @description hash_suffix: `<stem>-<sha256[0:8]>.gcode` on printer storage (no collisions). original: keep the upload name (collides like upstream).
+             * @description hash_suffix: `<stem>-<sha256[0:8]>.gcode` on printer storage (no collisions). original: keep the upload name, so two files with the same name collide.
              * @default hash_suffix
              * @enum {string}
              */
@@ -1027,7 +1025,7 @@ export interface components {
             active_job_id: string | null;
             /** @description null when no print is active. */
             progress: {
-                /** @description Frozen during preparation steps (upstream issue 102). */
+                /** @description Frozen during preparation steps, which report a progress of their own and would make it jump. */
                 fraction: number;
                 layer: number | null;
                 total_layers: number | null;
@@ -1046,7 +1044,7 @@ export interface components {
             fan: {
                 part_cooling_percent: number | null;
             };
-            /** @description on and brightness_percent come only from light/report; null until the first one. No query returns the light state (info/report has no light field), and whether light/report follows light/control is unverified (README §5). */
+            /** @description on and brightness_percent come only from light/report; null until the first one. No query returns the light state (info/report has no light field), and whether light/report follows light/control is unverified. */
             light: {
                 on: boolean | null;
                 brightness_percent: number | null;
@@ -1096,7 +1094,7 @@ export interface components {
         /** @enum {string} */
         SpeedMode: "quiet" | "normal" | "sport";
         /**
-         * @description Topology detected from multiColorBox box ids (`bridge_ams.py:93-110`). The live Kobra X reports toolhead (box id -1).
+         * @description Topology detected from multiColorBox box ids. toolhead: only box id -1, which the Kobra X reports, or no box yet. ace_direct: only ids from 0 up. ace_hub: both.
          * @enum {string}
          */
         FilamentMode: "toolhead" | "ace_direct" | "ace_hub";
@@ -1104,15 +1102,15 @@ export interface components {
             /** @description Global slot index; equals ams_index for print/start in toolhead mode. */
             index: number;
             /**
-             * @description loaded = raw status 5 (the only value upstream understands); empty when the printer reports a status other than 5 for a slot without material; unknown for any other combination.
+             * @description loaded = raw status 5. empty = raw status 4 (unverified on the printer). unknown = any other value.
              * @enum {string}
              */
             status: "loaded" | "empty" | "unknown";
             raw_status: number | null;
-            /** @description Printer-reported type, verbatim (may be a combined RFID string such as "GEEETECH PLA Bas", upstream issue 101). */
+            /** @description Printer-reported type, verbatim (may be a combined RFID string such as "GEEETECH PLA Bas"). */
             material: string | null;
             /**
-             * @description Normalized family (`bridge_ams.py:554-587`).
+             * @description Family the bridge derives from material.
              * @example PLA
              */
             material_family: string | null;
@@ -1183,10 +1181,10 @@ export interface components {
             layer_height_mm: number | null;
             first_layer_height_mm: number | null;
             layer_count: number | null;
-            /** @description One entry per filament channel (T-number) in the G-code. Upstream calls this slot_index, which collides with the AMS slot (files report §3). */
+            /** @description One entry per filament channel (T-number) in the G-code. It is not a slot number: the job's slot mapping joins the two. */
             paints: components["schemas"]["Paint"][];
             total_grams: number | null;
-            /** @description Object names for skip (from the G-code labels when present; upstream gets them from the printer's file/fileDetails). */
+            /** @description Object names from the G-code's labels. Empty when it has none. */
             objects: string[];
         };
         ModelMetadata: {
@@ -1231,7 +1229,7 @@ export interface components {
             }[];
         };
         MaterialRequest: {
-            /** @description Which filament channel this request is for. Omitted means channel 0. A model takes up to four, numbered from 0 without gaps (docs/rewrite/README.md D4). */
+            /** @description Which filament channel this request is for. Omitted means channel 0. A model takes up to four, numbered from 0 without gaps (docs/design.md D4). */
             paint_index?: number;
             /**
              * @description Material family or variant as the user names it (PLA, PLA Matte, PETG).
@@ -1396,7 +1394,7 @@ export interface components {
             }[];
             /** @description Defaults to preferences.auto_leveling. */
             auto_leveling?: boolean;
-            /** @description Objects to exclude before printing. Not in v1, which answers 422 validation_failed when this array is non-empty (docs/rewrite/README.md D5). */
+            /** @description Objects to exclude before printing. Not supported: a non-empty array answers 422 validation_failed (docs/design.md D5). */
             skip_objects?: string[];
         };
         SlotMapping: {
@@ -1410,7 +1408,7 @@ export interface components {
                 requested: components["schemas"]["MaterialRequest"];
                 slot_index: number | null;
                 /**
-                 * @description positional: OrcaSlicer upload, paint N → slot N (docs/rewrite/jobs.md §4).
+                 * @description positional: OrcaSlicer upload, paint N → slot N (docs/jobs.md §4).
                  * @enum {string|null}
                  */
                 resolution: "explicit" | "only_match" | "best_color" | "positional" | null;
@@ -1487,7 +1485,7 @@ export interface components {
             retry_at: components["schemas"]["Timestamp"] | null;
         };
         /**
-         * @description State of the single MQTT connection supervisor (docs/rewrite/protocol.md section 5).
+         * @description State of the single MQTT connection supervisor (docs/protocol.md section 5).
          * @enum {string}
          */
         LinkStatus: "online" | "connecting" | "offline";
@@ -1503,28 +1501,28 @@ export interface components {
          */
         LinkReason: "credentials_rejected" | "unreachable" | "session_dropped" | "tls_failed" | null;
         /**
-         * @description Stable projection of the printer's raw MQTT state string. Mapping table in docs/rewrite/protocol.md section 7. unknown is used while the link is not online or before the first report.
+         * @description Stable projection of the printer's raw MQTT state string. Mapping table in docs/protocol.md section 7. unknown is used while the link is not online or before the first report.
          * @enum {string}
          */
         PrinterPhase: "idle" | "busy" | "preparing" | "printing" | "pausing" | "paused" | "resuming" | "stopping" | "finished" | "cancelled" | "failed" | "unknown";
         /**
-         * @description sRGB colour as #RRGGBB, upper case. Same format as /kx/filament/slots color_hex (api/fixtures/live-0.9.29/kx_filament_slots.json).
+         * @description sRGB colour as #RRGGBB, upper case.
          * @example #212721
          */
         ColorHex: string;
         /**
-         * @description Job lifecycle status. See docs/rewrite/jobs.md for the allowed transitions. Terminal: slice_failed, completed, cancelled, failed, lost, discarded.
+         * @description Job lifecycle status. See docs/jobs.md for the allowed transitions. Terminal: slice_failed, completed, cancelled, failed, lost, discarded.
          * @enum {string}
          */
         JobStatus: "slicing" | "slice_failed" | "ready" | "sending" | "sent" | "starting" | "preparing" | "printing" | "paused" | "completed" | "cancelled" | "failed" | "lost" | "discarded";
         /**
-         * @description Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/rewrite/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client), and history imported from the upstream store, whose starter is unknown.
+         * @description Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client).
          * @enum {string}
          */
         JobOrigin: "mcp" | "ui" | "orca" | "printer";
         JobError: {
             /**
-             * @description Stable bridge error code, e.g. slicer_failed, print_start_unconfirmed, printer_failed, printer_rejected, upload_failed, upload_interrupted, lost_track.
+             * @description Stable bridge error code: slicer_failed, slicer_timeout, model_invalid, print_start_unconfirmed, printer_failed, printer_rejected, printer_paused, upload_failed, upload_interrupted or lost_track.
              * @example printer_failed
              */
             code: string;
@@ -1533,7 +1531,7 @@ export interface components {
             printer_code?: number | null;
             /**
              * Format: uri
-             * @description https://wiki.anycubic.com/en/error-codes/<code>-code when printer_code is non-zero (same link the 1.0.0-rc2 UI builds, web/themes/default/app.js:1580-1583).
+             * @description https://wiki.anycubic.com/en/error-codes/<code>-code when printer_code is non-zero.
              */
             help_url?: string | null;
         } | null;
@@ -1554,13 +1552,13 @@ export interface components {
             file_id: string | null;
             /** @description Name of the G-code on printer storage, once known. */
             printer_filename: string | null;
-            /** @description Process preset used to slice, e.g. "Balanced Fast 0.20 @Kobra X". null for jobs created from G-code or observed jobs. */
+            /** @description Process preset used to slice, e.g. "Balanced Fast 0.20 @Kobra X". For G-code, the preset its header names. null when that is absent, and for observed jobs. */
             process_preset: string | null;
             /** @description Print progress fraction at the time of the transition. null before printing starts. */
             progress: number | null;
             /** @description Printer's remaining-time estimate in seconds (MQTT remain_time is minutes, converted). */
             estimated_remaining_s: number | null;
-            /** @description When the printer confirmed the start (entered preparing or printing). */
+            /** @description When the printer first showed evidence of the start (api/events.md section 6). */
             started_at: components["schemas"]["Timestamp"] | null;
             /** @description Set on terminal statuses. */
             ended_at: components["schemas"]["Timestamp"] | null;
@@ -1648,7 +1646,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Missing or invalid token (`unauthorized`), or token scope does not allow this operation (`forbidden`, 403 on the MCP listener). */
+        /** @description Missing or invalid token (`unauthorized`), or the token of the other listener (`forbidden`, sent with status 403). */
         Unauthorized: {
             headers: {
                 [name: string]: unknown;
@@ -1922,7 +1920,7 @@ export interface operations {
         responses: {
             202: components["responses"]["CommandAccepted"];
             401: components["responses"]["Unauthorized"];
-            /** @description `printer_offline`, or `no_active_print` (speed mode applies only to a running print). */
+            /** @description `printer_offline`, `no_active_print` (speed mode applies only to a running print), or `printer_busy` (the printer has not reported the print's task id yet). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1964,7 +1962,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Listing. `api/fixtures/live-0.9.29/kx_printer-files.json` shows the upstream shape (timestamps in ms). */
+            /** @description Listing. The totals come from `buried/report`, so they are null until the first print after the bridge starts. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2376,7 +2374,7 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": {
-                    /** @description Extension decides the kind (.gcode, .3mf, .stl; case-insensitive). .bgcode and .gcode.3mf are rejected in v1. */
+                    /** @description Extension decides the kind (.gcode, .3mf, .stl; case-insensitive). .bgcode and .gcode.3mf are refused with 415. */
                     file: string;
                     /** @description Display name override. Defaults to the part's filename. */
                     filename?: string;
@@ -2535,7 +2533,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
         };
     };
     getFileToolpath: {
@@ -2560,7 +2558,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
         };
     };
     listPresets: {

@@ -904,8 +904,8 @@ fn slot_update_distinguishes_null_from_missing_profile() {
     assert_eq!(to_json(&cleared), json!({"profile_id": null}));
 }
 
-/// Regression for README decision C10: a partial preferences save must not
-/// reset the fields it does not name (upstream wiped `printer_name`).
+/// Regression: a partial preferences save must not reset the fields it does
+/// not name (docs/design.md C10).
 #[test]
 fn preferences_patch_changes_only_named_fields() {
     let current = Preferences { vibration_compensation: true, ..Preferences::default() };
@@ -915,8 +915,8 @@ fn preferences_patch_changes_only_named_fields() {
     assert!(PreferencesPatch::default().validate().is_err(), "minProperties: 1");
 }
 
-/// Scope item 22 and decision D7: upload kinds come from the extension,
-/// case-insensitively; `.gcode.3mf` and `.bgcode` are rejected.
+/// Upload kinds come from the extension, case-insensitively; `.gcode.3mf`
+/// (docs/design.md D7) and `.bgcode` are rejected.
 #[test]
 fn file_kind_follows_the_extension() {
     let cases = [

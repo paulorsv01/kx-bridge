@@ -55,7 +55,7 @@ mod tests {
         assert_eq!(Cursor::decode("djE6azdmM3E5OjEy"), Some(Cursor { epoch: "k7f3q9".into(), seq: 12 }));
     }
 
-    /// Scope item 47: malformed cursors are rejected, never guessed.
+    /// Malformed cursors are rejected, never guessed.
     #[test]
     fn malformed_cursors_do_not_decode() {
         for raw in ["", "!!!", "djE6", &URL_SAFE_NO_PAD.encode("v2:abc:1"), &URL_SAFE_NO_PAD.encode("v1:abc:x")] {

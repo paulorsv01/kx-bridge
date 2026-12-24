@@ -1,6 +1,6 @@
-//! Server-side slicing with the pinned OrcaSlicer CLI (docs/rewrite/jobs.md
-//! §5, scope items 30-32): a model file as it comes with one filament, or a
-//! plate laid out by hand with several.
+//! Server-side slicing with the pinned OrcaSlicer CLI (docs/jobs.md
+//! §5): a model file as it comes with one filament, or a plate laid out by
+//! hand with several.
 //!
 //! The CLI only ever writes G-code here. Its 3MF export needs OpenGL and
 //! crashes without a display, so the preview is added by [`thumbnail`].
@@ -30,7 +30,7 @@ use presets::{Filament, Preset, Presets};
 /// Settings of [`OrcaSlicer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlicerConfig {
-    /// The pinned OrcaSlicer CLI (from Nix).
+    /// The OrcaSlicer CLI, the build named in `presets/manifest.json`.
     pub binary: PathBuf,
     /// `presets/` of the repository.
     pub presets_dir: PathBuf,

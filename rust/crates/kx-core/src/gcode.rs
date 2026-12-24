@@ -25,8 +25,7 @@ pub struct Scan {
     injection: Option<Injection>,
 }
 
-/// Where and what to insert so the touchscreen offers a spool mapping
-/// (upstream issue 109).
+/// Where and what to insert so the touchscreen offers a spool mapping.
 #[derive(Debug, PartialEq, Eq)]
 struct Injection {
     /// Byte offset of the `; HEADER_BLOCK_END` line.
@@ -398,7 +397,7 @@ mod tests {
 
     const PETG: &str = r#"; paint_info = [{"material_type":"PETG","paint_color":[239,240,241],"paint_index":2}]"#;
 
-    /// Scope item 25: the format the touchscreen reads, injected once.
+    /// The format the touchscreen reads, injected once.
     #[test]
     fn paint_info_goes_into_the_header_and_the_end_once() {
         let (_, out) = stored(&Export::default().bytes());
@@ -431,7 +430,7 @@ mod tests {
         }
     }
 
-    /// Scope item 26, on real OrcaSlicer CLI output.
+    /// Every field, on real OrcaSlicer CLI output.
     #[test]
     fn metadata_comes_from_the_orca_cli_output() {
         let path =

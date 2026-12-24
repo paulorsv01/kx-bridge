@@ -50,7 +50,7 @@ impl IntoResponse for ApiError {
 }
 
 /// An error on a Moonraker route, in the shape OrcaSlicer turns into a
-/// readable message (`orca: Utils/PrintHost.cpp:134-208`).
+/// readable message (moonraker-compat §2.10).
 #[derive(Debug, Clone)]
 pub(crate) struct OrcaError {
     status: StatusCode,

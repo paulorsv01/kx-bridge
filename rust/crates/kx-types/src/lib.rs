@@ -1,10 +1,10 @@
 //! Serde types for the KX-Bridge v2 contract.
 //!
 //! One Rust type per DTO, enum and event in `api/openapi.yaml` and
-//! `api/schemas/*.json`. This crate is
-//! data only: no I/O, no async, no business rules beyond value validation
-//! (patterns, ranges) and the few lookups the contract states as fixed tables
-//! (problem code -> HTTP status, terminal statuses).
+//! `api/schemas/*.json`. This crate is data only: no I/O, no async, no
+//! business rules beyond value validation (patterns, ranges) and the few
+//! lookups the contract states as fixed tables (problem code -> HTTP status,
+//! terminal statuses).
 //!
 //! Conventions, from the contract:
 //! - Field names are snake_case, exactly as on the wire.
