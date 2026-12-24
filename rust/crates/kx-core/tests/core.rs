@@ -43,7 +43,9 @@ struct FakeLink {
 
 impl FakeLink {
     fn report(&self, report: Report) {
-        self.reports.send(Inbound { received_at: now(), msgid: None, report }).unwrap();
+        // A report from the same millisecond as a command is no answer to it.
+        let received_at = now().saturating_add(Duration::from_millis(1));
+        self.reports.send(Inbound { received_at, msgid: None, report }).unwrap();
     }
 
     fn info(&self, state: &str) {
