@@ -220,6 +220,8 @@ Rules [V] `bridge_endpoints.py:1112-1141`, `bridge_ams.py:260-344`:
 [V] `kobrax_client.py:743-842`:
 - The upload URL comes from `info/report data.urls.fileUploadurl` (`http://ip:18910/gcode_upload?s=<token>`). A URL without `?s=` is an error.
 - `POST` multipart with fields `filename` and `gcode`. Headers: spoofed Anycubic Slicer Next (`User-Agent: AnycubicSlicerNext/1.3.9.4`, `X-BBL-*`) and `X-File-Length`.
+- `Content-Type` and `Content-Length` must be capitalized. In lowercase, firmware 1.2.0.6 answers `{"code":19005,"message":"Parsing form fail"}` and closes the connection before it reads the file. The case of `X-File-Length` does not matter. [V] compared on the printer, 2026-12-23
+- A wrong token gets status 401 and code 19000, also before the file is read, so the sender may only see a connection reset. [V] same test
 - Timeouts: connect 10 s, no limit on send, read 180 s. Stream the body from disk and never buffer 47 MB in memory (the largest live file is 47 023 682 bytes, `api/fixtures/live-0.9.29/kx_printer-files.json`).
 - The response is JSON. A non-success response raises `upload_failed`.
 

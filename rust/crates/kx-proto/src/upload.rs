@@ -46,6 +46,8 @@ pub async fn upload(host: &str, http_port: u16, token: &str, request: &UploadReq
 
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
+        // The firmware does not find `content-type` and `content-length` in lowercase.
+        .http1_title_case_headers()
         .no_proxy()
         .build()
         .map_err(|e| UploadError::Io(e.to_string()))?;
@@ -111,7 +113,34 @@ fn check_answer(body: &[u8]) -> Result<(), UploadError> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
     use super::*;
+
+    /// Firmware 1.2.0.6 answers "Parsing form fail" to lowercase names.
+    #[tokio::test]
+    async fn header_names_are_capitalized() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let printer = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            while !received.ends_with(b"--\r\n") {
+                assert_ne!(socket.read_buf(&mut received).await.unwrap(), 0, "the form ended early");
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n{\"code\":200}").await.unwrap();
+            String::from_utf8(received).unwrap()
+        });
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "G28\n").unwrap();
+        let request =
+            UploadRequest { path: file.path().to_owned(), printer_filename: "a.gcode".to_owned(), size_bytes: 4 };
+        upload("127.0.0.1", port, "tok", &request).await.unwrap();
+        let received = printer.await.unwrap();
+        for name in ["\r\nContent-Type: multipart/form-data", "\r\nContent-Length: "] {
+            assert!(received.contains(name), "{name:?} is missing in {received}");
+        }
+    }
 
     #[test]
     fn the_answer_decides_success() {
