@@ -19,8 +19,8 @@ Versions follow semver precedence. Drafts and prereleases are never offered as a
 
 - **When:** 5 minutes after the start and then every 6 hours, from the `releases/latest` endpoint of GitHub. `POST /api/v2/system/update/check` does it on demand, at most once per 60 s. Each request to GitHub has 15 s.
 - **Where the answer lives:** in SQLite. `GET /api/v2/system/update` reads only that, so a slow GitHub never delays the interface. A failed check keeps the last known release and sets `check_error`.
-- **Token:** the check needs a fine-grained, read-only GitHub token (Contents and Metadata of this repository). The bridge reads it from a file and never returns it. The file is `github_token_file` in `[update]` of the configuration, or `services.kx-bridge.credentials.github-token` in the NixOS module. Without it nothing is checked, and everything else works.
-- **`check_error.code`:** `no_token`, `github_unreachable`, `github_rejected`, `rate_limited` or `no_releases`. GitHub answers 404 both when there is no release and when the token cannot read the repository, so `no_releases` covers the two.
+- **No account is needed.** This repository is public.
+- **`check_error.code`:** `github_unreachable`, `github_rejected`, `rate_limited` or `no_releases`.
 - **`install_mode`** is set when the binary is built, by `KX_INSTALL_MODE`, and decides `apply.mode`:
 
   | `install_mode` | Built by | `apply.mode` |
@@ -52,12 +52,14 @@ If the server's configuration is in a GitHub repository, a release can open the 
    | Secret | `DEPLOY_TOKEN` | A fine-grained token with write access to Contents and Pull requests of that repository only |
 
    Without the variable, the release skips this step. With the variable and no secret, the step fails. The release itself is already out when this step runs, so a mistake here does not hold it back.
-3. **Tell the bridge where to look**, so that it can link to the open pull request. Its GitHub token then also needs read access to Pull requests of that repository.
+3. **Tell the bridge where to look**, so that it can link to the open pull request:
 
    ```toml
    [update]
    deploy_repository = "<owner>/<repository>"
    ```
+
+   If that repository is private, the bridge also needs a fine-grained token with read access to its Pull requests. It reads the token from a file: `github_token_file` in `[update]`, or `services.kx-bridge.credentials.github-token` in the NixOS module.
 
    In the NixOS module this is `services.kx-bridge.settings.update.deploy_repository`.
 

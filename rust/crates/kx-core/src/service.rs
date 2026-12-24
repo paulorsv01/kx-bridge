@@ -142,6 +142,7 @@ pub async fn start(config: CoreConfig, deps: CoreDeps) -> Result<Service, StartE
     let checker = Checker {
         api: GITHUB_API.to_owned(),
         token: config.github_token.clone(),
+        deploy_repository: config.deploy_repository.clone(),
         version: config.version.clone(),
         install_mode: config.install_mode,
     };

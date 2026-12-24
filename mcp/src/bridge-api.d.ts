@@ -947,7 +947,7 @@ export interface components {
             checked_at: components["schemas"]["Timestamp"] | null;
             check_error: {
                 /** @enum {string} */
-                code: "no_token" | "github_unreachable" | "github_rejected" | "rate_limited" | "no_releases";
+                code: "github_unreachable" | "github_rejected" | "rate_limited" | "no_releases";
                 message: string;
             } | null;
             apply: {

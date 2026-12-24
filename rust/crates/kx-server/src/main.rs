@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use kx_core::ports::SystemClock;
-use kx_core::{CoreConfig, CoreDeps, GithubToken};
+use kx_core::{CoreConfig, CoreDeps};
 use kx_proto::{CameraConfig, FfmpegCamera, KobraLink, MqttCredentials, ProtoConfig, ServerCertPin};
 use kx_server::config::{Config, secret};
 use kx_slicer::{OrcaSlicer, SlicerConfig};
@@ -126,12 +126,8 @@ fn core_config(config: &Config) -> anyhow::Result<CoreConfig> {
         model_id: config.printer.mode_id.clone(),
         device_id: config.printer.device_id.clone().unwrap_or_default(),
         ui_port: config.listen.ui.port(),
-        github_token: match &config.update.github_token_file {
-            Some(file) => {
-                Some(GithubToken { value: secret(file)?, deploy_repository: config.update.deploy_repository.clone() })
-            }
-            None => None,
-        },
+        deploy_repository: config.update.deploy_repository.clone(),
+        github_token: config.update.github_token_file.as_deref().map(secret).transpose()?,
     })
 }
 

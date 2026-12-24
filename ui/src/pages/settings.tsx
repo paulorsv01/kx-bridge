@@ -251,9 +251,7 @@ function Updates() {
             {news
               ? apply.instructions
               : check_error
-                ? check_error.code === 'no_token'
-                  ? t.settings.noToken
-                  : check_error.message
+                ? check_error.message
                 : checked_at
                   ? `${t.settings.upToDate} ${t.settings.checkedAt(format.dateTime(checked_at))}`
                   : t.settings.neverChecked}
@@ -272,7 +270,7 @@ function Updates() {
           )}
           <Button
             icon={ArrowPathIcon}
-            disabled={busy || check_error?.code === 'no_token'}
+            disabled={busy}
             onClick={() => run(() => api.checkForUpdate().then((status) => client.setQueryData(keys.update, status)))}
           >
             {t.settings.check}

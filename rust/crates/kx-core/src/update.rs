@@ -10,8 +10,6 @@ use reqwest::StatusCode;
 use semver::Version;
 use serde::Deserialize;
 
-use crate::GithubToken;
-
 pub const GITHUB_API: &str = "https://api.github.com";
 /// Where the releases are.
 const REPOSITORY: &str = "paulorsv01/kx-bridge";
@@ -19,7 +17,11 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Checker {
     pub api: String,
-    pub token: Option<GithubToken>,
+    /// Only for a deployment repository that is private.
+    pub token: Option<String>,
+    /// `owner/repository` where a pull request may bring a new version to the
+    /// server (docs/update.md §3).
+    pub deploy_repository: Option<String>,
     pub version: String,
     pub install_mode: InstallMode,
 }
@@ -51,12 +53,7 @@ impl Checker {
             None => (None, None, None, None),
         };
         let update_available = latest.as_ref().is_some_and(|l| is_newer(&l.version, &self.version));
-        let check_error = match (self.install_mode, &self.token) {
-            (InstallMode::Dev, _) => None,
-            (_, None) => Some(failure(UpdateCheckErrorCode::NoToken, "no GitHub token is configured")),
-            // Left by a run without a token.
-            (_, Some(_)) => check_error.filter(|e| e.code != UpdateCheckErrorCode::NoToken),
-        };
+        let check_error = check_error.filter(|_| self.install_mode != InstallMode::Dev);
         UpdateStatus {
             current_version: self.version.clone(),
             install_mode: self.install_mode,
@@ -85,10 +82,10 @@ impl Checker {
     /// Asks GitHub. A failure keeps what was known and says why.
     pub async fn check(&self, cached: Option<UpdateStatus>, now: Timestamp) -> UpdateStatus {
         let mut status = self.status(cached);
-        let Some(token) = self.token.as_ref().filter(|_| self.install_mode != InstallMode::Dev) else {
+        if self.install_mode == InstallMode::Dev {
             return status;
-        };
-        match self.latest_release(&token.value).await {
+        }
+        match self.latest_release().await {
             Ok(latest) => {
                 status.latest = Some(latest);
                 status.checked_at = Some(now);
@@ -103,24 +100,24 @@ impl Checker {
         }
         if status.update_available && self.install_mode == InstallMode::Nix {
             let version = status.latest.as_ref().map(|l| l.version.clone()).unwrap_or_default();
-            status.apply.pipeline_pr_url = self.bump_pull_request(token, &version).await;
+            status.apply.pipeline_pr_url = self.bump_pull_request(&version).await;
         }
         status
     }
 
-    async fn get(&self, token: &str, path: &str) -> Result<reqwest::Response, UpdateCheckError> {
+    async fn get(&self, path: &str, token: Option<&str>) -> Result<reqwest::Response, UpdateCheckError> {
         let unreachable = |e: reqwest::Error| {
             failure(UpdateCheckErrorCode::GithubUnreachable, format!("GitHub did not answer: {}", e.without_url()))
         };
         let client = reqwest::Client::builder().timeout(TIMEOUT).build().map_err(unreachable)?;
-        let response = client
+        let mut request = client
             .get(format!("{}{path}", self.api))
-            .bearer_auth(token)
             .header("accept", "application/vnd.github+json")
-            .header("user-agent", "kx-bridge")
-            .send()
-            .await
-            .map_err(unreachable)?;
+            .header("user-agent", "kx-bridge");
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -131,10 +128,7 @@ impl Checker {
             StatusCode::FORBIDDEN if !has_quota => {
                 failure(UpdateCheckErrorCode::RateLimited, "GitHub rate limit reached")
             }
-            StatusCode::NOT_FOUND => failure(
-                UpdateCheckErrorCode::NoReleases,
-                "no release was found (or the token cannot read the repository)",
-            ),
+            StatusCode::NOT_FOUND => failure(UpdateCheckErrorCode::NoReleases, "there is no release yet"),
             s if s.is_server_error() => {
                 failure(UpdateCheckErrorCode::GithubUnreachable, format!("GitHub answered HTTP {}", s.as_u16()))
             }
@@ -142,8 +136,8 @@ impl Checker {
         })
     }
 
-    async fn latest_release(&self, token: &str) -> Result<ReleaseInfo, UpdateCheckError> {
-        let response = self.get(token, &format!("/repos/{REPOSITORY}/releases/latest")).await?;
+    async fn latest_release(&self) -> Result<ReleaseInfo, UpdateCheckError> {
+        let response = self.get(&format!("/repos/{REPOSITORY}/releases/latest"), None).await?;
         let release: Release = response
             .json()
             .await
@@ -161,11 +155,11 @@ impl Checker {
         }
     }
 
-    async fn bump_pull_request(&self, token: &GithubToken, version: &str) -> Option<String> {
-        let repository = token.deploy_repository.as_deref()?;
+    async fn bump_pull_request(&self, version: &str) -> Option<String> {
+        let repository = self.deploy_repository.as_deref()?;
         let (owner, _) = repository.split_once('/')?;
         let path = format!("/repos/{repository}/pulls?state=open&head={owner}:kx-bridge/v{version}");
-        let found: Vec<PullRequest> = self.get(&token.value, &path).await.ok()?.json().await.ok()?;
+        let found: Vec<PullRequest> = self.get(&path, self.token.as_deref()).await.ok()?.json().await.ok()?;
         found.into_iter().next().map(|pr| pr.html_url)
     }
 }
@@ -216,8 +210,13 @@ mod tests {
     }
 
     fn checker(api: String, install_mode: InstallMode) -> Checker {
-        let token = GithubToken { value: "t".into(), deploy_repository: Some("someone/server".into()) };
-        Checker { api, token: Some(token), version: "2.0.0".into(), install_mode }
+        Checker {
+            api,
+            token: None,
+            deploy_repository: Some("someone/server".into()),
+            version: "2.0.0".into(),
+            install_mode,
+        }
     }
 
     fn now() -> Timestamp {
@@ -259,8 +258,7 @@ mod tests {
     async fn without_a_deployment_repository_no_pull_request_is_looked_for() {
         let answers = vec![("200 OK", RELEASE), ("200 OK", r#"[{"html_url":"https://github.com/pr/7"}]"#)];
         let (api, mut requests) = github_log(answers).await;
-        let token = GithubToken { value: "t".into(), deploy_repository: None };
-        let status = Checker { token: Some(token), ..checker(api, InstallMode::Nix) }.check(None, now()).await;
+        let status = Checker { deploy_repository: None, ..checker(api, InstallMode::Nix) }.check(None, now()).await;
         assert_eq!((status.update_available, status.check_error, status.apply.pipeline_pr_url), (true, None, None));
         requests.recv().await.unwrap();
         assert!(requests.try_recv().is_err());
@@ -291,12 +289,11 @@ mod tests {
 
     /// Nothing listens on the address: a request would be `github_unreachable`.
     #[tokio::test]
-    async fn no_request_without_a_token_or_in_a_dev_build() {
-        let nowhere = "http://127.0.0.1:1".to_owned();
-        let tokenless = Checker { token: None, ..checker(nowhere.clone(), InstallMode::Nix) };
-        let status = tokenless.check(None, now()).await;
-        assert_eq!(status.check_error.unwrap().code, UpdateCheckErrorCode::NoToken);
-        assert_eq!(checker(nowhere, InstallMode::Dev).check(None, now()).await.check_error, None);
+    async fn a_dev_build_asks_nobody() {
+        assert_eq!(
+            checker("http://127.0.0.1:1".to_owned(), InstallMode::Dev).check(None, now()).await.check_error,
+            None
+        );
     }
 
     #[test]

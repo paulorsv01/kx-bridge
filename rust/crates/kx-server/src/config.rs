@@ -101,11 +101,11 @@ pub struct Slicer {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Update {
-    /// Read-only token for the releases of the bridge's repository.
-    pub github_token_file: Option<PathBuf>,
     /// `owner/repository` with the server's configuration, where a pull
     /// request may bring a new version (docs/update.md §3).
     pub deploy_repository: Option<String>,
+    /// Read-only token for that repository, if it is private.
+    pub github_token_file: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]

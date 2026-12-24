@@ -404,15 +404,15 @@ fn serialized_dtos_match_contract_schemas() {
     check_openapi("/components/schemas/UpdateStatus", "UpdateStatus", &update_status());
     check_openapi(
         "/components/schemas/UpdateStatus",
-        "UpdateStatus (no token)",
+        "UpdateStatus (failed check)",
         &UpdateStatus {
             install_mode: InstallMode::Dev,
             latest: None,
             update_available: false,
             checked_at: None,
             check_error: Some(UpdateCheckError {
-                code: UpdateCheckErrorCode::NoToken,
-                message: "not configured".into(),
+                code: UpdateCheckErrorCode::NoReleases,
+                message: "there is no release yet".into(),
             }),
             apply: UpdateApply { mode: ApplyMode::Disabled, instructions: String::new(), pipeline_pr_url: None },
             ..update_status()

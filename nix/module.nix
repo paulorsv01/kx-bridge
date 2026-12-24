@@ -53,7 +53,7 @@ in
       github-token = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "File with a read-only token for this repository's releases, and for the pull requests of settings.update.deploy_repository if that is set. Without it, the bridge does not check for updates.";
+        description = "File with a read-only token for the pull requests of settings.update.deploy_repository, if that repository is private.";
       };
     };
   };

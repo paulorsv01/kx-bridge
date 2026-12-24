@@ -490,7 +490,6 @@ export const t = {
     free: 'Free space',
     updates: 'Updates',
     upToDate: 'You are on the latest version.',
-    noToken: 'Update checks are not configured.',
     neverChecked: 'Not checked yet.',
     checkedAt: (date: string) => `Checked on ${date}.`,
     check: 'Check now',

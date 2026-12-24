@@ -88,8 +88,6 @@ The flake has the package, the slicer and a module with a sandboxed service.
    }
    ```
 
-   If the repository is private, Nix needs a read-only token for it, in `access-tokens` of `nix.conf`.
-
 2. **Write `printer.nix`:**
 
    ```nix
@@ -492,11 +490,7 @@ Compare `wrangler.jsonc` with your `wrangler.local.jsonc` when the new version c
 
 **It works when** Settings → System shows the new version, and the check of part 5 still answers `401`.
 
-**To be told of new versions** in Settings → Updates, give the bridge a read-only GitHub token (Contents and Metadata of the repository) in `/etc/kx-bridge/github-token`:
-- **On NixOS,** set `services.kx-bridge.credentials.github-token = "/etc/kx-bridge/github-token";`.
-- **Elsewhere,** add `LoadCredential=github-token:/etc/kx-bridge/github-token` to the service, remove the `#` before `github_token_file` in `/etc/kx-bridge.toml`, and restart.
-
-[update.md](update.md) has how that check works, and how a release can open a pull request on the repository with your server's configuration.
+**Settings → Updates tells you of new versions.** [update.md](update.md) says how it checks, and how a release can open a pull request on the repository with your server's configuration.
 
 ## 9. Undoing it
 

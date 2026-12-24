@@ -233,13 +233,14 @@ fn config(dir: &Path) -> CoreConfig {
     CoreConfig {
         data_dir: dir.to_owned(),
         version: "2.0.0".into(),
-        install_mode: InstallMode::Nix,
+        install_mode: InstallMode::Dev,
         settings_source: SettingsSource::Nix,
         printer_host: "printer.invalid".into(),
         mqtt_port: 9883,
         model_id: "20030".into(),
         device_id: "abcdef123456".into(),
         ui_port: 7125,
+        deploy_repository: None,
         github_token: None,
     }
 }
@@ -704,7 +705,7 @@ async fn system_info_shows_no_credentials() {
     assert_eq!(info.printer.device_id_suffix, "3456");
     assert!(info.data_dir_bytes_free > 0);
     let status = bench.core.check_for_update().await.unwrap();
-    assert_eq!(status.check_error.unwrap().code, kx_types::UpdateCheckErrorCode::NoToken);
+    assert_eq!(status.check_error, None);
     assert_eq!(bench.core.check_for_update().await.unwrap_err().code, ProblemCode::RateLimited);
 }
 

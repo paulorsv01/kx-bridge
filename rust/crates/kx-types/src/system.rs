@@ -109,7 +109,6 @@ pub struct ReleaseInfo {
 string_enum! {
     /// `UpdateStatus.check_error.code`.
     pub enum UpdateCheckErrorCode {
-        NoToken = "no_token",
         GithubUnreachable = "github_unreachable",
         GithubRejected = "github_rejected",
         RateLimited = "rate_limited",

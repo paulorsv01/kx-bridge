@@ -1363,7 +1363,7 @@ components:
           additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string, enum: [no_token, github_unreachable, github_rejected, rate_limited, no_releases] }
+            code: { type: string, enum: [github_unreachable, github_rejected, rate_limited, no_releases] }
             message: { type: string }
         apply:
           type: object

@@ -65,6 +65,7 @@ impl Bench {
             model_id: MODE_ID.into(),
             device_id: DEVICE_ID.into(),
             ui_port: 7125,
+            deploy_repository: None,
             github_token: None,
         };
         let deps = CoreDeps {
