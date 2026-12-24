@@ -32,7 +32,8 @@ export function Workspace({
         {below && <div className="border-t border-line bg-sheet">{below}</div>}
       </div>
       <aside className="flex flex-1 flex-col bg-ground md:min-h-0 md:w-80 md:flex-none md:border-l md:border-line lg:w-96">
-        <div className="flex flex-1 flex-col gap-6 p-4 sm:p-6 md:min-h-0 md:overflow-y-auto">{children}</div>
+        {/* It scrolls, so nothing in it may shrink: a child that clips its corners would lose its content. */}
+        <div className="flex flex-1 flex-col gap-6 p-4 *:shrink-0 sm:p-6 md:min-h-0 md:overflow-y-auto">{children}</div>
         {foot && (
           <div className="border-t border-line bg-ground p-4 max-md:sticky max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-md:z-1 sm:px-6">
             {foot}
