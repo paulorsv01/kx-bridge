@@ -312,7 +312,7 @@ export function Segmented<V extends string>({
       {(Object.entries(options) as [V, string][]).map(([option, text]) => (
         <label
           key={option}
-          className="type-label relative flex min-h-11 flex-1 items-center justify-center rounded-[5px] px-3 text-base whitespace-nowrap text-soft outline-live transition-colors duration-100 has-checked:bg-ink has-checked:text-ground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 sm:min-h-8 sm:text-sm"
+          className="type-label relative flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-[5px] px-3 text-base whitespace-nowrap text-soft outline-live transition-colors duration-100 has-checked:bg-ink has-checked:text-ground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 sm:min-h-8 sm:text-sm"
         >
           <input
             type="radio"
@@ -322,7 +322,7 @@ export function Segmented<V extends string>({
             onChange={() => onChange(option)}
             className="absolute inset-0 appearance-none focus:outline-hidden"
           />
-          {text}
+          <span className="truncate">{text}</span>
         </label>
       ))}
     </fieldset>

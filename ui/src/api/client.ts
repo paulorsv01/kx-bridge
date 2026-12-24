@@ -46,6 +46,8 @@ function form<R>(path: string, file: File): Promise<R> {
   return request('POST', path, { body }).then((response) => response.json() as Promise<R>)
 }
 
+const binary = (path: string) => request('GET', path).then((response) => response.arrayBuffer())
+
 const job = (id: string, action: string, body: unknown = {}) => json<T.Job>('POST', `/jobs/${id}/${action}`, body)
 
 export const api = {
@@ -81,9 +83,13 @@ export const api = {
   upload: (file: File) => form<T.StoredFile>('/files', file),
   deleteFile: (id: string) => json('DELETE', `/files/${id}`),
   presets: () => get<T.PresetCatalog>('/presets'),
+  settings: () => get<T.SettingsCatalog>('/presets/settings'),
+  geometry: (id: string) => binary(`/files/${id}/geometry`),
+  toolpath: (id: string) => binary(`/files/${id}/toolpath`),
 
   jobs: (state: 'active' | 'ended', page?: string) => get<T.JobsPage>('/jobs', { state, page_token: page }),
   job: (id: string) => get<T.Job>(`/jobs/${id}`),
+  jobRequest: (id: string) => get<T.JobCreate>(`/jobs/${id}/request`),
   createJob: (request: T.JobCreate) => json<T.Job>('POST', '/jobs', request),
   sendJob: (id: string) => job(id, 'send'),
   printJob: (id: string, request: T.PrintRequest) => job(id, 'print', request),

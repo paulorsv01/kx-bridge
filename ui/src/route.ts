@@ -3,11 +3,11 @@ import { useSyncExternalStore } from 'react'
 /** The bridge serves one document, so the page lives after the `#`. */
 export type Route =
   | { page: 'panel' | 'files' | 'history' | 'events' | 'settings' }
-  | { page: 'prepare' | 'job'; id: string }
+  | { page: 'prepare' | 'edit' | 'job'; id: string }
 
 export function parseRoute(hash: string): Route {
   const [page, id] = hash.replace(/^#\/?/, '').split('/')
-  if ((page === 'prepare' || page === 'job') && id) return { page, id }
+  if ((page === 'prepare' || page === 'edit' || page === 'job') && id) return { page, id }
   if (page === 'files' || page === 'history' || page === 'events' || page === 'settings') return { page }
   return { page: 'panel' }
 }

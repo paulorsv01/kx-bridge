@@ -11,7 +11,7 @@ let
         (lib.fileset.maybeMissing ../ui/dist)
       ]);
     };
-    npmDepsHash = "sha256-5afhKcEBCR9QjCbAf16MO7+WIp9/pODNPlM8L+jjgFY=";
+    npmDepsHash = "sha256-PozVBzuRN5bc6lw+olrGmtGAr2f8gXbbLm1ngVyGtiM=";
     installPhase = "install -D dist/index.html $out/index.html";
   };
 in

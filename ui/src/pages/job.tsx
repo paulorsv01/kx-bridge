@@ -8,6 +8,7 @@ import type { Job as JobType } from '../api/types'
 import { LoadError } from '../components/errors'
 import { EventList } from '../components/events'
 import { JobErrorBanner, PrintControls, PrintDialog, previewPath } from '../components/job'
+import { LayerView } from '../components/layers'
 import { Part } from '../components/part'
 import { Spool } from '../components/spool'
 import { Bench, Ruler, Stage } from '../components/stage'
@@ -25,13 +26,26 @@ export function Job({ id }: { id: string }) {
   const path = previewPath(job)
   const { progress } = job
   const partial = progress && job.status !== 'completed' ? progress : null
+  const isWaiting = job.status === 'ready' || job.status === 'sent'
+  const picture = (
+    <Stage ruler={partial && <Ruler progress={partial} />}>
+      {path && <Part path={path} fraction={partial ? builtFraction(partial) : 1} build />}
+    </Stage>
+  )
+  const filaments: string[] = []
+  for (const { paint_index, requested } of job.slot_mapping?.entries ?? []) {
+    filaments[paint_index] = requested.color ?? '#888888'
+  }
   return (
     <>
       <Bench
         stage={
-          <Stage ruler={partial && <Ruler progress={partial} />}>
-            {path && <Part path={path} fraction={partial ? builtFraction(partial) : 1} build />}
-          </Stage>
+          // While it prints, the picture shows how far it is.
+          job.slice && !partial ? (
+            <LayerView fileId={job.slice.gcode_file_id} picture={picture} filaments={filaments} initial={isWaiting} />
+          ) : (
+            picture
+          )
         }
       >
         <div className="flex flex-col gap-2">
@@ -99,6 +113,7 @@ function Actions({ job }: { job: JobType }) {
                 {t.job.send}
               </Button>
             )}
+            {job.slice && <EditLink job={job} />}
             {discard(t.job.discard)}
           </>,
         )}
@@ -116,11 +131,20 @@ function Actions({ job }: { job: JobType }) {
   }
   if (!job.file_id) return null
   return row(
-    <ButtonLink size="md" look="primary" href={href({ page: 'prepare', id: job.file_id })}>
-      {t.job.again}
-    </ButtonLink>,
+    <>
+      <ButtonLink size="md" look="primary" href={href({ page: 'prepare', id: job.file_id })}>
+        {t.job.again}
+      </ButtonLink>
+      {(job.slice || job.status === 'slice_failed') && <EditLink job={job} />}
+    </>,
   )
 }
+
+const EditLink = ({ job }: { job: JobType }) => (
+  <ButtonLink size="md" href={href({ page: 'edit', id: job.id })}>
+    {t.job.edit}
+  </ButtonLink>
+)
 
 function Result({ job }: { job: JobType }) {
   const { slice, slot_mapping, file_id } = job

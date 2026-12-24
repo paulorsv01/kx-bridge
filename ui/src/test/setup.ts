@@ -17,3 +17,5 @@ afterEach(() => {
   localStorage.clear()
   location.hash = ''
 })
+// Without WebGL the plate is not drawn, and everything around it still works.
+HTMLCanvasElement.prototype.getContext = () => null

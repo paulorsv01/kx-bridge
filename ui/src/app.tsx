@@ -13,7 +13,7 @@ import { Files } from './pages/files'
 import { Events, History } from './pages/history'
 import { Job } from './pages/job'
 import { Panel } from './pages/panel'
-import { Prepare } from './pages/prepare'
+import { EditJob, Prepare } from './pages/prepare'
 import { Settings } from './pages/settings'
 import { href, type Route, useRoute } from './route'
 import { t } from './text'
@@ -125,6 +125,7 @@ const parents: Record<Route['page'], (typeof pages)[number]['page'] | null> = {
   panel: 'panel',
   files: 'files',
   prepare: 'files',
+  edit: 'files',
   // A job is on the printer's page while it waits or prints, and in the history after.
   job: null,
   history: 'history',
@@ -217,6 +218,8 @@ function Content({ route }: { route: Route }) {
       return <Files />
     case 'prepare':
       return <Prepare id={route.id} />
+    case 'edit':
+      return <EditJob id={route.id} />
     case 'job':
       return <Job id={route.id} />
     case 'history':
