@@ -5,7 +5,7 @@
 //! changed before it releases the lock, so subscribers see changes in order.
 //! Nothing awaits while holding the lock.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -61,6 +61,7 @@ struct Core {
     state: watch::Sender<Arc<PrinterState>>,
     jobs: broadcast::Sender<Job>,
     log: watch::Sender<()>,
+    model_stored: watch::Sender<()>,
     is_polling_print: AtomicBool,
     slices: Mutex<HashMap<JobId, AbortHandle>>,
     /// One slice at a time: the slicer uses every core.
@@ -148,6 +149,7 @@ pub async fn start(config: CoreConfig, deps: CoreDeps) -> Result<Service, StartE
         state: watch::Sender::new(Arc::new(domain.snapshot())),
         jobs: broadcast::Sender::new(256),
         log: watch::Sender::new(()),
+        model_stored: watch::Sender::new(()),
         is_polling_print: AtomicBool::new(false),
         slices: Mutex::default(),
         slicing: Semaphore::new(1),
@@ -162,6 +164,7 @@ pub async fn start(config: CoreConfig, deps: CoreDeps) -> Result<Service, StartE
     core.with(|_, _| ());
     tokio::spawn(follow_printer(Arc::downgrade(&core), reports, link));
     tokio::spawn(check_updates(Arc::downgrade(&core)));
+    tokio::spawn(draw_models(Arc::downgrade(&core), core.model_stored.subscribe()));
     Ok(Service(core))
 }
 
@@ -222,6 +225,29 @@ async fn check_updates(core: Weak<Core>) {
             tracing::warn!(%error, "could not store the update check");
         }
         wait = UPDATE_CHECK_INTERVAL;
+    }
+}
+
+/// Draws the models that brought no picture, one at a time: at first those
+/// already in the store, then each new one. An upload does not wait for it.
+async fn draw_models(core: Weak<Core>, mut stored: watch::Receiver<()>) {
+    let mut failed = HashSet::new();
+    while let Some(running) = core.upgrade() {
+        let missing = running.read(|d| d.store.models_without_thumbnail()).unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not look for models without a picture");
+            Vec::new()
+        });
+        if let Some(file) = missing.into_iter().find(|file| !failed.contains(&file.id)) {
+            if let Err(error) = running.draw_model(&file).await {
+                tracing::warn!(file = %file.id, error = error.message, "could not draw a model");
+                failed.insert(file.id);
+            }
+            continue;
+        }
+        drop(running);
+        if stored.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -422,7 +448,31 @@ impl Core {
                 .map_err(|e| internal("could not store the file", e))?;
             let row = FileRow { file: file.clone(), printer_filename: None };
             domain.store.put_file(&row, prepared.thumbnail.as_deref())?;
+            if file.kind.is_model() {
+                self.model_stored.send_replace(());
+            }
             Ok(UploadOutcome { file, created })
+        })
+    }
+
+    async fn draw_model(self: &Arc<Self>, file: &StoredFile) -> CoreResult<()> {
+        let (path, kind) = (self.path_of(file), file.kind);
+        let colors: Vec<_> = match &file.metadata {
+            FileMetadata::Model(metadata) => metadata.paints.iter().map(|paint| paint.color).collect(),
+            FileMetadata::Gcode(_) => Vec::new(),
+        };
+        let picture = blocking(move || {
+            let geometry = mesh::read(&path, kind, "").map_err(|why| problem(ProblemCode::UnsupportedFileType, why))?;
+            picture::render_model(&geometry, &colors)
+                .map_err(|e| internal("could not encode a picture", e))?
+                .ok_or_else(|| problem(ProblemCode::UnsupportedFileType, "the first plate is empty"))
+        })
+        .await?;
+        self.with(|domain, _| {
+            // Deleted meanwhile.
+            let Some(mut row) = domain.store.get_file(&file.id)? else { return Ok(()) };
+            row.file.has_thumbnail = true;
+            Ok(domain.store.put_file(&row, Some(&picture))?)
         })
     }
 

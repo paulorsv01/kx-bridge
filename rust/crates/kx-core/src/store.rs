@@ -623,6 +623,15 @@ impl Store {
             .flatten())
     }
 
+    /// Newest first.
+    pub fn models_without_thumbnail(&self) -> StoreResult<Vec<StoredFile>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT body FROM files WHERE thumbnail IS NULL AND kind != ?1 ORDER BY uploaded_at DESC, id")?;
+        let rows = stmt.query_map([FileKind::Gcode.as_str()], |r| r.get::<_, String>(0))?;
+        rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
+    }
+
     pub fn delete_file(&mut self, id: &FileId) -> StoreResult<bool> {
         Ok(self.conn.execute("DELETE FROM files WHERE id = ?1", [id.as_str()])? > 0)
     }

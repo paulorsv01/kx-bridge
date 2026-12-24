@@ -61,7 +61,6 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 chrono = { version = "0.4.46", default-features = false, features = ["std", "now"] }
 uuid = { version = "1.30", features = ["v4"] }
 ulid = "3.0"
-crc32fast = "1.5"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 semver = "1.0.28"

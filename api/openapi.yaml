@@ -606,7 +606,7 @@ paths:
       tags: [files]
       operationId: listFiles
       summary: Stored files (models and G-code), newest first, paginated. No thumbnails inline.
-      description: "`has_thumbnail` says whether `GET /files/{id}/thumbnail` has a picture. Pictures inside the listing would make it hundreds of kilobytes for a few dozen files."
+      description: "`has_thumbnail` says whether `GET /files/{id}/thumbnail` has a picture. The bridge draws a model that brings none after the upload, so it turns true a moment later. Pictures inside the listing would make it hundreds of kilobytes for a few dozen files."
       x-surface: [ui, mcp]
       parameters:
         - name: kind
@@ -708,7 +708,11 @@ paths:
     get:
       tags: [files]
       operationId: getFileThumbnail
-      summary: Preview PNG (embedded G-code thumbnail or 3MF plate thumbnail).
+      summary: Picture of the part as PNG.
+      description: |
+        G-code: drawn as in `GET /jobs/{id}/preview`. A `.3mf` with a picture of its first plate keeps that one. Any other model is drawn the same way from its mesh, with all objects of the first plate, in grey where the file names no colour.
+
+        `404` while the bridge has not drawn the model yet, and when it cannot: see `has_thumbnail` of the file.
       x-surface: [ui, mcp]
       security:
         - bearerAuth: []
@@ -926,8 +930,6 @@ paths:
       summary: Plate preview PNG of the sliced result.
       description: |
         The part as it stands on the bed, drawn from the G-code in its filament's colour, on a transparent ground. When the file holds no part, the picture its slicer put into the G-code.
-
-        A drawn picture carries a `kxHt` chunk: a grey PNG of the same size with the height of each pixel, from 0 (no part) and 1 (the bed) to 255 (the top of the part). With it a client can show the part as printed so far.
       x-surface: [ui, mcp]
       security:
         - bearerAuth: []

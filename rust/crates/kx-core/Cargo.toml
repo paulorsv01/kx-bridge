@@ -29,7 +29,6 @@ zip.workspace = true
 quick-xml.workspace = true
 palette.workspace = true
 image.workspace = true
-crc32fast.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

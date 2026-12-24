@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use kx_types::{FileKind, Matrix, PartKind, Settings};
@@ -62,8 +62,15 @@ pub struct Item {
 /// Reads a model, or says why it cannot be shown.
 pub fn read(path: &Path, kind: FileKind, name: &str) -> Result<Geometry, String> {
     let geometry = match kind {
-        FileKind::ModelStl => stl(&std::fs::read(path).map_err(|e| e.to_string())?, name)?,
-        _ => Archive::open(path)?.geometry(name)?,
+        FileKind::ModelStl => {
+            let file = File::open(path).map_err(|e| e.to_string())?;
+            let size = file.metadata().map_err(|e| e.to_string())?.len();
+            stl(BufReader::with_capacity(1 << 20, file), size, name)?
+        }
+        _ => {
+            let (zip, archive) = Archive::open(path)?;
+            archive.geometry(zip, name)?
+        }
     };
     if geometry.meshes.iter().all(|m| m.triangles.is_empty()) {
         return Err("the model is empty".to_owned());
@@ -101,6 +108,26 @@ impl Geometry {
             item.matrix.0[9] -= f64::midpoint(min[0], max[0]);
             item.matrix.0[10] -= f64::midpoint(min[1], max[1]);
             item.matrix.0[11] -= min[2];
+        }
+    }
+
+    /// Calls `draw` with each triangle that prints on the first plate: its
+    /// corners and its paint.
+    pub(crate) fn walk_first_plate(&self, mut draw: impl FnMut([[f32; 3]; 3], usize)) {
+        for item in self.plates.iter().take(1).flatten() {
+            let object = &self.objects[item.object as usize];
+            for part in object.parts.iter().filter(|part| part.kind == PartKind::Normal) {
+                let mesh = &self.meshes[part.mesh as usize];
+                let place = part.matrix.then(&item.matrix);
+                let own = part.paint_index.unwrap_or(object.paint_index) as usize;
+                let [.., painted] = &mesh.paint;
+                for (index, corners) in mesh.triangles.iter().enumerate() {
+                    let state = painted.get(&(index as u32)).map_or(0, |code| main_state(code));
+                    let paint = if state == 0 { own } else { state as usize - 1 };
+                    let corner = |c: u32| place.apply(mesh.vertices[c as usize].map(f64::from)).map(|n| n as f32);
+                    draw(corners.map(corner), paint);
+                }
+            }
         }
     }
 
@@ -186,18 +213,23 @@ fn main_state(code: &str) -> u8 {
 
 // ----- STL ------------------------------------------------------------------
 
-fn stl(bytes: &[u8], name: &str) -> Result<Geometry, String> {
-    let count = bytes.get(80..84).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+fn stl(mut source: impl BufRead, size: u64, name: &str) -> Result<Geometry, String> {
+    let mut head = Vec::new();
+    source.by_ref().take(84).read_to_end(&mut head).map_err(|e| e.to_string())?;
+    let count = head.get(80..84).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let mut mesh = Welder::default();
-    if count > 0 && bytes.len() == 84 + count * 50 {
-        for facet in bytes[84..].as_chunks::<50>().0 {
+    if count > 0 && size == 84 + u64::from(count) * 50 {
+        let mut facet = [0; 50];
+        for _ in 0..count {
+            source.read_exact(&mut facet).map_err(|e| e.to_string())?;
             let float = |i: usize| f32::from_le_bytes([facet[i], facet[i + 1], facet[i + 2], facet[i + 3]]);
             mesh.add(std::array::from_fn(|v| std::array::from_fn(|axis| float(12 + v * 12 + axis * 4))))?;
         }
     } else {
-        let text = String::from_utf8_lossy(bytes);
         let mut corners = Vec::with_capacity(3);
-        for line in text.lines() {
+        for line in head.chain(source).split(b'\n') {
+            let line = line.map_err(|e| e.to_string())?;
+            let line = String::from_utf8_lossy(&line);
             let Some(vertex) = line.trim_start().strip_prefix("vertex") else { continue };
             let numbers: Vec<f32> = vertex.split_ascii_whitespace().filter_map(|n| n.parse().ok()).collect();
             corners.push(<[f32; 3]>::try_from(numbers).map_err(|_| "the STL has a broken vertex")?);
@@ -267,8 +299,9 @@ struct Shape {
     name: Option<String>,
 }
 
+type Zip = zip::ZipArchive<File>;
+
 struct Archive {
-    zip: zip::ZipArchive<File>,
     root: String,
     shapes: HashMap<Id, Shape>,
     build: Vec<(Id, Matrix)>,
@@ -305,9 +338,9 @@ fn matrix(tag: &BytesStart<'_>) -> Result<Matrix, String> {
 }
 
 impl Archive {
-    fn open(path: &Path) -> Result<Self, String> {
+    fn open(path: &Path) -> Result<(Zip, Self), String> {
         let file = File::open(path).map_err(|e| e.to_string())?;
-        let zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        let zip = Zip::new(file).map_err(|e| e.to_string())?;
         let models: Vec<String> = zip.file_names().flatten().map(|n| n.to_string()).collect();
         let is_model = |name: &&String| name.to_ascii_lowercase().ends_with(".model");
         let root = models
@@ -316,34 +349,33 @@ impl Archive {
             .or_else(|| models.iter().find(is_model))
             .ok_or("the 3MF holds no model")?
             .clone();
-        Ok(Self { zip, root, shapes: HashMap::new(), build: Vec::new(), geometry: Geometry::default() })
+        Ok((zip, Self { root, shapes: HashMap::new(), build: Vec::new(), geometry: Geometry::default() }))
     }
 
-    fn entry(&mut self, name: &str) -> Option<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.zip.by_name(name).ok()?.take(MAX_XML_BYTES).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
-    }
-
-    fn geometry(mut self, name: &str) -> Result<Geometry, String> {
+    fn geometry(mut self, mut zip: Zip, name: &str) -> Result<Geometry, String> {
         let mut pending = vec![self.root.clone()];
         let mut seen = Vec::new();
         while let Some(path) = pending.pop() {
             if seen.contains(&path) {
                 continue;
             }
-            let xml = self.entry(&path).ok_or_else(|| format!("the 3MF lacks {path}"))?;
-            pending.extend(self.model(&path, &xml)?);
+            let xml = zip.by_name(&path).map_err(|_| format!("the 3MF lacks {path}"))?;
+            pending.extend(self.model(&path, BufReader::with_capacity(1 << 16, xml.take(MAX_XML_BYTES)))?);
             seen.push(path);
         }
-        let project = self.entry("Metadata/model_settings.config").map(|xml| Project::parse(&xml)).unwrap_or_default();
-        let bed = self.entry("Metadata/project_settings.config").and_then(|json| bed_size(&json));
+        let mut entry = |name: &str| {
+            let mut bytes = Vec::new();
+            zip.by_name(name).ok()?.take(MAX_XML_BYTES).read_to_end(&mut bytes).ok()?;
+            Some(bytes)
+        };
+        let project = entry("Metadata/model_settings.config").map(|xml| Project::parse(&xml)).unwrap_or_default();
+        let bed = entry("Metadata/project_settings.config").and_then(|json| bed_size(&json));
         self.arrange(&project, bed, name)?;
         Ok(self.geometry)
     }
 
     /// Reads one model file and returns the others it refers to.
-    fn model(&mut self, path: &str, xml: &[u8]) -> Result<Vec<String>, String> {
+    fn model(&mut self, path: &str, xml: impl BufRead) -> Result<Vec<String>, String> {
         let mut reader = quick_xml::Reader::from_reader(xml);
         let (mut others, mut buffer) = (Vec::new(), Vec::new());
         let (mut id, mut shape, mut mesh, mut scale) = (0u32, Shape::default(), Mesh::default(), 1.0f32);
@@ -382,6 +414,9 @@ impl Archive {
                     if !mesh.triangles.is_empty() {
                         shape.mesh = Some(self.geometry.meshes.len() as u32);
                         self.geometry.meshes.push(std::mem::take(&mut mesh));
+                        if self.geometry.meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > MAX_TRIANGLES {
+                            return Err("the model has too many triangles".to_owned());
+                        }
                     }
                     mesh = Mesh::default();
                     self.shapes.insert((path.to_owned(), id), std::mem::take(&mut shape));
@@ -618,12 +653,13 @@ mod tests {
 
     #[test]
     fn an_stl_is_welded_and_stands_on_the_centre() {
-        let geometry = stl(&tetrahedron(10.0), "wedge").unwrap();
+        let read = |bytes: &[u8], name| stl(bytes, bytes.len() as u64, name).unwrap();
+        let geometry = read(&tetrahedron(10.0), "wedge");
         assert_eq!((geometry.meshes[0].vertices.len(), geometry.meshes[0].triangles.len()), (4, 4));
         assert_eq!(geometry.plates[0][0].matrix.0[9..], [-5.0, -5.0, 0.0]);
         let text =
             "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 5\nvertex 1 0 5\nvertex 0 1 5\nendloop\nendfacet\n";
-        let geometry = stl(text.as_bytes(), "a").unwrap();
+        let geometry = read(text.as_bytes(), "a");
         assert_eq!(geometry.meshes[0].triangles, [[0, 1, 2]]);
         assert_eq!(geometry.plates[0][0].matrix.0[11], -5.0);
     }
@@ -643,7 +679,7 @@ mod tests {
             r#"<model><resources><object id="1"><mesh>{TRIANGLES}</mesh></object><object id="2"><mesh>{TRIANGLES}</mesh></object></resources></model>"#
         );
         let settings = r#"<config><object id="3"><metadata key="name" value="Box"/><metadata key="extruder" value="2"/><metadata key="wall_loops" value="5"/>
-            <part id="1" subtype="normal_part"><metadata key="extruder" value="3"/></part><part id="2" subtype="modifier_part"/></object>
+            <part id="1" subtype="normal_part"><metadata key="extruder" value="4"/></part><part id="2" subtype="modifier_part"/></object>
             <plate><model_instance><metadata key="object_id" value="3"/><metadata key="instance_id" value="0"/></model_instance></plate>
             <plate><model_instance><metadata key="object_id" value="3"/><metadata key="instance_id" value="1"/></model_instance></plate></config>"#;
         let file = project_3mf(&[
@@ -657,10 +693,13 @@ mod tests {
         assert_eq!((object.name.as_str(), object.paint_index), ("Box", 1));
         assert_eq!(object.settings["wall_loops"], "5");
         let parts: Vec<_> = object.parts.iter().map(|p| (p.kind, p.paint_index, p.matrix.0[9])).collect();
-        assert_eq!(parts, [(PartKind::Normal, Some(2), 5.0), (PartKind::Modifier, None, 0.0)]);
+        assert_eq!(parts, [(PartKind::Normal, Some(3), 5.0), (PartKind::Modifier, None, 0.0)]);
         let places: Vec<_> = geometry.plates.iter().map(|p| (p.len(), p[0].matrix.0[9])).collect();
         assert_eq!(places, [(1, 0.0), (1, 10.0)], "around each plate's centre");
         assert_eq!(geometry.meshes[0].paint[2][&1].as_ref(), "0C");
+        let mut printed = Vec::new();
+        geometry.walk_first_plate(|corners, paint| printed.push((corners[0][0], paint)));
+        assert_eq!(printed, [(5.0, 3), (5.0, 2)], "the first plate, without its modifier");
 
         let bytes = geometry.encode().unwrap();
         let header = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;

@@ -13,12 +13,13 @@ use kx_core::ports::{
     RequestId, SentCommand, SliceError, SliceOutput, SliceRequest, SliceSource, Slicer, SlotReport, Snapshot,
     StorageEntry, SystemClock, UploadError, UploadRequest,
 };
+use kx_core::store::{FileRow, Store};
 use kx_core::{CoreConfig, CoreDeps, CoreHandle, Surface};
 use kx_types::{
     CameraStatus, CancelRequest, CaptureState, ColorHex, DiscardRequest, EventsQuery, EventsStart, FeedDirection,
     FilamentPreset, FileKind, InstallMode, Job, JobCreate, JobStatus, LightRequest, Link, LinkStatus, MaterialRequest,
     Patch, PipelineState, PreferencesPatch, PresetCatalog, PresetValues, PrintConfirmation, PrintRequest, ProblemCode,
-    ProcessPreset, SettingsCatalog, SettingsSource, SlicerInfo, SlotUpdate, TemperaturesRequest, Timestamp,
+    ProcessPreset, SettingsCatalog, SettingsSource, SlicerInfo, SlotUpdate, StoredFile, TemperaturesRequest, Timestamp,
 };
 use pretty_assertions::assert_eq;
 use tokio::sync::{broadcast, watch};
@@ -318,8 +319,17 @@ impl Bench {
         StagedUpload { path, filename: filename.into(), size_bytes: content.len() as u64 }
     }
 
-    async fn upload(&self, filename: &str, content: &[u8]) -> kx_types::StoredFile {
+    async fn upload(&self, filename: &str, content: &[u8]) -> StoredFile {
         self.core.upload_file(self.stage(filename, content)).await.unwrap().file
+    }
+
+    async fn drawn(&self, file: &StoredFile) {
+        let wait = async {
+            while !self.core.get_file(file.id.clone()).await.unwrap().has_thumbnail {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), wait).await.expect("the model is drawn");
     }
 
     async fn gcode_job(&self) -> Job {
@@ -394,6 +404,46 @@ async fn files_are_content_addressed_and_keep_the_newest_name() {
     bench.core.delete_file(first.file.id.clone()).await.unwrap();
     assert!(!content.path.exists());
     assert_eq!(bench.core.get_file(first.file.id).await.unwrap_err().code, ProblemCode::NotFound);
+}
+
+fn pyramid() -> Vec<u8> {
+    let mut text = String::from("solid pyramid\n");
+    for [a, b] in [["0 0 0", "9 0 0"], ["9 0 0", "9 9 0"], ["9 9 0", "0 9 0"], ["0 9 0", "0 0 0"]] {
+        text += &format!("facet normal 0 0 0\nouter loop\nvertex {a}\nvertex {b}\nvertex 4 4 9\nendloop\nendfacet\n");
+    }
+    text.into_bytes()
+}
+
+/// The library draws what came without a picture, after the upload.
+#[tokio::test(start_paused = true)]
+async fn a_model_gets_a_picture_and_a_broken_one_is_stored_without() {
+    let bench = Bench::new().await;
+    let broken = bench.upload("broken.stl", &stl()).await;
+    let model = bench.upload("pyramid.stl", &pyramid()).await;
+    bench.drawn(&model).await;
+    let png = bench.core.file_thumbnail(model.id).await.unwrap();
+    let picture = image::load_from_memory(&png).unwrap().into_rgba8();
+    let solid = picture.pixels().filter(|p| p.0[3] == 255).count();
+    assert!(solid > 100_000, "only {solid} pixels show the model");
+    assert!(!bench.core.get_file(broken.id.clone()).await.unwrap().has_thumbnail);
+    assert_eq!(bench.core.file_thumbnail(broken.id).await.unwrap_err().code, ProblemCode::NotFound);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_from_before_gets_its_picture_after_a_restart() {
+    let bench = Bench::new().await;
+    let file = bench.upload("pyramid.stl", &pyramid()).await;
+    bench.drawn(&file).await;
+    let Bench { core, link, camera, slicer, dir } = bench;
+    drop(core);
+    let mut store = Store::open(&dir.path().join("kx-core.db")).unwrap();
+    store.delete_file(&file.id).unwrap();
+    store.put_file(&FileRow { file: file.clone(), printer_filename: None }, None).unwrap();
+
+    let deps =
+        CoreDeps { link: link.clone(), camera: camera.clone(), slicer: slicer.clone(), clock: Arc::new(SystemClock) };
+    let core = kx_core::start(config(dir.path()), deps).await.unwrap();
+    Bench { core, link, camera, slicer, dir }.drawn(&file).await;
 }
 
 #[tokio::test(start_paused = true)]
