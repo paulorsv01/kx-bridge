@@ -72,7 +72,7 @@ export function Ruler({ progress }: { progress: LayerProgress }) {
 }
 
 /** The tokens live 5 minutes and are checked only when a stream opens. */
-function Stream() {
+function Stream({ shown }: { shown: boolean }) {
   const [src, setSrc] = useState<string>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -98,7 +98,7 @@ function Stream() {
         setSrc(undefined)
         setAttempt((n) => n + 1)
       }}
-      className="absolute inset-0 -z-1 size-full bg-[#10171a] object-contain"
+      className={`absolute inset-0 -z-1 size-full bg-[#10171a] object-contain ${shown ? '' : 'invisible'}`}
     />
   )
 }
@@ -118,7 +118,7 @@ export function LiveStage({ state, children, ruler }: { state: PrinterState; chi
   return (
     <Stage
       // The picture would hide the scale.
-      ruler={live ? undefined : ruler}
+      ruler={on ? undefined : ruler}
       controls={
         <>
           <Button
@@ -150,7 +150,9 @@ export function LiveStage({ state, children, ruler }: { state: PrinterState; chi
         </>
       }
     >
-      {live ? <Stream /> : on ? <p role="status">{t.camera.waiting}…</p> : children}
+      {/* The bridge reads the camera only while somebody watches, so watching starts it. */}
+      {on ? <Stream shown={live} /> : children}
+      {on && !live && <p role="status">{t.camera.waiting}…</p>}
     </Stage>
   )
 }

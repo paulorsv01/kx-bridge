@@ -30,11 +30,14 @@ export const slotName = ({ status, profile, material }: FilamentSlot) =>
 /** One loaded spool out of a few, as native radio buttons. */
 export function SpoolPicker({
   label,
+  color,
   slots,
   value,
   onChange,
 }: {
   label: string
+  /** The color the file asks for. */
+  color: string | null
   slots: FilamentSlot[]
   value: number | null
   onChange: (index: number) => void
@@ -42,7 +45,10 @@ export function SpoolPicker({
   const name = useId()
   return (
     <fieldset className="flex flex-col gap-2">
-      <legend className="type-label mb-2 text-base sm:text-sm">{label}</legend>
+      <legend className="type-label mb-2 flex items-center gap-2 text-base sm:text-sm">
+        {color && <span aria-hidden="true" style={{ background: color }} className="size-4 shrink-0 rounded-full inset-ring inset-ring-ink/25" />}
+        {label}
+      </legend>
       {slots.map((slot) => (
         <label
           key={slot.index}

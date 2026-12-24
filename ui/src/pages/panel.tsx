@@ -119,7 +119,17 @@ function Printing({ state, id }: { state: PrinterState; id: string }) {
   const step = printer.preparation_step
   const phase =
     printer.phase === 'preparing' && step ? ((t.step as Record<string, string>)[step] ?? step) : t.phase[printer.phase]
-  const left = printer.phase === 'printing' ? (progress?.remaining_s ?? null) : null
+  const left = progress?.remaining_s ?? null
+  const time = [
+    left !== null && t.panel.left(format.duration(left)),
+    progress?.elapsed_s != null && t.panel.elapsed(format.duration(progress.elapsed_s)),
+  ].filter(Boolean)
+  const done = progress && [
+    format.percent(progress.fraction),
+    progress.layer !== null &&
+      progress.total_layers !== null &&
+      t.panel.layerOf(format.number(progress.layer), format.number(progress.total_layers)),
+  ].filter(Boolean)
   const path = job && previewPath(job)
   return (
     <Bench
@@ -132,8 +142,9 @@ function Printing({ state, id }: { state: PrinterState; id: string }) {
         </LiveStage>
       }
     >
-      <Heading title={left === null ? phase : t.panel.doneAt(format.time(new Date(Date.now() + left * 1000)))}>
-        {left !== null && <p className="text-base tabular-nums">{t.panel.left(format.duration(left))}</p>}
+      <Heading title={left === null || printer.phase !== 'printing' ? phase : t.panel.doneAt(format.time(new Date(Date.now() + left * 1000)))}>
+        {time.length > 0 && <p className="text-base tabular-nums">{time.join(', ')}</p>}
+        {done && <p className="text-base tabular-nums">{done.join(', ')}</p>}
         {job && <JobLink job={job} />}
       </Heading>
       {pause && (

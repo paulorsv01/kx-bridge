@@ -153,7 +153,12 @@ export function PrintDialog({ job, onClose }: { job: Job; onClose: () => void })
           mapping.map(({ paint_index, requested, slot }) => (
             <SpoolPicker
               key={paint_index}
-              label={t.print.choose(requested.material)}
+              label={
+                mapping.length > 1
+                  ? t.print.chooseFor(paint_index + 1, requested.material)
+                  : t.print.choose(requested.material)
+              }
+              color={requested.color ?? null}
               slots={loaded}
               value={slot}
               onChange={(index) => setChosen({ ...chosen, [paint_index]: index })}

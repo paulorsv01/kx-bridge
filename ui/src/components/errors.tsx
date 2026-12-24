@@ -3,7 +3,7 @@ import { t } from '../text'
 import { Banner, Button } from './ui'
 
 /** Codes whose message carries what the printer or the slicer said. */
-const quoted = new Set(['printer_rejected', 'printer_failed', 'printer_paused', 'upload_failed', 'slicer_failed', 'model_invalid'])
+const quoted = new Set(['printer_rejected', 'printer_failed', 'printer_paused', 'upload_failed', 'slicer_failed', 'model_invalid', 'slots_changed'])
 
 /** What to say about a stable error code, and the original text when it adds something. */
 export function explain(code: string, message: string): { text: string; detail?: string } {

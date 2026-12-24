@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { api } from '../api/client'
 import { useAction } from '../api/hooks'
 import { keys } from '../api/live'
-import type { FilamentSlot, PrinterState } from '../api/types'
+import type { FilamentProfile, FilamentSlot, PrinterState } from '../api/types'
 import { isFree } from '../domain/printer'
 import { format, t } from '../text'
 import { Spool, slotName } from './spool'
@@ -204,6 +204,9 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
   const [color, setColor] = useState(slot.color ?? '#ffffff')
   const [profile, setProfile] = useState(override)
   const loaded = slot.status === 'loaded'
+  const typed = material.trim().toUpperCase()
+  const fits = ({ material_family }: FilamentProfile) =>
+    material === (slot.material ?? '') ? material_family === slot.material_family : typed.startsWith(material_family)
   const update = {
     ...(material !== (slot.material ?? '') && { material }),
     ...(color.toLowerCase() !== (slot.color ?? '#ffffff').toLowerCase() && { color: color.toUpperCase() }),
@@ -231,7 +234,10 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
                       required
                       disabled={!free}
                       value={material}
-                      onChange={(event) => setMaterial(event.target.value)}
+                      onChange={(event) => {
+                        setMaterial(event.target.value)
+                        setProfile('')
+                      }}
                     />
                   )}
                 </Field>
@@ -254,13 +260,11 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
               {(id) => (
                 <Select id={id} name="profile" value={profile} onChange={(event) => setProfile(event.target.value)}>
                   <option value="">{t.filament.automatic}</option>
-                  {profiles
-                    .filter(({ material_family }) => material_family === slot.material_family)
-                    .map(({ id, name }) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
+                  {profiles.filter(fits).map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
                 </Select>
               )}
             </Field>
