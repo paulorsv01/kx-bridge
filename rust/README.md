@@ -106,9 +106,9 @@ It prints its addresses and tokens. It never contacts a real printer.
 
 ## On NixOS
 
-`flake.nix` offers the bridge with its UI and presets (`packages.default`), the slicer (`packages.orca-slicer-kx`) and `nixosModules.default`. `nix/module.nix` starts with an example.
+`flake.nix` offers the bridge with its presets (`packages.default`), the UI (`packages.ui`), the slicer (`packages.orca-slicer-kx`) and `nixosModules.default`. `nix/module.nix` starts with an example.
 
-After `ui/package-lock.json` changes, update `npmDepsHash` in `nix/package.nix` with `nix run nixpkgs#prefetch-npm-deps -- ui/package-lock.json`.
+After `ui/package-lock.json` changes, update `npmDepsHash` in `nix/ui.nix` with `nix run nixpkgs#prefetch-npm-deps -- ui/package-lock.json`.
 
 ## Tests
 

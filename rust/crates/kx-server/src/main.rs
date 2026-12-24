@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use bytes::Bytes;
 use kx_core::ports::SystemClock;
 use kx_core::{CoreConfig, CoreDeps};
 use kx_proto::{CameraConfig, FfmpegCamera, KobraLink, MqttCredentials, ProtoConfig, ServerCertPin};
@@ -65,10 +64,9 @@ fn config_path() -> anyhow::Result<Option<PathBuf>> {
 
 async fn run(config: Config) -> anyhow::Result<()> {
     let tokens = config.tokens()?;
-    let ui = match &config.ui_file {
-        Some(path) => std::fs::read(path).with_context(|| path.display().to_string())?.into(),
-        None => Bytes::from_static(b"<!doctype html><title>KX-Bridge</title><p>No UI is installed (ui_file)."),
-    };
+    if let Some(path) = &config.ui_file {
+        std::fs::File::open(path).with_context(|| path.display().to_string())?;
+    }
     // Before anything else starts, so a second copy fails without touching
     // the printer or the database.
     let ui_listener = TcpListener::bind(config.listen.ui).await.with_context(|| config.listen.ui.to_string())?;
@@ -76,7 +74,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
 
     std::fs::create_dir_all(&config.data_dir).with_context(|| config.data_dir.display().to_string())?;
     let core = kx_core::start(core_config(&config)?, core_deps(&config)?).await?;
-    let ui_router = kx_server::ui_router(core.clone(), &tokens, ui);
+    let ui_router = kx_server::ui_router(core.clone(), &tokens, config.ui_file.clone());
     let mcp_router = kx_server::mcp_router(core, &tokens);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), ui = %config.listen.ui, mcp = %config.listen.mcp, "serving");
 

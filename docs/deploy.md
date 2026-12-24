@@ -463,7 +463,7 @@ sudo systemctl start kx-bridge
 
 ## 8. Updates
 
-Update when nothing is printing, and make a backup first: an older version may not read the data of a newer one. Read the changes in [`CHANGELOG.md`](../CHANGELOG.md). When a version changes both the bridge and the Worker, update the bridge first.
+Update when nothing is printing, and make a backup first: an older version may not read the data of a newer one. Read the changes in [`CHANGELOG.md`](../CHANGELOG.md). When a version changes both the bridge and the Worker, update the bridge first. A version that changes only the interface can go in at any time: the bridge reads the page on each visit and does not restart.
 
 **The bridge on NixOS:**
 

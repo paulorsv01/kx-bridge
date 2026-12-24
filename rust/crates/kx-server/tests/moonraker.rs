@@ -163,3 +163,14 @@ async fn the_page_is_served_whole_without_a_token() {
     assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
     assert_eq!(page.text().await.unwrap(), support::PAGE);
 }
+
+/// A restart would lose sight of a running print.
+#[tokio::test]
+async fn a_new_page_needs_no_restart() {
+    let bench = Bench::new().await;
+    let visit = async || bench.ui.anonymous(Method::GET, "/").send().await.unwrap();
+    std::fs::write(bench.page(), "a new page").unwrap();
+    assert_eq!(visit().await.text().await.unwrap(), "a new page");
+    std::fs::remove_file(bench.page()).unwrap();
+    assert_eq!(visit().await.status(), StatusCode::SERVICE_UNAVAILABLE);
+}

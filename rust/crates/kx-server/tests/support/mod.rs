@@ -8,7 +8,7 @@
 pub mod contract;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ impl Bench {
     }
 
     /// Listening on fixed addresses, for the demo.
-    pub async fn at(ui_addr: &str, mcp_addr: &str, page: Option<Bytes>) -> Self {
+    pub async fn at(ui_addr: &str, mcp_addr: &str, page: Option<PathBuf>) -> Self {
         let printer = FakePrinter::start().await;
         let dir = tempfile::tempdir().unwrap();
         let link = KobraLink::start(proto_config(&printer), Arc::new(SystemClock)).unwrap();
@@ -76,7 +76,12 @@ impl Bench {
         };
         let core = kx_core::start(config, deps).await.unwrap();
         let tokens = Tokens { ui: UI_TOKEN.into(), mcp: MCP_TOKEN.into() };
-        let ui = kx_server::ui_router(core.clone(), &tokens, page.unwrap_or(Bytes::from_static(PAGE.as_bytes())));
+        let page = page.unwrap_or_else(|| {
+            let path = dir.path().join("index.html");
+            std::fs::write(&path, PAGE).unwrap();
+            path
+        });
+        let ui = kx_server::ui_router(core.clone(), &tokens, Some(page));
         let mcp = kx_server::mcp_router(core.clone(), &tokens);
         let bench = Self {
             printer,
@@ -87,6 +92,11 @@ impl Bench {
         };
         wait_for_printer(&core).await;
         bench
+    }
+
+    /// Where the bridge reads its page.
+    pub fn page(&self) -> PathBuf {
+        self.dir.path().join("index.html")
     }
 
     /// Uploads a G-code through the UI listener and wraps it in a job there.

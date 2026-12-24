@@ -18,6 +18,7 @@ let
   toml = pkgs.formats.toml { };
   credential = name: "/run/credentials/kx-bridge.service/${name}";
   share = "${cfg.package}/share/kx-bridge";
+  page = "kx-bridge-ui/index.html";
 in
 {
   options.services.kx-bridge = {
@@ -26,7 +27,13 @@ in
       type = lib.types.package;
       default = packages.default;
       defaultText = "the bridge of this flake";
-      description = "The bridge, with its UI and presets.";
+      description = "The bridge, with its presets.";
+    };
+    ui = lib.mkOption {
+      type = lib.types.package;
+      default = packages.ui;
+      defaultText = "the UI of this flake";
+      description = "The web interface, an index.html. A new one takes effect without a restart.";
     };
     settings = lib.mkOption {
       type = toml.type;
@@ -61,7 +68,8 @@ in
   config = lib.mkIf cfg.enable {
     services.kx-bridge.settings = {
       data_dir = lib.mkDefault "/var/lib/kx-bridge";
-      ui_file = lib.mkDefault "${share}/index.html";
+      # The same path for every version, so a new UI leaves the service alone.
+      ui_file = lib.mkDefault "/etc/${page}";
       listen = {
         ui = lib.mkDefault "0.0.0.0:7125";
         mcp = lib.mkDefault "127.0.0.1:7126";
@@ -81,6 +89,8 @@ in
       };
       update = lib.mkIf (cfg.credentials.github-token != null) { github_token_file = credential "github-token"; };
     };
+
+    environment.etc.${page}.source = "${cfg.ui}/index.html";
 
     systemd.services.kx-bridge = {
       description = "KX-Bridge";

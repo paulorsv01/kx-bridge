@@ -9,6 +9,7 @@
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ const SCRIPT: &str = "127.0.0.1:7127";
 
 #[tokio::main]
 async fn main() {
-    let ui = std::env::args().nth(1).map(|path| Bytes::from(std::fs::read(path).expect("the UI document")));
+    let ui = std::env::args().nth(1).map(PathBuf::from);
     let bench = Arc::new(Bench::at(UI, MCP, ui).await);
     println!("UI and API  http://{UI}  token {UI_TOKEN}");
     println!("MCP         http://{MCP}  token {MCP_TOKEN}");

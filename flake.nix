@@ -10,6 +10,7 @@
     in {
       packages.${system} = {
         default = pkgs.callPackage ./nix/package.nix { };
+        ui = pkgs.callPackage ./nix/ui.nix { };
         orca-slicer-kx = pkgs.callPackage ./nix/orca-slicer-kx.nix { };
       };
       nixosModules.default = import ./nix/module.nix self;

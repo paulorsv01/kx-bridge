@@ -16,15 +16,15 @@ mod moonraker;
 mod sse;
 mod v2;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::{Uri, header};
+use axum::http::{StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use bytes::Bytes;
 use kx_core::ports::{Clock, SystemClock};
 use kx_core::{CoreHandle, Surface};
 
@@ -50,7 +50,7 @@ struct Inner {
     clock: Arc<dyn Clock>,
     /// Zero of Moonraker's `eventtime`.
     started: Instant,
-    ui: Bytes,
+    ui: Option<PathBuf>,
 }
 
 impl std::ops::Deref for AppState {
@@ -62,14 +62,14 @@ impl std::ops::Deref for AppState {
 }
 
 impl AppState {
-    fn new(core: CoreHandle, surface: Surface, auth: Auth, ui: Bytes) -> Self {
+    fn new(core: CoreHandle, surface: Surface, auth: Auth, ui: Option<PathBuf>) -> Self {
         Self(Arc::new(Inner { core, surface, auth, clock: Arc::new(SystemClock), started: Instant::now(), ui }))
     }
 }
 
 /// The LAN listener: the UI document, the whole v2 API and the Moonraker
-/// subset. `ui` is the single HTML document served at `/`.
-pub fn ui_router(core: CoreHandle, tokens: &Tokens, ui: Bytes) -> Router {
+/// subset. `ui` is the file with the single HTML document served at `/`.
+pub fn ui_router(core: CoreHandle, tokens: &Tokens, ui: Option<PathBuf>) -> Router {
     let state = AppState::new(core, Surface::Ui, Auth::new(&tokens.ui, &tokens.mcp), ui);
     Router::new()
         .route("/", axum::routing::get(document))
@@ -85,7 +85,7 @@ pub fn ui_router(core: CoreHandle, tokens: &Tokens, ui: Bytes) -> Router {
 /// The localhost listener behind the tunnel. Anything that is not an `mcp`
 /// operation does not exist here.
 pub fn mcp_router(core: CoreHandle, tokens: &Tokens) -> Router {
-    let state = AppState::new(core, Surface::Mcp, Auth::new(&tokens.mcp, &tokens.ui), Bytes::new());
+    let state = AppState::new(core, Surface::Mcp, Auth::new(&tokens.mcp, &tokens.ui), None);
     Router::new()
         .merge(v2::shared(&state))
         .fallback(problem_not_found)
@@ -94,9 +94,10 @@ pub fn mcp_router(core: CoreHandle, tokens: &Tokens) -> Router {
         .with_state(state)
 }
 
-/// The policy keeps the page, which holds the token, from talking to any
-/// other host.
-async fn document(State(state): State<AppState>) -> impl IntoResponse {
+/// Reads the file each time, so a new UI needs no restart, which would lose
+/// sight of a running print. The policy keeps the page, which holds the token,
+/// from talking to any other host.
+async fn document(State(state): State<AppState>) -> Response {
     const POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
                           img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'";
     let headers = [
@@ -105,7 +106,18 @@ async fn document(State(state): State<AppState>) -> impl IntoResponse {
         (header::CONTENT_SECURITY_POLICY, POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ];
-    (headers, state.ui.clone())
+    let Some(path) = &state.ui else {
+        return (headers, "<!doctype html><title>KX-Bridge</title><p>No UI is installed (ui_file).").into_response();
+    };
+    match tokio::fs::read(path).await {
+        Ok(page) => (headers, page).into_response(),
+        Err(error) => {
+            tracing::error!(path = %path.display(), %error, "cannot read the UI");
+            let page =
+                "<!doctype html><title>KX-Bridge</title><p>The UI cannot be read (ui_file). The log has the reason.";
+            (StatusCode::SERVICE_UNAVAILABLE, headers, page).into_response()
+        }
+    }
 }
 
 async fn not_found(uri: Uri) -> Response {
