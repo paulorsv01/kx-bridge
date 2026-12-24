@@ -7,7 +7,7 @@ The OrcaSlicer presets the bridge slices with (docs/jobs.md §5). `kx-slicer` re
 | Path | Contents |
 |---|---|
 | `manifest.json` | Which presets the bridge exposes, the machine preset, the bed type, and the OrcaSlicer build they were made with |
-| `user/process/` | The five process presets: Quality 0.12, Quality Fast 0.12, Balanced 0.20, Balanced Fast 0.20 (the default) and Fast 0.28, all `@Kobra X` |
+| `user/process/` | The six process presets: Quality 0.12, Quality Fast 0.12, Optimal Fast 0.16, Balanced 0.20, Balanced Fast 0.20 (the default) and Fast 0.28, all `@Kobra X` |
 | `user/machine/Kobra X.json` | The machine preset |
 | `user/filament/Anycubic PLA KX.json` | The filament preset |
 | `system/Anycubic/` | Only the vendor parents these presets inherit from |
@@ -18,6 +18,7 @@ The files keep OrcaSlicer's own JSON format, so they can be imported into the de
 
 - **Build:** OrcaSlicer-KX **2.4.2-kx1**, a fork of OrcaSlicer 2.4.2 with Kobra X patches. `nix/orca-slicer-kx.nix` packages the same build.
 - **User presets** come from the `user/default/{process,machine,filament}` directory of its desktop app, unchanged except for one edit: `print_host` and `print_host_webui` are removed from `user/machine/Kobra X.json`. They held a LAN address and do not affect slicing. `kx-slicer` also drops them when it merges the presets.
+- **Optimal Fast 0.16** was made here, not in the desktop app. It sits between Quality Fast 0.12 and Balanced Fast 0.20: speeds and accelerations near their average, shells by thickness, and everything else as in both.
 - **System parents** come from the same app's `system/Anycubic` bundle, version 02.04.00.02. The process and filament parents are identical to those of OrcaSlicer v2.4.2, and the machine parent adds one key: `"bed_temperature_formula": "by_first_filament"`.
 - **Start G-code:** the machine parent's own, a `G9111 bedTemp=… extruderTemp=…` macro followed by comments with the print area. See [Start G-code](#start-g-code).
 

@@ -32,7 +32,7 @@ KX-Bridge runs on a home server and controls one Anycubic Kobra X on the same ne
 
 - **A person confirms every print.** "Send to printer" only uploads. Printing needs an explicit request and a confirmation that the bed is clear and the plate is in place ([jobs.md §3](jobs.md#3-send-vs-print-and-the-confirmation-rule)).
 - **Filament is named by material and colour, not by slot.** The bridge finds the slot. When more than one fits, it says so and does not guess ([jobs.md §4](jobs.md#4-slot-mapping-by-material-and-colour)).
-- **The default process preset is "Balanced Fast 0.20 @Kobra X".** The others are Quality 0.12, Quality Fast 0.12, Balanced 0.20 and Fast 0.28.
+- **The default process preset is "Balanced Fast 0.20 @Kobra X".** The others are Quality 0.12, Quality Fast 0.12, Optimal Fast 0.16, Balanced 0.20 and Fast 0.28.
 - **The bridge never updates itself.** It only says that a new version exists.
 - **Out of scope:** more than one printer, Spoolman, Obico, OctoPrint, plugins, moving the axes, the dryer of an ACE unit, and builds for Windows or ARM. The interface is in English only.
 

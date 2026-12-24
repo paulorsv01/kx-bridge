@@ -354,6 +354,7 @@ pub(crate) mod tests {
             [
                 ("Quality 0.12 @Kobra X", 0.12, false),
                 ("Quality Fast 0.12 @Kobra X", 0.12, false),
+                ("Optimal Fast 0.16 @Kobra X", 0.16, false),
                 ("Balanced 0.20 @Kobra X", 0.2, false),
                 ("Balanced Fast 0.20 @Kobra X", 0.2, true),
                 ("Fast 0.28 @Kobra X", 0.28, false),

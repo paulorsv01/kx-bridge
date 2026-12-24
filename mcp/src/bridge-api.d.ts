@@ -1217,6 +1217,7 @@ export interface components {
                 /**
                  * @example Quality 0.12 @Kobra X
                  * @example Quality Fast 0.12 @Kobra X
+                 * @example Optimal Fast 0.16 @Kobra X
                  * @example Balanced 0.20 @Kobra X
                  * @example Balanced Fast 0.20 @Kobra X
                  * @example Fast 0.28 @Kobra X
