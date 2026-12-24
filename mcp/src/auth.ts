@@ -1,5 +1,5 @@
 import { escape, page } from "./page";
-import { reviewPage, uploadPage } from "./pages";
+import { previewPicture, reviewPage, uploadPage } from "./pages";
 import { askToSignIn, finishSignIn, SIGN_IN_PATH, signedIn, SignInError } from "./signin";
 import { AuthorizationError, CimdFetchError, type ConsentDescription, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 
@@ -96,6 +96,7 @@ export const defaultHandler = {
       if (pathname === "/authorize") return await authorize(request, env);
       const [, section, token] = pathname.split("/");
       if (section === "review" && token) return await reviewPage(request, env, token);
+      if (section === "preview" && token) return await previewPicture(token);
       if (section === "upload" && token) return await uploadPage(request, token);
       return notFound();
     } catch (error) {

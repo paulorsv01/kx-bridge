@@ -2,9 +2,9 @@ import { getUiCapability, registerAppResource, registerAppTool, RESOURCE_MIME_TY
 import { acceptedContent, inputRequired, inputResponse, McpServer, type McpRequestContext, type ServerContext } from "@modelcontextprotocol/server";
 import type { EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
-import { type Action, ACTION_TTL_MS, duration, perform, type Review, reviewCancel, reviewPrint } from "./actions";
+import { type Action, ACTION_TTL_MS, type Check, CHECKS, duration, perform, type Prepared, reviewCancel, reviewPrint } from "./actions";
 import { type Bridge, BridgeError, type Job, type JobCreate, type PrinterState, type Slot, type StoredFile } from "./bridge";
-import { CARD_URI, cardHtml, PREVIEW_META_KEY, TICKET_META_KEY } from "./card";
+import { CARD_URI, cardHtml, OLD_CARD_URI, PREVIEW_META_KEY, TICKET_META_KEY } from "./card";
 import { origin } from "./connection";
 import { seal, unseal } from "./seal";
 
@@ -89,10 +89,8 @@ async function sliced(bridge: Bridge, job: Job): Promise<Job> {
   return job;
 }
 
-const confirmation = z.object({
-  bed_clear: z.boolean().default(false).describe("The bed is empty and clean"),
-  plate_in_place: z.boolean().default(false).describe("The plate is seated in place"),
-});
+const tick = ({ label, hint }: Check) => z.boolean().default(false).meta({ title: label, description: hint });
+const confirmation = z.object({ bed_clear: tick(CHECKS.bed_clear), plate_in_place: tick(CHECKS.plate_in_place) });
 
 export function createServer(bridge: Bridge, events: EventsExtension, era: McpRequestContext["era"]): McpServer {
   const server = new McpServer(
@@ -353,11 +351,14 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
   );
 
   /** Puts the decision in front of the owner, in the best way their client has. */
-  async function ask(ctx: ServerContext, { action, review }: { action: Action; review: Review }, preview?: string) {
+  async function ask({ action, review, summary }: Prepared) {
     const capabilities = era === "modern" ? server.server.getClientCapabilities() : undefined;
-    const card = era === "legacy" || !!getUiCapability(capabilities);
-    if (!card && capabilities?.elicitation?.form) {
-      const summary = [review.title, ...review.facts.map(([label, value]) => `${label}: ${value}`), ...review.warnings].join("\n");
+    const forms = !!capabilities?.elicitation?.form;
+    // claude.ai shows cards and forms, but announces only the forms. A terminal
+    // has no place for a card.
+    const terminal = server.server.getClientVersion()?.name === "claude-code";
+    const card = era === "legacy" || !!getUiCapability(capabilities) || (forms && !terminal);
+    if (forms && !card) {
       return inputRequired({
         requestState: await seal("form", action, ACTION_TTL_MS),
         inputRequests: {
@@ -372,8 +373,13 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
           `Only they can confirm${card ? ", on the card or" : ","} at [the review page](${link}), for 15 minutes. ` +
           `${card ? "Show the link too, in case the card is missing. " : "Show them the link. "}Do not open it yourself.`,
       ),
-      structuredContent: review,
-      _meta: card ? { [TICKET_META_KEY]: await seal("card", action, ACTION_TTL_MS), ...(preview && { [PREVIEW_META_KEY]: preview }) } : {},
+      structuredContent: { ...review, expires_at: Date.now() + ACTION_TTL_MS },
+      _meta: card
+        ? {
+            [TICKET_META_KEY]: await seal("card", action, ACTION_TTL_MS),
+            ...(action.kind === "print" && { [PREVIEW_META_KEY]: `${origin()}/preview/${await seal("preview", action.job, ACTION_TTL_MS)}` }),
+          }
+        : {},
     };
   }
 
@@ -415,13 +421,8 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
       const done = await answered(ctx);
       if (done) return done;
       const job = await bridge.job(job_id);
-      const [file, state, preview] = await Promise.all([
-        job.file_id ? bridge.file(job.file_id) : null,
-        bridge.printer(),
-        // A model without a preview still prints.
-        bridge.preview(job_id).then(base64, () => undefined),
-      ]);
-      return ask(ctx, reviewPrint(job, file, state, new Map(slots.map(({ filament, slot }) => [filament - 1, slot - 1]))), preview);
+      const [file, state] = await Promise.all([job.file_id ? bridge.file(job.file_id) : null, bridge.printer()]);
+      return ask(reviewPrint(job, file, state, new Map(slots.map(({ filament, slot }) => [filament - 1, slot - 1]))));
     }),
   );
 
@@ -435,7 +436,7 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
       annotations: WRITE,
       _meta: { ui: { resourceUri: CARD_URI } },
     },
-    guard(async ({ job_id }, ctx) => (await answered(ctx)) ?? ask(ctx, reviewCancel(await bridge.job(await printing(job_id))))),
+    guard(async ({ job_id }, ctx) => (await answered(ctx)) ?? ask(reviewCancel(await bridge.job(await printing(job_id))))),
   );
 
   registerAppTool(
@@ -457,9 +458,11 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
   );
 
   const _meta = { ui: { csp: { resourceDomains: [origin()] }, prefersBorder: false } };
-  registerAppResource(server, "Confirmation card", CARD_URI, { description: "Asks the owner to confirm a print or its cancellation.", _meta }, async () => ({
-    contents: [{ uri: CARD_URI, mimeType: RESOURCE_MIME_TYPE, text: cardHtml(origin()), _meta }],
-  }));
+  for (const [name, uri] of [["Confirmation card", CARD_URI], ["Confirmation card (old address)", OLD_CARD_URI]] as const) {
+    registerAppResource(server, name, uri, { description: "Asks the owner to confirm a print or its cancellation.", _meta }, async () => ({
+      contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: cardHtml(origin()), _meta }],
+    }));
+  }
 
   return server;
 }

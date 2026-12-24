@@ -4,10 +4,11 @@ import { createMcpHandler } from "agents/mcp/server";
 import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
+import { colorName } from "../src/actions";
 import { Bridge } from "../src/bridge";
 import { createEvents } from "../src/events";
 import { createServer } from "../src/mcp";
-import { reviewPage, uploadPage } from "../src/pages";
+import { previewPicture, reviewPage, uploadPage } from "../src/pages";
 import { startSession } from "../src/signin";
 import { fakeProvider } from "./fake-provider";
 import { seal, unseal } from "../src/seal";
@@ -16,7 +17,7 @@ import { FILE, fakeBridge, file, JOB, job, refusal, state } from "./fake-bridge"
 type Result = { content: { type: string; text?: string }[]; isError?: boolean; structuredContent?: unknown; _meta?: Record<string, string> };
 
 /** A client talking HTTP to the real handler, with a simulated bridge behind it. */
-async function connect(answers: Record<string, unknown> = {}, options: ClientOptions = {}, prepare?: (client: Client) => void) {
+async function connect(answers: Record<string, unknown> = {}, options: ClientOptions = {}, prepare?: (client: Client) => void, name = "test") {
   const fake = fakeBridge(answers);
   const bridge = new Bridge(fake.fetcher, env.BRIDGE_TOKEN);
   const events = createEvents(() => bridge);
@@ -29,7 +30,7 @@ async function connect(answers: Record<string, unknown> = {}, options: ClientOpt
       return handler(request, env, createExecutionContext());
     },
   });
-  const client = new Client({ name: "test", version: "1.0.0" }, options);
+  const client = new Client({ name, version: "1.0.0" }, options);
   prepare?.(client);
   await client.connect(transport);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -48,7 +49,7 @@ describe("printing needs the owner", () => {
   it("prepares without touching the printer, and prints when the card confirms", async () => {
     const { call, changes } = await connect();
     const prepared = await call("prepare_print", { job_id: JOB });
-    expect(prepared.structuredContent).toMatchObject({ title: "Print phone-stand?", facts: expect.arrayContaining([["Time", "3 h 44 min"], ["Using", "PLA #757575, slot 1"]]) });
+    expect(prepared.structuredContent).toMatchObject({ title: "Print phone-stand?", facts: expect.arrayContaining([["Time", "3 h 44 min"], ["Using", "Gray PLA, slot 1", "#757575"]]) });
     expect(changes()).toEqual([]);
     const ticket = prepared._meta!["printer/ticket"]!;
     // What the model can read must not be enough to confirm.
@@ -63,13 +64,29 @@ describe("printing needs the owner", () => {
     ]);
   });
 
-  it("asks in a form where the client has forms and no cards", async () => {
+  const withForms = { ...modern, capabilities: { elicitation: { form: {} } } };
+
+  it("shows the card in claude.ai, which announces forms only", async () => {
+    const { call, bridge } = await connect({ [`GET /jobs/${JOB}/preview`]: () => new Response("png") }, withForms);
+    const { _meta, structuredContent } = await call("prepare_print", { job_id: JOB });
+    expect(_meta!["printer/ticket"]).toBeTruthy();
+    expect((structuredContent as { expires_at: number }).expires_at).toBeGreaterThan(Date.now());
+    const token = _meta!["printer/preview"]!.split("/preview/")[1]!;
+    expect(await (await previewPicture(token, bridge)).text()).toBe("png");
+    expect((await previewPicture(_meta!["printer/ticket"]!, bridge)).status).toBe(404);
+  });
+
+  it("asks in a form in a terminal, which has no cards", async () => {
     let answer: Record<string, boolean> = { bed_clear: true, plate_in_place: false };
-    const { call, changes } = await connect({}, { ...modern, capabilities: { elicitation: { form: {} } } }, (client) =>
+    const { call, changes } = await connect({}, withForms, (client) =>
       client.setRequestHandler("elicitation/create", async ({ params }) => {
-        expect(params.message).toContain("Print phone-stand?");
+        expect(params).toMatchObject({
+          message: "Print phone-stand?\n3 h 44 min, 73.3 g, Balanced Fast 0.20.\nWith gray PLA from slot 1.",
+          requestedSchema: { properties: { bed_clear: { title: "The bed is clear" }, plate_in_place: { title: "The plate is in place" } } },
+        });
         return { action: "accept", content: answer };
       }),
+      "claude-code",
     );
     expect((await call("prepare_print", { job_id: JOB })).text).toMatch(/did not confirm/);
     expect(changes()).toEqual([]);
@@ -77,6 +94,17 @@ describe("printing needs the owner", () => {
     expect((await call("prepare_print", { job_id: JOB })).text).toMatch(/Sending phone-stand/);
     expect(changes()).toMatchObject([{ ...print, body: { confirmation: { confirmed_via: "mcp_elicitation" } } }]);
   });
+
+  it.each([
+    ["#212721", "black"],
+    ["#F9F9F9", "white"],
+    ["#757575", "gray"],
+    ["#FF7F32", "orange"],
+    ["#6B3A1E", "brown"],
+    ["#C1121F", "red"],
+    ["#F4C0D1", "pink"],
+    ["#2850E0", "blue"],
+  ])("calls %s %s", (hex, name) => expect(colorName(hex)).toBe(name));
 
   it("gives no card ticket to a client that has neither", async () => {
     const { call } = await connect({}, modern);

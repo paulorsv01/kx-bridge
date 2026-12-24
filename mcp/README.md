@@ -41,11 +41,11 @@ The client polls, every 5 s while something prints and every 30 s otherwise. The
 
 `prepare_print` shows the time, filament and slot, and waits for you in the best way your client has:
 
-1. **A card in the chat**, where the client supports MCP Apps. You tick both boxes and press Print.
-2. **A form from the client**, where it has forms but no cards.
+1. **A card in the chat**, with a picture of the part. You tick both boxes and press Print. claude.ai announces only that it has forms, but shows cards too, so a client with forms gets the card.
+2. **A form from the client**, in Claude Code, which runs in a terminal and has no cards.
 3. **A review page on the Worker**, which always works. The first time, it asks you to sign in, and then remembers the browser for 30 days.
 
-What confirms a card reaches only the card, never the text the assistant reads. The review page needs your sign-in, so its link alone confirms nothing. Both expire after 15 minutes, and the bridge refuses the print if the job was sliced again since.
+What confirms a card goes in the result's `_meta`, which clients give to the card and not to the assistant. The review page needs your sign-in, so its link alone confirms nothing. Both expire after 15 minutes, and the bridge refuses the print if the job was sliced again since.
 
 This relies on the client to show the form or card to a person and to keep `confirm_action` away from the assistant. A client that breaks those rules of MCP could confirm by itself.
 
@@ -94,7 +94,7 @@ npm run generate    # src/bridge-api.d.ts, after a change in ../api
 | `src/mcp.ts` | Tools, their schemas and descriptions |
 | `src/events.ts` | MCP events |
 | `src/actions.ts` | What needs the owner: printing and cancelling |
-| `src/card.ts`, `src/pages.ts` | The confirmation card, the review page and the upload page |
+| `src/card.ts`, `src/pages.ts` | The confirmation card, the review page and the upload page. `src/review.ts` is the style the first two share |
 | `src/web.ts` | The web interface behind the sign-in |
 | `wrangler.jsonc` | The example configuration, which the tests also use. Yours is `wrangler.local.jsonc`, which Git ignores. |
 | `src/seal.ts` | Signed, expiring links and tickets |

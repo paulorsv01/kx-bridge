@@ -4,13 +4,11 @@ import { type Action, perform, type Review } from "./actions";
 import { type Bridge, BridgeError } from "./bridge";
 import { defaultBridge } from "./connection";
 import { escape, page } from "./page";
+import { BRAND, REVIEW_STYLE } from "./review";
 import { unseal } from "./seal";
 import { askToSignIn, signedIn } from "./signin";
 
-const swatch = (value: string) => {
-  const color = /#[0-9A-F]{6}\b/i.exec(value)?.[0];
-  return color ? `<span class="swatch" style="background:${color}"></span>` : "";
-};
+const swatch = (color?: string) => (color ? `<span class="swatch" style="background:${escape(color)}"></span>` : "");
 
 const problem = (error: unknown) => {
   if (error instanceof BridgeError) return page(502, `<title>Not done</title><h1>Not done</h1><p>${escape(error.message)}</p>`);
@@ -25,14 +23,16 @@ export async function reviewPage(request: Request, env: Env, token: string, brid
   const form = (status: number, notice = "") =>
     page(
       status,
-      `<title>${escape(review.title)}</title><h1>${escape(review.title)}</h1>
-${notice && `<p role="alert"><strong>${escape(notice)}</strong></p>`}
-<dl>${review.facts.map(([label, value]) => `<dt>${escape(label)}</dt><dd>${swatch(value)}${escape(value)}</dd>`).join("")}</dl>
-${review.warnings.map((warning) => `<p>${escape(warning)}</p>`).join("")}
+      `<title>${escape(review.title)}</title><style>${REVIEW_STYLE}</style>
+<main class="review"><header>${BRAND}</header>
+<div class="part"><div><h1>${escape(review.title)}</h1>
+<dl>${review.facts.map(([label, value, color]) => `<dt>${escape(label)}</dt><dd>${swatch(color)}${escape(value)}</dd>`).join("")}</dl></div></div>
+${review.warnings.map((warning) => `<p class="notice" data-tone="warning">${escape(warning)}</p>`).join("")}
 <form method="post">
-${review.checks.map((check, i) => `<label><input type="checkbox" name="check${i}" required> ${escape(check)}</label>`).join("")}
-<button class="primary">${escape(review.button)}</button>
-</form>`,
+<ul>${review.checks.map(({ label, hint }, i) => `<li><label><input type="checkbox" name="check${i}" required><b>${escape(label)}</b><small>${escape(hint)}</small></label></li>`).join("")}</ul>
+${notice && `<p class="notice" data-tone="danger" role="alert">${escape(notice)}</p>`}
+<div class="actions"><button class="primary${review.kind === "cancel" ? " danger" : ""}">${escape(review.button)}</button></div>
+</form></main>`,
     );
   if (request.method === "GET") return form(200);
   if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -46,6 +46,16 @@ ${review.checks.map((check, i) => `<label><input type="checkbox" name="check${i}
   } catch (error) {
     return problem(error);
   }
+}
+
+/** The picture on the card, which runs on another origin and has no session: the link itself is the permission. */
+export async function previewPicture(token: string, bridge: Bridge = defaultBridge()): Promise<Response> {
+  const job = await unseal<string>("preview", token);
+  const picture = job && (await bridge.preview(job).catch(() => undefined));
+  if (!picture) return new Response(null, { status: 404 });
+  return new Response(picture, {
+    headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=900", "Cross-Origin-Resource-Policy": "cross-origin", "X-Content-Type-Options": "nosniff" },
+  });
 }
 
 /** The link itself is the permission. It can only store a file on the bridge, and only for a while. */

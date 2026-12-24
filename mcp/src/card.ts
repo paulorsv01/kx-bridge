@@ -1,6 +1,10 @@
 // The confirmation card, an MCP App. Text reaches the page through textContent
 // only, because file names and printer messages come from outside.
-export const CARD_URI = "ui://printer/confirm.html";
+import { BRAND, REVIEW_STYLE } from "./review";
+
+export const CARD_URI = "ui://printer/confirm-v2.html";
+/** Hosts cache the document by its address, and older conversations still ask for this one. */
+export const OLD_CARD_URI = "ui://printer/confirm.html";
 export const APP_SCRIPT_PATH = "/ui/mcp-app.js";
 /** In the tool result's _meta, which hosts give to the card and not to the model. */
 export const TICKET_META_KEY = "printer/ticket";
@@ -8,85 +12,111 @@ export const PREVIEW_META_KEY = "printer/preview";
 
 export const cardHtml = (origin: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Confirm</title>
-<style>
-:root{color-scheme:light dark;--ink:var(--color-text-primary,light-dark(#141413,#faf9f5));--soft:var(--color-text-secondary,light-dark(#5e5d59,#b0aea5));--line:var(--color-border-tertiary,light-dark(#1414131a,#faf9f526));--paper:var(--color-background-primary,light-dark(#fff,#262624))}
-*{box-sizing:border-box}
-body{margin:0;font:14px/1.5 var(--font-sans,system-ui,sans-serif);color:var(--ink)}
-main{display:grid;gap:16px;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--paper);overflow-wrap:anywhere}
-h1,p,dl,dd{margin:0}h1{font-size:18px;line-height:1.3;font-weight:600}
-.top{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
-img{width:120px;height:120px;object-fit:contain;border-radius:10px;background:var(--line)}
-dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;flex:1 1 200px}
-dt{font-weight:500}dd{color:var(--soft)}
-#warnings:empty,#checks:empty{display:none}
-.swatch{display:inline-block;width:12px;height:12px;margin-right:6px;border:1px solid var(--line);border-radius:3px;vertical-align:-1px}
-#checks{display:grid;gap:4px}
-label{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
-input{width:20px;height:20px;margin:0;accent-color:#2563eb}
-button{min-height:44px;padding:8px 18px;border:0;border-radius:10px;font:inherit;font-weight:600;background:#2563eb;color:#fff;cursor:pointer;justify-self:start}
-button.danger{background:#dc2626}
-button:disabled{background:var(--line);color:var(--soft);cursor:default}
-:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
-#status{color:var(--soft)}[hidden]{display:none!important}
-</style></head><body><main>
-<h1 id="title">Loading…</h1>
-<div class="top"><img id="preview" alt="" hidden><dl id="facts"></dl></div>
-<div id="warnings"></div><div id="checks"></div>
-<button id="go" disabled hidden></button>
-<p id="status" role="status" hidden></p>
+<style>:root{color-scheme:light dark}body{margin:0}${REVIEW_STYLE}</style></head>
+<body><main class="review" id="card" aria-busy="true">
+<header>${BRAND}<span class="expiry" id="expiry"></span></header>
+<div class="part"><img id="preview" alt="" hidden><div><h1 id="title">Loading…</h1><dl id="facts"></dl></div></div>
+<div id="warnings" style="display:contents"></div>
+<ul id="checks" aria-label="Before it starts"></ul>
+<div class="notice" id="status" role="status" hidden></div>
+<div class="actions" id="actions" hidden><button class="decline" id="decline"></button><button class="primary" id="go" disabled></button></div>
 </main><script type="module">
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from ${JSON.stringify(origin + APP_SCRIPT_PATH)};
 const $ = (id) => document.getElementById(id);
-const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-const fact = (value) => {
-  const cell = make("dd", value);
-  const color = /#[0-9A-F]{6}\\b/i.exec(value)?.[0];
-  if (color) { const swatch = make("span", ""); swatch.className = "swatch"; swatch.style.background = color; cell.prepend(swatch); }
-  return cell;
+const make = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
 };
-const app = new App({ name: "Printer confirmation", version: "1.0.0" }, {}, { autoResize: true });
-const say = (text) => { $("status").hidden = false; $("status").textContent = text; };
+const app = new App({ name: "Printer confirmation", version: "2.0.0" }, {}, { autoResize: true });
 const style = (context) => {
   if (context?.theme) applyDocumentTheme(context.theme);
   if (context?.styles?.variables) applyHostStyleVariables(context.styles.variables);
   if (context?.styles?.css?.fonts) applyHostFonts(context.styles.css.fonts);
 };
 app.onhostcontextchanged = style;
+
+const say = (text, tone = "") => {
+  $("card").removeAttribute("aria-busy");
+  $("status").hidden = false;
+  $("status").dataset.tone = tone;
+  $("status").textContent = text;
+};
+let timer;
+/** A final state: nothing left to press, and the result stays on the card. */
+const settle = (text, tone) => {
+  clearInterval(timer);
+  $("expiry").textContent = "";
+  $("checks").hidden = $("actions").hidden = true;
+  say(text, tone);
+};
+const tell = (text) => app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
+
 let shown = false;
 app.ontoolresult = (result) => {
   // A replayed result must not bring a used card back.
   if (shown) return;
   shown = true;
   const review = result.structuredContent;
-  if (!review?.title) { $("title").textContent = "Nothing to confirm"; return; }
-  const ticket = result._meta?.[${JSON.stringify(TICKET_META_KEY)}];
-  const preview = result._meta?.[${JSON.stringify(PREVIEW_META_KEY)}];
+  if (!review?.title) {
+    $("title").textContent = "Nothing to confirm";
+    return say(result.content?.[0]?.text ?? "The printer gave no answer.", "danger");
+  }
+  $("card").removeAttribute("aria-busy");
   $("title").textContent = review.title;
-  $("facts").replaceChildren(...review.facts.flatMap(([label, value]) => [make("dt", label), fact(value)]));
-  $("warnings").replaceChildren(...review.warnings.map((text) => make("p", text)));
-  if (preview) { $("preview").src = "data:image/png;base64," + preview; $("preview").hidden = false; }
-  if (!ticket) return say("This chat cannot confirm from the card. Use the review link in the message.");
-  const boxes = review.checks.map((text) => {
-    const box = Object.assign(document.createElement("input"), { type: "checkbox" });
-    const label = make("label", ""); label.append(box, text); $("checks").append(label);
-    box.onchange = () => { $("go").disabled = !boxes.every((b) => b.checked); };
+  $("facts").replaceChildren(...review.facts.flatMap(([label, value, color]) => {
+    const cell = make("dd", {}, value);
+    if (color) { const swatch = make("span", { className: "swatch" }); swatch.style.background = color; cell.prepend(swatch); }
+    return [make("dt", {}, label), cell];
+  }));
+  $("warnings").replaceChildren(...review.warnings.map((text) => { const note = make("p", { className: "notice" }, text); note.dataset.tone = "warning"; return note; }));
+  if (!(review.expires_at > Date.now())) return settle("This card expired. Ask for the print again.", "warning");
+  const preview = result._meta?.[${JSON.stringify(PREVIEW_META_KEY)}];
+  // A model without a picture still prints.
+  if (preview) { $("preview").onload = () => { $("preview").hidden = false; }; $("preview").src = preview; }
+  const ticket = result._meta?.[${JSON.stringify(TICKET_META_KEY)}];
+  if (!ticket) return settle("This chat cannot confirm from the card. Use the review link in the message.", "warning");
+
+  const boxes = review.checks.map(({ label, hint }) => {
+    const box = make("input", { type: "checkbox", onchange: () => { $("go").disabled = !ready(); } });
+    $("checks").append(make("li", {}, make("label", {}, box, make("b", {}, label), make("small", {}, hint))));
     return box;
   });
+  const ready = () => boxes.every((box) => box.checked);
+  const busy = (is) => { for (const control of [...boxes, $("decline")]) control.disabled = is; $("go").disabled = is || !ready(); };
+  const cancelling = review.kind === "cancel";
   $("go").textContent = review.button;
-  $("go").className = review.kind === "cancel" ? "danger" : "";
-  $("go").hidden = false;
-  $("go").disabled = boxes.length > 0;
+  $("go").classList.toggle("danger", cancelling);
+  $("decline").textContent = cancelling ? "Keep printing" : "Not now";
+  $("actions").hidden = false;
+  busy(false);
+
+  const tick = () => {
+    const minutes = Math.ceil((review.expires_at - Date.now()) / 60_000);
+    if (minutes <= 0) return settle("This card expired. Ask for the print again.", "warning");
+    $("expiry").dataset.soon = String(minutes <= 2);
+    $("expiry").textContent = minutes > 1 ? "Expires in " + minutes + " min" : "Expires in under a minute";
+  };
+  tick();
+  timer = setInterval(tick, 15_000);
+
+  $("decline").onclick = () => {
+    settle(cancelling ? "The print goes on." : "Not printed. The job is still ready.");
+    tell("The owner declined on the card. Nothing happened.");
+  };
   $("go").onclick = async () => {
-    $("go").disabled = true; boxes.forEach((b) => { b.disabled = true; }); say("Working…");
+    clearInterval(timer);
+    busy(true);
+    say("Working…");
     try {
       const answer = await app.callServerTool({ name: "confirm_action", arguments: { ticket, checked: boxes.length } });
       const text = answer.content?.[0]?.text ?? (answer.isError ? "It failed." : "Done.");
-      $("go").hidden = true; $("checks").hidden = true; say(text);
-      app.updateModelContext({ content: [{ type: "text", text: (answer.isError ? "The owner confirmed, and it failed: " : "The owner confirmed: ") + text }] }).catch(() => {});
+      settle(text, answer.isError ? "danger" : "success");
+      tell((answer.isError ? "The owner confirmed, and it failed: " : "The owner confirmed: ") + text);
     } catch {
-      say("No answer. Ask for the printer's status before trying again.");
+      settle("No answer. Ask for the printer's status before trying again.", "danger");
     }
   };
 };
-app.connect().then(() => style(app.getHostContext()), () => say("Card unavailable. Use the review link in the message."));
+app.connect().then(() => style(app.getHostContext()), () => settle("Card unavailable. Use the review link in the message.", "warning"));
 </script></body></html>`;

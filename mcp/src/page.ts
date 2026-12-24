@@ -18,10 +18,7 @@ button{font:inherit;padding:8px 16px;border-radius:8px;cursor:pointer;border:1px
 button.primary{border:none;font-weight:600;background:light-dark(#141413,#faf9f5);color:light-dark(#fff,#141413)}
 form{display:grid;gap:1rem;justify-items:start}
 label{display:flex;gap:.5rem;align-items:center}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}
-dt{font-weight:600}dd{margin:0}
 input{font:inherit}
-.swatch{display:inline-block;width:.8rem;height:.8rem;margin-right:.4rem;border:1px solid #8888;border-radius:3px;vertical-align:-1px}
 </style>${body}`,
     { status, headers },
   );
