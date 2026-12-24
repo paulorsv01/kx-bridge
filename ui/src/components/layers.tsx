@@ -1,11 +1,10 @@
-/** A sliced plate: its picture, or every line of it by layer. */
-import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from '../api/client'
-import { type Coloring, decodeToolpath, LayerStage, speedColors, speedRange, type Toolpath } from '../editor/layers3d'
-import { Slider } from '../editor/tools'
+/** A sliced plate, and what it takes to look into it: layer by layer, line by line. */
+import { AdjustmentsHorizontalIcon, XMarkIcon } from '@heroicons/react/16/solid'
+import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
+import { type Coloring, speedColors, speedRange, type Toolpath } from '../editor/layers3d'
 import { format, t } from '../text'
-import { Banner, Button, Checkbox, Progress, Segmented } from './ui'
+import { Plate, type PlateHandle, PlateLoading, ShowAll, useToolpath } from './printed'
+import { Banner, Button, Checkbox, Segmented } from './ui'
 
 const TRAVEL = 0
 const known: Record<string, string> = {
@@ -29,133 +28,181 @@ const known: Record<string, string> = {
   Ironing: '#ff9db0',
   Custom: '#7fd07f',
 }
+const colorOf = (feature: string) => known[feature] ?? '#888888'
 
+/** Fills the stage. An empty plate until there is a G-code. */
 export function LayerView({
   fileId,
-  picture,
   filaments = [],
-  initial = false,
+  fallback,
+  children,
 }: {
   /** The G-code. */
-  fileId: string
-  picture: ReactNode
+  fileId: string | null
   /** The colour of each filament, by its number in the G-code. */
   filaments?: string[]
-  /** Whether the layers show without asking. */
-  initial?: boolean
+  /** Shows when the lines are gone, or without WebGL to draw them. */
+  fallback?: ReactNode
+  /** More buttons over the plate. */
+  children?: ReactNode
 }) {
-  const [open, setOpen] = useState(initial)
-  const path = useQuery({
-    queryKey: ['toolpath', fileId],
-    queryFn: () => api.toolpath(fileId).then(decodeToolpath),
-    enabled: open,
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: 60_000,
-    retry: false,
-  })
-  const toggle = (
-    <Button onClick={() => setOpen(!open)}>{open ? t.layers.hide : t.layers.show}</Button>
-  )
-  if (open && path.data?.moves) return <Layers path={path.data} filaments={filaments} toggle={toggle} />
+  const { data: path, isLoading, isError } = useToolpath(fileId)
+  const [hasWebgl, setHasWebgl] = useState(true)
+  /** Null is the last one. */
+  const [chosen, setLayer] = useState<number | null>(null)
+  /** How much of that layer, or null for all of it. */
+  const [lines, setLines] = useState<number | null>(null)
+  const [alone, setAlone] = useState(false)
+  const [picked, setColoring] = useState<Coloring | null>(null)
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set([TRAVEL]))
+  const [open, setOpen] = useState(false)
+  const plate = useRef<PlateHandle>(null)
+  const panel = useId()
+
+  const coloring = picked ?? (filaments.length ? 'filament' : 'feature')
+  const count = path?.layers.length ?? 0
+  const layer = chosen ?? count
+  const start = path?.layers[layer - 1]?.start ?? 0
+  const inLayer = (path?.layers[layer]?.start ?? path?.moves ?? 0) - start
+  const shown = Math.min(lines ?? inLayer, inLayer)
+  const isLost = !hasWebgl || isError || path?.moves === 0
+  const isReady = path && !isLost
+
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      {picture}
-      {open && path.isPending && <Progress value={null} label={t.layers.loading} />}
-      {path.isError && <Banner tone="warning">{t.layers.failed}</Banner>}
-      <div>{toggle}</div>
-    </div>
+    <>
+      {isLost ? (
+        fallback
+      ) : (
+        <Plate
+          ref={plate}
+          path={path}
+          onFail={() => setHasWebgl(false)}
+          view={
+            path && {
+              coloring,
+              featureColors: path.features.map(colorOf),
+              filamentColors: filaments,
+              hidden,
+              from: alone ? start : 0,
+              to: start + shown,
+            }
+          }
+        />
+      )}
+      {isLoading && <PlateLoading />}
+      <div
+        className={`pointer-events-none absolute inset-y-0 left-0 z-1 flex flex-col items-start gap-2 p-3 *:pointer-events-auto sm:p-4 ${isReady ? 'right-22 bottom-14 max-sm:pr-0' : 'right-0'}`}
+        onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
+      >
+        <div className="flex gap-2">
+          {children}
+          {isReady && (
+            <>
+              <Button
+                icon={open ? XMarkIcon : AdjustmentsHorizontalIcon}
+                aria-expanded={open}
+                aria-controls={panel}
+                onClick={() => setOpen(!open)}
+              >
+                {t.layers.options}
+              </Button>
+              <ShowAll plate={plate} />
+            </>
+          )}
+        </div>
+        {fileId && isLost && (
+          <div className="rounded-r-md bg-sheet">
+            <Banner tone="warning">{hasWebgl ? t.layers.failed : t.layers.noWebgl}</Banner>
+          </div>
+        )}
+        {isReady && open && (
+          <div
+            id={panel}
+            className="flex min-h-0 w-72 max-w-full flex-col gap-5 overflow-y-auto overscroll-contain rounded-lg bg-sheet p-3 inset-ring sm:p-4 inset-ring-line"
+          >
+            <Options
+              path={path}
+              coloring={coloring}
+              onColoring={setColoring}
+              hidden={hidden}
+              onHidden={setHidden}
+              alone={alone}
+              onAlone={setAlone}
+            />
+          </div>
+        )}
+      </div>
+      {isReady && (
+        <>
+          <Fader
+            isVertical
+            label={t.layers.upTo}
+            text={t.layers.value(format.number(layer), format.number(count), format.number(path.layers[layer - 1]!.z, 2))}
+            min={1}
+            max={count}
+            value={layer}
+            onChange={(value) => {
+              setLayer(value)
+              setLines(null)
+            }}
+          >
+            <span className="type-label">{format.number(layer)}</span>
+            <span className="text-soft">{t.layers.height(format.number(path.layers[layer - 1]!.z, 2))}</span>
+          </Fader>
+          <Fader
+            label={t.layers.step}
+            text={t.layers.stepValue(format.number(shown), format.number(inLayer))}
+            min={0}
+            max={inLayer}
+            value={shown}
+            onChange={setLines}
+          >
+            <span>{t.layers.line(format.number(shown))}</span>
+          </Fader>
+        </>
+      )}
+    </>
   )
 }
 
-function Layers({ path, filaments, toggle }: { path: Toolpath; filaments: string[]; toggle: ReactNode }) {
-  const { layers, features, moves } = path
-  const [layer, setLayer] = useState(layers.length)
-  const [alone, setAlone] = useState(false)
-  /** How much of the last layer, or null for all of it. */
-  const [lines, setLines] = useState<number | null>(null)
-  const [coloring, setColoring] = useState<Coloring>('feature')
-  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set([TRAVEL]))
+function Options({
+  path,
+  coloring,
+  onColoring,
+  hidden,
+  onHidden,
+  alone,
+  onAlone,
+}: {
+  path: Toolpath
+  coloring: Coloring
+  onColoring: (coloring: Coloring) => void
+  hidden: ReadonlySet<number>
+  onHidden: (hidden: ReadonlySet<number>) => void
+  alone: boolean
+  onAlone: (alone: boolean) => void
+}) {
   const speeds = useMemo(() => speedRange(path), [path])
-  const host = useRef<HTMLDivElement>(null)
-  const stage = useRef<LayerStage>(null)
-  const [failed, setFailed] = useState(false)
-
-  const { start, z } = layers[layer - 1]!
-  const inLayer = (layers[layer]?.start ?? moves) - start
-  const shown = Math.min(lines ?? inLayer, inLayer)
-
-  useEffect(() => {
-    try {
-      stage.current = new LayerStage(host.current!, path)
-    } catch {
-      setFailed(true)
-    }
-    return () => {
-      stage.current?.dispose()
-      stage.current = null
-    }
-  }, [path])
-  useEffect(() =>
-    stage.current?.update({
-      coloring,
-      featureColors: features.map((name) => known[name] ?? '#888888'),
-      filamentColors: filaments,
-      hidden,
-      from: alone ? start : 0,
-      to: start + shown,
-    }),
-  )
-
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="relative isolate h-80 overflow-hidden rounded-lg bg-sheet sm:h-[clamp(20rem,100dvh-24rem,42rem)]">
-        <div ref={host} role="img" aria-label={t.job.preview} className="absolute inset-0" />
-        {failed && (
-          <div className="absolute inset-3">
-            <Banner tone="warning">{t.layers.failed}</Banner>
+    <>
+      <div className="flex flex-col gap-3">
+        <Segmented label={t.layers.colorBy} options={t.layers.coloring} value={coloring} onChange={onColoring} />
+        {coloring === 'speed' && (
+          <div className="flex items-center gap-3 text-base text-soft tabular-nums sm:text-sm">
+            <span>{t.layers.speed(format.number(speeds[0] / 60))}</span>
+            <span
+              className="h-2 flex-1 rounded-full"
+              style={{ background: `linear-gradient(to right, ${speedColors.join()})` }}
+              aria-hidden="true"
+            />
+            <span>{t.layers.speed(format.number(speeds[1] / 60))}</span>
           </div>
         )}
-        <div className="absolute bottom-3 left-3">{toggle}</div>
       </div>
-      <div className="flex flex-col gap-2">
-        <Slider
-          label={t.layers.upTo}
-          text={t.layers.value(format.number(layer), format.number(layers.length), format.number(z, 2))}
-          min={1}
-          max={layers.length}
-          step={1}
-          value={layer}
-          onChange={(value) => {
-            setLayer(value)
-            setLines(null)
-          }}
-        />
-        <Slider
-          label={t.layers.step}
-          text={`${format.number(shown)} / ${format.number(inLayer)}`}
-          min={0}
-          max={inLayer}
-          step={1}
-          value={shown}
-          onChange={setLines}
-        />
-        <Checkbox label={t.layers.alone} checked={alone} onChange={(event) => setAlone(event.target.checked)} />
-      </div>
-      <Segmented label={t.layers.colorBy} options={t.layers.coloring} value={coloring} onChange={setColoring} />
-      {coloring === 'speed' && (
-        <div className="flex items-center gap-3 text-base text-soft tabular-nums sm:text-sm">
-          <span>{t.layers.speed(format.number(speeds[0] / 60))}</span>
-          <span
-            className="h-2 flex-1 rounded-full"
-            style={{ background: `linear-gradient(to right, ${speedColors.join()})` }}
-            aria-hidden="true"
-          />
-          <span>{t.layers.speed(format.number(speeds[1] / 60))}</span>
-        </div>
-      )}
-      <fieldset className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">
-        <legend className="type-label mb-2 text-base sm:text-sm">{t.layers.lineTypes}</legend>
-        {features.map((name, index) => (
+      <Checkbox label={t.layers.alone} checked={alone} onChange={(event) => onAlone(event.target.checked)} />
+      <fieldset className="flex flex-col gap-2 border-t border-line pt-4">
+        <legend className="sr-only">{t.layers.lineTypes}</legend>
+        {path.features.map((name, index) => (
           <div key={name} className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <Checkbox
@@ -165,16 +212,97 @@ function Layers({ path, filaments, toggle }: { path: Toolpath; filaments: string
                   const next = new Set(hidden)
                   if (event.target.checked) next.delete(index)
                   else next.add(index)
-                  setHidden(next)
+                  onHidden(next)
                 }}
               />
             </div>
             {(coloring === 'feature' || index === TRAVEL) && (
-              <span className="h-2 w-6 shrink-0 rounded-full" style={{ backgroundColor: known[name] ?? '#888888' }} aria-hidden="true" />
+              <span
+                className="h-2 w-6 shrink-0 rounded-full inset-ring inset-ring-ink/25"
+                style={{ backgroundColor: colorOf(name) }}
+                aria-hidden="true"
+              />
             )}
           </div>
         ))}
       </fieldset>
+    </>
+  )
+}
+
+/** A slider along an edge of the stage. Its handle says where it is. The native input lies on top, unseen. */
+function Fader({
+  label,
+  text,
+  isVertical = false,
+  value,
+  min,
+  max,
+  onChange,
+  children,
+}: {
+  label: string
+  text: string
+  isVertical?: boolean
+  value: number
+  min: number
+  max: number
+  onChange: (value: number) => void
+  /** What the handle shows. */
+  children: ReactNode
+}) {
+  // The handle never leaves the track, so its middle runs over a little less than all of it.
+  const at = max > min ? (value - min) / (max - min) : 1
+  const style = { '--at': at } as React.CSSProperties
+  return isVertical ? (
+    <div style={style} className="absolute inset-y-3 right-3 z-1 w-20 sm:inset-y-4 sm:right-4 sm:w-18">
+      <Track className="inset-y-0 left-1/2 w-2 -translate-x-1/2">
+        <div className="absolute inset-x-0 bottom-0 h-[calc(1.5rem+var(--at)*(100%-3rem))] bg-filament" />
+      </Track>
+      <input
+        type="range"
+        aria-label={label}
+        aria-valuetext={text}
+        min={min}
+        max={max}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="peer absolute inset-0 size-full cursor-grab touch-none appearance-none opacity-0 [direction:rtl] [writing-mode:vertical-lr] active:cursor-grabbing [&::-moz-range-thumb]:h-12 [&::-moz-range-thumb]:w-20 [&::-webkit-slider-thumb]:h-12 [&::-webkit-slider-thumb]:w-20 [&::-webkit-slider-thumb]:appearance-none"
+      />
+      <Handle className="inset-x-0 bottom-[calc(var(--at)*(100%-3rem))] h-12 flex-col">{children}</Handle>
+    </div>
+  ) : (
+    <div style={style} className="absolute bottom-3 left-3 right-26 z-1 h-12 sm:bottom-4 sm:left-4 sm:right-28 sm:h-8">
+      <Track className="inset-x-0 top-1/2 h-2 -translate-y-1/2">
+        <div className="absolute inset-y-0 left-0 w-[calc(3.5rem+var(--at)*(100%-7rem))] bg-filament" />
+      </Track>
+      <input
+        type="range"
+        aria-label={label}
+        aria-valuetext={text}
+        min={min}
+        max={max}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="peer absolute inset-0 size-full cursor-grab touch-none appearance-none opacity-0 active:cursor-grabbing [&::-moz-range-thumb]:h-12 [&::-moz-range-thumb]:w-28 [&::-webkit-slider-thumb]:h-12 [&::-webkit-slider-thumb]:w-28 [&::-webkit-slider-thumb]:appearance-none"
+      />
+      <Handle className="inset-y-0 left-[calc(var(--at)*(100%-7rem))] w-28">{children}</Handle>
     </div>
   )
 }
+
+const Track = ({ className, children }: { className: string; children: ReactNode }) => (
+  <div className={`absolute overflow-hidden rounded-full bg-sheet ${className}`} aria-hidden="true">
+    {children}
+    <div className="absolute inset-0 rounded-full inset-ring inset-ring-ink/35" />
+  </div>
+)
+
+const Handle = ({ className, children }: { className: string; children: ReactNode }) => (
+  <div
+    aria-hidden="true"
+    className={`pointer-events-none absolute flex items-center justify-center rounded-md bg-sheet text-base/5 tabular-nums inset-ring inset-ring-ink/35 outline-signal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:ring-2 peer-focus-visible:ring-white sm:text-sm/4.5 ${className}`}
+  >
+    {children}
+  </div>
+)

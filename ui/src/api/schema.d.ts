@@ -455,7 +455,7 @@ export interface paths {
         };
         /**
          * Stored files (models and G-code), newest first, paginated. No thumbnails inline.
-         * @description `has_thumbnail` says whether `GET /files/{id}/thumbnail` has a picture. Pictures inside the listing would make it hundreds of kilobytes for a few dozen files.
+         * @description `has_thumbnail` says whether `GET /files/{id}/thumbnail` has a picture. The bridge draws a model that brings none after the upload, so it turns true a moment later. Pictures inside the listing would make it hundreds of kilobytes for a few dozen files.
          */
         get: operations["listFiles"];
         put?: never;
@@ -499,7 +499,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preview PNG (embedded G-code thumbnail or 3MF plate thumbnail). */
+        /**
+         * Picture of the part as PNG.
+         * @description G-code: drawn as in `GET /jobs/{id}/preview`. A `.3mf` with a picture of its first plate keeps that one. Any other model is drawn the same way from its mesh, with all objects of the first plate, in grey where the file names no colour.
+         *
+         *     `404` while the bridge has not drawn the model yet, and when it cannot: see `has_thumbnail` of the file.
+         */
         get: operations["getFileThumbnail"];
         put?: never;
         post?: never;
@@ -682,8 +687,6 @@ export interface paths {
         /**
          * Plate preview PNG of the sliced result.
          * @description The part as it stands on the bed, drawn from the G-code in its filament's colour, on a transparent ground. When the file holds no part, the picture its slicer put into the G-code.
-         *
-         *     A drawn picture carries a `kxHt` chunk: a grey PNG of the same size with the height of each pixel, from 0 (no part) and 1 (the bed) to 255 (the top of the part). With it a client can show the part as printed so far.
          */
         get: operations["getJobPreview"];
         put?: never;
@@ -920,7 +923,7 @@ export interface components {
             };
         };
         /**
-         * @description nix: the binary is in the Nix store and is updated only by the pipeline of server-config, the repository that deploys it (docs/update.md §3). standalone: a release binary outside Nix (update by hand). dev: a local build (no update check).
+         * @description nix: the binary is in the Nix store and is updated only through the server's own configuration, which may live in a deployment repository (docs/update.md §3). standalone: a release binary outside Nix (update by hand). dev: a local build (no update check).
          * @enum {string}
          */
         InstallMode: "nix" | "standalone" | "dev";
@@ -949,14 +952,14 @@ export interface components {
             } | null;
             apply: {
                 /**
-                 * @description pipeline (install_mode nix): the update lands through a signed server-config commit; the bridge never replaces itself. manual (standalone): download the release asset. none (dev).
+                 * @description pipeline (install_mode nix): the update lands through the server's own configuration; the bridge never replaces itself. manual (standalone): download the release asset. none (dev).
                  * @enum {string}
                  */
                 mode: "pipeline" | "manual" | "none";
                 instructions: string;
                 /**
                  * Format: uri
-                 * @description Open server-config bump PR for latest.version, if the release workflow opened one.
+                 * @description Open pull request for latest.version in the deployment repository. null if there is none or no deployment repository is configured.
                  */
                 pipeline_pr_url?: string | null;
             };
@@ -1516,7 +1519,7 @@ export interface components {
          */
         JobStatus: "slicing" | "slice_failed" | "ready" | "sending" | "sent" | "starting" | "preparing" | "printing" | "paused" | "completed" | "cancelled" | "failed" | "lost" | "discarded";
         /**
-         * @description Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client).
+         * @description Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/jobs.md section 3a). mcp: the MCP listener (the MCP server). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client).
          * @enum {string}
          */
         JobOrigin: "mcp" | "ui" | "orca" | "printer";
@@ -1537,7 +1540,7 @@ export interface components {
         } | null;
         /**
          * print.job event payload
-         * @description data of a print.job event. Emitted once per job status transition, never per progress tick. The printer-mcp Worker uses this schema as payloadSchema for the MCP event type print.job.
+         * @description data of a print.job event. Emitted once per job status transition, never per progress tick. The MCP server uses this schema as payloadSchema for the MCP event type print.job.
          */
         "print-job-event": {
             /** @example job_01JFZ8Q4M2X7T3 */
@@ -1574,7 +1577,7 @@ export interface components {
         ErrorState: "raised" | "cleared";
         /**
          * printer.error event payload
-         * @description data of a printer.error event. One error has one error_id; it produces exactly one raised event and at most one cleared event. The printer-mcp Worker uses this schema as payloadSchema for the MCP event type printer.error.
+         * @description data of a printer.error event. One error has one error_id; it produces exactly one raised event and at most one cleared event. The MCP server uses this schema as payloadSchema for the MCP event type printer.error.
          */
         "printer-error-event": {
             /**
@@ -1630,7 +1633,7 @@ export interface components {
         });
         /**
          * GET /api/v2/events response
-         * @description One page of the event log. Field semantics mirror the SEP-3415 events/poll result so the printer-mcp Worker's check() can return it almost verbatim (cursor, hasMore, truncated, nextPollMs). See api/events.md section 3.
+         * @description One page of the event log. Field semantics mirror the SEP-3415 events/poll result so the MCP server's check() can return it almost verbatim (cursor, hasMore, truncated, nextPollMs). See api/events.md section 3.
          */
         "events-page": {
             /** @description Matching entries in log order (oldest first). Empty means nothing matched since the cursor. */

@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { explain } from '../components/errors'
 import { useToast } from '../components/toasts'
 import { t } from '../text'
@@ -35,7 +35,15 @@ export function useImage(path: string | null): string | undefined {
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   })
-  const url = useMemo(() => data && URL.createObjectURL(data), [data])
-  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
+  const [url, setUrl] = useState<string>()
+  useEffect(() => {
+    if (!data) return
+    const made = URL.createObjectURL(data)
+    setUrl(made)
+    return () => {
+      setUrl(undefined)
+      URL.revokeObjectURL(made)
+    }
+  }, [data])
   return url
 }

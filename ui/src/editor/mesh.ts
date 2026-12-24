@@ -65,7 +65,7 @@ export function decodeGeometry(buffer: ArrayBuffer): Geometry {
  * The triangle across each edge, three for each triangle, or -1. An edge that
  * more than two triangles share connects only two of them.
  */
-export function neighbours({ triangles, vertices }: Mesh): Int32Array {
+function neighbours({ triangles, vertices }: Mesh): Int32Array {
   const result = new Int32Array(triangles.length).fill(-1)
   const open = new Map<number, number>()
   const count = vertices.length / 3
@@ -86,7 +86,7 @@ export function neighbours({ triangles, vertices }: Mesh): Int32Array {
 }
 
 /** The unit normal of each triangle. */
-export function normals({ triangles, vertices }: Mesh): Float32Array {
+function normals({ triangles, vertices }: Mesh): Float32Array {
   const result = new Float32Array(triangles.length)
   for (let t = 0; t < triangles.length; t += 3) {
     const [a, b, c] = [triangles[t]! * 3, triangles[t + 1]! * 3, triangles[t + 2]! * 3]

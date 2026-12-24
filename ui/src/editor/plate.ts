@@ -57,7 +57,7 @@ export type Meshes = ReadonlyMap<string, Geometry>
 
 export const IDENTITY: Matrix = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
 /** Where the bridge puts it too. */
-export const TOWER: [number, number] = [65, 55]
+const TOWER: [number, number] = [65, 55]
 
 let last = 0
 export const newId = () => `${++last}`

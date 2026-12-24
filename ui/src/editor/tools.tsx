@@ -1,5 +1,5 @@
 /** The tools at the edge of the plate, and what the chosen one offers. */
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three'
 import { Button, Checkbox, Note, Segmented } from '../components/ui'
 import { t } from '../text'
@@ -7,7 +7,7 @@ import { Swatch } from './filaments'
 import { DraftInput } from './form'
 import type { Layer } from './mesh'
 import { fromMatrix4, type Material, type Meshes, objectBox, type PlateObject, toMatrix4, turned } from './plate'
-import { type Brush, isPaint, type Tool } from './viewport'
+import { type Brush, isPaint, marks, type Selection, type Tool } from './viewport'
 
 const drawings: Record<Tool, ReactNode> = {
   move: <path d="M8 1v14M1 8h14M8 1 5.8 3.2M8 1l2.2 2.2M8 15l-2.2-2.2M8 15l2.2-2.2M1 8l2.2-2.2M1 8l2.2 2.2M15 8l-2.2-2.2M15 8l-2.2 2.2" />,
@@ -20,23 +20,92 @@ const drawings: Record<Tool, ReactNode> = {
 }
 export const tools = Object.keys(drawings) as Tool[]
 
-export function ToolBar({ tool, onChange }: { tool: Tool; onChange: (tool: Tool) => void }) {
+/** As in OrcaSlicer. */
+export const shortcuts: Record<Tool, string> = {
+  move: 'M',
+  rotate: 'R',
+  scale: 'S',
+  flat: 'F',
+  supports: 'L',
+  seam: 'P',
+  color: 'N',
+}
+
+const beside = 'max-md:bottom-full max-md:mb-2 md:top-1/2 md:left-full md:ml-2 md:-translate-y-1/2'
+const sides = {
+  right: `${beside} max-md:left-0`,
+  /** Near the end of the row that the tools are on a phone. */
+  rightEnd: `${beside} max-md:right-0`,
+  below: 'top-full right-0 mt-2',
+  /** On a phone these buttons are at the top. */
+  above: 'max-md:top-full max-md:left-0 max-md:mt-2 md:right-0 md:bottom-full md:mb-2',
+}
+
+/** An icon over the plate. Its name and its key show on hover and on focus. */
+export function StageButton({
+  label,
+  keys,
+  tip,
+  children,
+  ...props
+}: { label: string; keys?: string; tip: keyof typeof sides | null } & Omit<ComponentProps<'button'>, 'className'>) {
   return (
-    <div role="toolbar" aria-label={t.editor.tools} className="flex flex-col gap-0.5 rounded-lg bg-sheet p-1 inset-ring inset-ring-line">
+    <button
+      type="button"
+      {...props}
+      aria-label={label}
+      className="group/tip relative flex h-12 min-w-0 items-center justify-center rounded-md text-soft transition-colors duration-100 enabled:hover:bg-ink/8 enabled:hover:text-ink disabled:text-soft/45 aria-pressed:bg-signal aria-pressed:text-on-signal aria-pressed:hover:bg-signal aria-pressed:hover:text-on-signal max-md:w-12 md:size-(--tool)"
+    >
+      {children}
+      {tip && (
+        <span
+          className={`type-label pointer-events-none invisible absolute z-2 flex items-center gap-2 rounded-md bg-ink px-2.5 py-1.5 text-sm whitespace-nowrap text-ground group-hover/tip:visible group-focus-visible/tip:visible ${sides[tip]}`}
+          aria-hidden="true"
+        >
+          {label}
+          {keys && <kbd className="font-sans font-normal text-ground/75">{keys}</kbd>}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** Buttons over the plate that belong together. */
+export const StageGroup = ({ children, ...props }: Omit<ComponentProps<'div'>, 'className'>) => (
+  <div {...props} className="pointer-events-auto flex rounded-lg bg-sheet p-1 inset-ring inset-ring-line">
+    {children}
+  </div>
+)
+
+export function ToolBar({
+  tool,
+  hasPanel,
+  onChange,
+}: {
+  tool: Tool
+  /** The panel already says the name. */
+  hasPanel: boolean
+  onChange: (tool: Tool) => void
+}) {
+  return (
+    <div
+      role="toolbar"
+      aria-label={t.editor.tools}
+      className="pointer-events-auto flex rounded-lg bg-sheet p-1 inset-ring inset-ring-line max-md:w-full max-md:justify-between md:flex-col md:[@media(max-height:30rem)]:grid md:[@media(max-height:30rem)]:grid-cols-2"
+    >
       {tools.map((option) => (
-        <button
+        <StageButton
           key={option}
-          type="button"
+          tip={hasPanel && option === tool ? null : isPaint(option) ? 'rightEnd' : 'right'}
+          label={t.editor.tool[option]}
+          keys={shortcuts[option]}
           aria-pressed={tool === option}
-          aria-label={t.editor.tool[option]}
-          title={t.editor.tool[option]}
           onClick={() => onChange(option)}
-          className="flex size-10 items-center justify-center rounded-md text-soft transition-colors duration-100 hover:bg-ink/8 hover:text-ink aria-pressed:bg-ink aria-pressed:text-ground sm:size-9"
         >
           <svg viewBox="0 0 16 16" className="size-5 fill-none stroke-current stroke-[1.4]" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
             {drawings[option]}
           </svg>
-        </button>
+        </StageButton>
       ))}
     </div>
   )
@@ -54,9 +123,11 @@ const parsePositive = (text: string) => {
   return value !== null && +value > 0 && +value < 1e4 ? value : null
 }
 
-export interface PanelProps {
+interface PanelProps {
   tool: Tool
+  /** The only one that is selected. */
   object: PlateObject | null
+  selection: Selection
   materials: Material[]
   meshes: Meshes
   brush: Brush
@@ -68,15 +139,25 @@ export interface PanelProps {
   onMove: (change: Matrix4) => void
   onScale: (factors: Vector3) => void
   onCenter: () => void
-  onArrange: () => void
   onBestSide: () => void
   onClear: (layer: Layer) => void
 }
 
-export function ToolPanel(props: PanelProps) {
-  const { tool } = props
+/** What the chosen tool offers for what is selected. No component, since the page makes no room for nothing. */
+export function toolPanel(props: PanelProps): ReactNode {
+  const { tool, object, selection } = props
+  if (!isPaint(tool) && tool !== 'flat' && !object) {
+    const count = selection.objects.length
+    const hint = tool === 'scale' && count ? t.editor.scaleOne : tool !== 'move' && !count ? t.editor.pick[tool] : null
+    return hint && (
+      <p className="bg-sheet px-4 py-3 text-base sm:text-sm md:rounded-lg md:px-3 md:py-2.5 md:inset-ring md:inset-ring-line">{hint}</p>
+    )
+  }
   return (
-    <div className="flex flex-col gap-3 rounded-lg bg-sheet p-3 inset-ring inset-ring-line md:w-72">
+    <section
+      aria-label={t.editor.tool[tool]}
+      className={`flex flex-col gap-3 bg-sheet max-md:p-4 md:rounded-lg md:p-3 md:inset-ring md:inset-ring-line md:w-72`}
+    >
       <h2 className="type-label text-base sm:text-sm">{t.editor.tool[tool]}</h2>
       {isPaint(tool) ? (
         <PaintPanel {...props} layer={tool} />
@@ -85,15 +166,10 @@ export function ToolPanel(props: PanelProps) {
           <Note>{t.editor.flatHint}</Note>
           <BestSide {...props} />
         </>
-      ) : props.object ? (
-        <TransformPanel {...props} object={props.object} />
       ) : (
-        <>
-          <Note>{t.editor.pickFirst}</Note>
-          {tool === 'move' && <Button onClick={props.onArrange}>{t.editor.arrange}</Button>}
-        </>
+        <TransformPanel {...props} object={object!} />
       )}
-    </div>
+    </section>
   )
 }
 
@@ -126,10 +202,7 @@ function TransformPanel(props: PanelProps & { object: PlateObject }) {
             />
           ))}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={props.onCenter}>{t.editor.center}</Button>
-          <Button onClick={props.onArrange}>{t.editor.arrange}</Button>
-        </div>
+        <Button onClick={props.onCenter}>{t.editor.center}</Button>
       </>
     )
   }
@@ -222,18 +295,18 @@ function TransformPanel(props: PanelProps & { object: PlateObject }) {
 }
 
 function PaintPanel({ layer, brush, materials, onBrush, onClear }: PanelProps & { layer: Layer }) {
-  const [erase, ...marks] = t.editor.marks[layer]
+  const [erase, ...labels] = t.editor.marks[layer]
   const options: [number, string][] =
     layer === 'color'
       ? materials.map((material, index) => [index + 1, t.editor.filament(index + 1, material.material)])
-      : marks.map((label, index) => [index + 1, label])
+      : labels.map((label, index) => [index + 1, label])
   return (
     <>
       <div role="group" aria-label={t.editor.mark} className="flex flex-wrap gap-1.5">
         {[...options, [0, erase!] as [number, string]].map(([value, label]) => (
           <Button
             key={value}
-            look={brush.value === value ? 'primary' : 'soft'}
+            look={brush.value === value ? 'on' : 'soft'}
             aria-pressed={brush.value === value}
             onClick={() => onBrush({ value })}
           >
@@ -244,7 +317,10 @@ function PaintPanel({ layer, brush, materials, onBrush, onClear }: PanelProps & 
                 <span aria-hidden="true">{value}</span>
               </>
             ) : (
-              label
+              <>
+                {value > 0 && <Swatch color={`#${(value === 1 ? marks.support : marks.blocked).getHexString()}`} small />}
+                {label}
+              </>
             )}
           </Button>
         ))}
@@ -262,6 +338,9 @@ function PaintPanel({ layer, brush, materials, onBrush, onClear }: PanelProps & 
         <Slider label={t.editor.angle} suffix="°" min={1} max={90} step={1} value={brush.angle} onChange={(angle) => onBrush({ angle })} />
       )}
       {layer === 'supports' && <Note>{t.editor.paintHint}</Note>}
+      <div className="pointer-coarse:hidden">
+        <Note>{t.editor.eraseHint}</Note>
+      </div>
       <div>
         <Button look="ghost" onClick={() => onClear(layer)}>
           {t.editor.clear}
@@ -271,7 +350,7 @@ function PaintPanel({ layer, brush, materials, onBrush, onClear }: PanelProps & 
   )
 }
 
-export function Slider({
+function Slider({
   label,
   text,
   suffix = '',
@@ -298,7 +377,7 @@ export function Slider({
         value={value}
         aria-valuetext={text}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="h-10 min-w-0 flex-1 accent-ink sm:h-6"
+        className="h-10 min-w-0 flex-1 accent-signal sm:h-6"
       />
       <span className="shrink-0 text-soft tabular-nums">{text ?? `${value} ${suffix}`}</span>
     </label>

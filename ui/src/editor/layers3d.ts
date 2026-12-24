@@ -2,12 +2,14 @@
 import {
   Box3,
   Color,
+  DoubleSide,
   GLSL3,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Float32BufferAttribute,
   Mesh,
   ShaderMaterial,
+  type ShaderMaterialParameters,
   Vector3,
 } from 'three'
 import { readHeader } from './mesh'
@@ -54,9 +56,17 @@ export function speedRange({ data }: Toolpath): [number, number] {
   return max ? [min, max] : [0, 0]
 }
 
-export const colorings = ['feature', 'filament', 'speed'] as const
+/** The move that a print has reached. The printer can count its layers in another way than the file. */
+export function reached({ layers, moves }: Toolpath, built: number): number {
+  const at = Math.max(built, 0) * layers.length
+  const layer = Math.floor(at)
+  const start = layers[layer]?.start ?? moves
+  return start + Math.round(((layers[layer + 1]?.start ?? moves) - start) * (at - layer))
+}
+
+const colorings = ['feature', 'filament', 'speed'] as const
 export type Coloring = (typeof colorings)[number]
-export const MAX_FEATURES = 32
+const MAX_FEATURES = 32
 
 export interface LayerView {
   coloring: Coloring
@@ -67,6 +77,8 @@ export interface LayerView {
   /** The first and last moves in view. */
   from: number
   to: number
+  /** What comes after `to` shows faintly, and becomes solid line by line as `to` moves on. */
+  ghost?: boolean
 }
 
 const vertexShader = /* glsl */ `
@@ -114,14 +126,17 @@ void main() {
 const fragmentShader = /* glsl */ `
 in vec3 vColor;
 in vec3 vNormal;
+uniform float uOpacity;
 out vec4 color;
 void main() {
   float light = 0.55 + 0.5 * max(dot(normalize(vNormal), normalize(vec3(-0.35, 0.7, 0.75))), 0.0);
-  color = linearToOutputTexel(vec4(vColor * light, 1.0));
+  // The sheen gives black filament a shape.
+  vec3 lit = vColor * light + 0.05 * light * light * light;
+  color = linearToOutputTexel(vec4(mix(vec3(light), lit, step(1.0, uOpacity)), uOpacity));
 }`
 
 /** A line's four edges at both of its ends. */
-function lineGeometry(path: Toolpath) {
+function lineGeometry(moves: InstancedBufferAttribute) {
   const [edges, along, index]: [number[], number[], number[]] = [[], [], []]
   for (const end of [0, 1]) {
     for (const [x, y] of [[-0.5, 0], [0, 0.5], [0.5, 0], [0, -0.5]] as const) {
@@ -136,7 +151,7 @@ function lineGeometry(path: Toolpath) {
   const geometry = new InstancedBufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(edges, 3))
   geometry.setAttribute('along', new Float32BufferAttribute(along, 1))
-  geometry.setAttribute('move', new InstancedBufferAttribute(path.data, 4))
+  geometry.setAttribute('move', moves)
   geometry.setIndex(index)
   return geometry
 }
@@ -144,55 +159,139 @@ function lineGeometry(path: Toolpath) {
 const vectors = (colors: string[], count: number) =>
   Array.from({ length: count }, (_, i) => new Vector3().setFromColor(new Color(colors[i] ?? '#888888')))
 
+type Lines = Mesh<InstancedBufferGeometry, ShaderMaterial>
+
 export const speedColors = ['#2f6fd6', '#ffb21a'] as const
 
-export class LayerStage extends Stage3D {
-  private readonly lines: Mesh<InstancedBufferGeometry, ShaderMaterial>
+const BUILD_MS = 1_400
 
-  constructor(host: HTMLElement, path: Toolpath) {
+/** The plate, and on it the lines of a toolpath once `show` brings them. */
+export class LayerStage extends Stage3D {
+  private readonly shared = {
+    uColoring: { value: 0 },
+    uSpeed: { value: [0, 0] },
+    uFeatures: { value: vectors([], MAX_FEATURES) },
+    uFilaments: { value: vectors([], 8) },
+    uHidden: { value: new Float32Array(MAX_FEATURES) },
+    uSlow: { value: new Color(speedColors[0]) },
+    uFast: { value: new Color(speedColors[1]) },
+  }
+  private lines: Lines | null = null
+  /** The lines to come: first how far away they are, then only the nearest ones in white. */
+  private ghost: { depth: Lines; surface: Lines } | null = null
+  private path: Toolpath | null = null
+  /** The `to` that the solid lines are at, or on their way to. */
+  private goal: number | null = null
+  private building = 0
+
+  /** With `isWhole` it shows all of the plate, whatever was in view before. */
+  constructor(host: HTMLElement, isWhole = false) {
     super(host)
+    if (!isWhole) return
+    this.isPlaced = false
+    this.home()
+  }
+
+  show(path: Toolpath) {
+    this.clear()
+    this.path = path
+    this.shared.uSpeed.value = speedRange(path)
+    const moves = new InstancedBufferAttribute(path.data, 4)
+    this.lines = this.add(moves)
+    this.ghost = {
+      depth: this.add(moves, { transparent: true, colorWrite: false }),
+      surface: this.add(moves, { transparent: true, depthWrite: false }, 0.2),
+    }
+    this.ghost.depth.renderOrder = 1
+    this.ghost.surface.renderOrder = 2
+    const box = bounds(path)
+    if (box.isEmpty()) return
+    box.min.z = 0
+    this.subject = { middle: box.getCenter(new Vector3()), across: Math.max(60, box.getSize(new Vector3()).length() * 1.25) }
+    if (!this.isPlaced || !this.sees(box)) this.home()
+  }
+
+  private add(moves: InstancedBufferAttribute, look: ShaderMaterialParameters = {}, opacity = 1): Lines {
     const material = new ShaderMaterial({
       glslVersion: GLSL3,
       vertexShader,
       fragmentShader,
-      side: 2,
-      uniforms: {
-        uFrom: { value: 0 },
-        uColoring: { value: 0 },
-        uSpeed: { value: speedRange(path) },
-        uFeatures: { value: vectors([], MAX_FEATURES) },
-        uFilaments: { value: vectors([], 8) },
-        uHidden: { value: new Float32Array(MAX_FEATURES) },
-        uSlow: { value: new Color(speedColors[0]) },
-        uFast: { value: new Color(speedColors[1]) },
-      },
+      side: DoubleSide,
+      uniforms: { ...this.shared, uFrom: { value: 0 }, uOpacity: { value: opacity } },
+      ...look,
     })
-    this.lines = new Mesh(lineGeometry(path), material)
-    this.lines.frustumCulled = false
-    this.scene.add(this.lines)
-    const box = bounds(path)
-    if (!box.isEmpty()) {
-      box.min.z = 0
-      this.subject = { middle: box.getCenter(new Vector3()), across: Math.max(60, box.getSize(new Vector3()).length() * 1.25) }
-      this.home()
-    }
+    const lines = new Mesh(lineGeometry(moves), material)
+    lines.frustumCulled = false
+    this.scene.add(lines)
+    return lines
   }
 
-  update({ coloring, featureColors, filamentColors, hidden, from, to }: LayerView) {
-    const { uniforms } = this.lines.material
-    uniforms.uColoring!.value = colorings.indexOf(coloring)
-    uniforms.uFeatures!.value = vectors(featureColors, MAX_FEATURES)
-    uniforms.uFilaments!.value = vectors(filamentColors, 8)
-    uniforms.uHidden!.value = Float32Array.from({ length: MAX_FEATURES }, (_, i) => +hidden.has(i))
-    uniforms.uFrom!.value = from
-    this.lines.geometry.instanceCount = to
+  private sees(box: Box3) {
+    this.camera.updateMatrixWorld()
+    const corner = new Vector3()
+    return [0, 1, 2, 3, 4, 5, 6, 7].every((i) => {
+      corner.set(box[i & 1 ? 'max' : 'min'].x, box[i & 2 ? 'max' : 'min'].y, box[i & 4 ? 'max' : 'min'].z)
+      const { x, y, z } = corner.project(this.camera)
+      return Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) < 1
+    })
+  }
+
+  update({ coloring, featureColors, filamentColors, hidden, from, to, ghost = false }: LayerView) {
+    if (!this.lines || !this.ghost || !this.path) return
+    this.shared.uColoring.value = colorings.indexOf(coloring)
+    this.shared.uFeatures.value = vectors(featureColors, MAX_FEATURES)
+    this.shared.uFilaments.value = vectors(filamentColors, 8)
+    this.shared.uHidden.value = Float32Array.from({ length: MAX_FEATURES }, (_, i) => +hidden.has(i))
+    this.lines.material.uniforms.uFrom!.value = from
+    const wasGhost = this.ghost.surface.visible
+    this.ghost.depth.visible = this.ghost.surface.visible = ghost
+    if (to === this.goal) return this.invalidate()
+    // Only a print that moves on grows. The first view of it is where it stands.
+    const grows =
+      ghost && wasGhost && this.goal !== null && to > this.goal && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    this.goal = to
+    cancelAnimationFrame(this.building)
+    if (!grows) return this.reach(to)
+    const start = this.lines.geometry.instanceCount
+    let begin: number | undefined
+    const step = (now: number) => {
+      begin ??= now
+      const time = Math.min((now - begin) / BUILD_MS, 1)
+      this.reach(Math.round(start + (to - start) * time))
+      if (time < 1) this.building = requestAnimationFrame(step)
+    }
+    this.building = requestAnimationFrame(step)
+  }
+
+  private reach(to: number) {
+    this.lines!.geometry.instanceCount = to
+    for (const { geometry, material } of Object.values(this.ghost!)) {
+      geometry.instanceCount = this.path!.moves
+      material.uniforms.uFrom!.value = to
+    }
     this.invalidate()
   }
 
+  private clear() {
+    cancelAnimationFrame(this.building)
+    for (const lines of [this.lines, this.ghost?.depth, this.ghost?.surface]) {
+      if (!lines) continue
+      this.scene.remove(lines)
+      lines.geometry.dispose()
+      lines.material.dispose()
+    }
+    this.lines = this.ghost = null
+    this.goal = null
+  }
+
   override dispose() {
-    this.lines.geometry.dispose()
-    this.lines.material.dispose()
+    this.clear()
     super.dispose()
+  }
+
+  /** An empty plate that nobody turned has no view worth keeping. */
+  protected override handsOver() {
+    return this.isPlaced || this.path !== null
   }
 
   protected themed() {}

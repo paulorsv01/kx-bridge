@@ -1,17 +1,26 @@
 /** The slicer: a plate to lay out on one side, and how to print it on the other. */
-import { ArrowUturnLeftIcon, ArrowUturnRightIcon, ViewfinderCircleIcon } from '@heroicons/react/16/solid'
+import { AdjustmentsHorizontalIcon, ArrowLeftIcon } from '@heroicons/react/16/solid'
+import {
+  ArrowUturnLeftIcon,
+  ArrowUturnRightIcon,
+  Squares2X2Icon,
+  ViewfinderCircleIcon,
+} from '@heroicons/react/20/solid'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import { Matrix4, Vector3 } from 'three'
 import { api } from '../api/client'
 import { useAction, usePrinter } from '../api/hooks'
 import { keys } from '../api/live'
-import type { FilamentSlot, JobCreate, Preferences, PresetCatalog, SettingsCatalog } from '../api/types'
+import type { FilamentSlot, JobCreate, Preferences, PresetCatalog, Settings, SettingsCatalog } from '../api/types'
 import { LoadError } from '../components/errors'
-import { Banner, Button, Field, Loading, Note, Segmented, Select } from '../components/ui'
+import { EmptyPlate } from '../components/printed'
+import { Banner, Button, Loading, Note, Segmented, Select } from '../components/ui'
+import { Workspace } from '../components/workspace'
 import { go } from '../route'
 import { format, t } from '../text'
 import { AddDialog } from './add'
+import { CommonSettings } from './common'
 import { drafts } from './drafts'
 import { Filaments, fromSlot, materialName } from './filaments'
 import { SettingsForm } from './form'
@@ -49,11 +58,11 @@ import {
   withPart,
 } from './plate'
 import { allSettings, filtered } from './settings'
-import { ToolBar, ToolPanel } from './tools'
-import { type Actions, type Brush, type Selection, type Tool, type View, Viewport } from './viewport'
+import { shortcuts, StageButton, StageGroup, ToolBar, toolPanel, tools } from './tools'
+import { type Actions, type Brush, isPaint, type Selection, type Tool, type View, Viewport } from './viewport'
 
 /** A stored model, or a job to change and slice again. */
-export type Source = { file: string } | { job: string }
+type Source = { file: string } | { job: string }
 
 const placeOf = (source: Source) => ('job' in source ? `job:${source.job}` : `file:${source.file}`)
 
@@ -88,8 +97,21 @@ export function Editor({ source, name }: { source: Source; name?: string }) {
   const preferences = useQuery({ queryKey: keys.preferences, queryFn: api.preferences })
   const printer = usePrinter()
   const failed = [opened, presets, settings, preferences, printer].find(({ isError }) => isError)
-  if (failed) return <LoadError error={failed.error} onRetry={() => void failed.refetch()} />
-  if (!opened.data || !presets.data || !settings.data || !preferences.data || !printer.data) return <Loading />
+  if (failed) {
+    return (
+      <div className="p-6">
+        <LoadError error={failed.error} onRetry={() => void failed.refetch()} />
+      </div>
+    )
+  }
+  if (!opened.data || !presets.data || !settings.data || !preferences.data || !printer.data) {
+    return (
+      <Workspace stage={<EmptyPlate />}>
+        {name && <h1 className="type-title wrap-anywhere">{name}</h1>}
+        <Loading />
+      </Workspace>
+    )
+  }
   return (
     <Bench
       key={`${place}${attempt}`}
@@ -152,7 +174,20 @@ function firstPlate(
   return withMaterials({ ...plate, preset, materials, objects }, meshes)
 }
 
+const isMac = /Mac|iP/.test(navigator.platform)
+const withCommand = (key: string) => (isMac ? `⌘${key}` : `Ctrl ${key}`)
+
+const onResize = (changed: () => void) => {
+  addEventListener('resize', changed)
+  return () => removeEventListener('resize', changed)
+}
+/** From `md` on, as in Workspace: the plate has room for a panel. */
+const useIsWide = () => useSyncExternalStore(onResize, () => innerWidth >= 768)
+
 const NOTHING: Selection = { objects: [], part: null }
+const PROBLEM = 'slice-problem'
+/** The tools and the panel of one, with the space around them. */
+const PANEL_WIDTH = 352
 
 function Bench({
   place,
@@ -174,6 +209,7 @@ function Bench({
   onStartOver: () => void
 }) {
   const { run, busy } = useAction()
+  const isWide = useIsWide()
   const perObject = useMemo(
     () => new Set(allSettings(catalog.process).filter(({ per_object }) => per_object).map(({ key }) => key)),
     [catalog],
@@ -189,7 +225,9 @@ function Bench({
   const [tool, setTool] = useState<Tool>('move')
   const [brush, setBrush] = useState<Brush>({ shape: 'sphere', radius: 3, angle: 20, value: 1 })
   const [uniform, setUniform] = useState(true)
-  const [tab, setTab] = useState<'plate' | 'settings'>('plate')
+  const [showsAll, setShowsAll] = useState(false)
+  /** The focus goes back to the button that opened all settings. */
+  const [wasAll, setWasAll] = useState(false)
   const [scope, setScope] = useState<'plate' | 'selection'>('plate')
   const [adding, setAdding] = useState<PlateObject | 'object' | null>(null)
   const [sourcePlate, setSourcePlate] = useState(0)
@@ -336,7 +374,7 @@ function Bench({
     setSelection({ objects: [target.id], part: parts[0]?.id ?? null })
     setTool('move')
     if (kind === 'modifier_part') {
-      setTab('settings')
+      setShowsAll(true)
       setScope('selection')
     }
   }
@@ -351,22 +389,50 @@ function Bench({
     }))
   }
 
+  const arrangeAll = () => change((plate) => arrange(plate, objects.map(({ id }) => id), towerWidth, meshes))
+  const findBestSide = () =>
+    changeObjects(targets, (object) =>
+      transform(
+        object,
+        null,
+        around(objectBox(object, meshes).getCenter(new Vector3()), bestTurn(object, meshes)),
+        meshes,
+      ),
+    )
+
+  const chooseTool = (next: Tool) => {
+    setTool(next)
+    // With one object there is nothing to choose.
+    if (['move', 'rotate', 'scale'].includes(next) && !selection.objects.length && objects.length === 1) {
+      setSelection({ objects: [objects[0]!.id], part: null })
+    }
+    // Each kind of mark has its own values.
+    if (next !== tool) setBrush({ ...brush, value: next === 'color' ? Math.min(2, plate.materials.length) : 1 })
+  }
+
   // ----- keyboard and draft ---------------------------------------------
 
   const press = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement
-    if (target.closest('input, select, textarea, dialog')) return
+    if (target.closest('select, textarea, dialog, input:not([type=radio], [type=checkbox], [type=range])')) return
+    // A radio button or a slider needs its own keys.
+    const isControl = !!target.closest('input')
     const command = event.metaKey || event.ctrlKey
     const key = event.key.toLowerCase()
     const nudge = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, 1], arrowdown: [0, -1] }[key]
+    const chosen = tools.find((tool) => shortcuts[tool].toLowerCase() === key)
     if (command && key === 'z') dispatch(event.shiftKey ? 'redo' : 'undo')
     else if (command && key === 'y') dispatch('redo')
     else if (command && key === 'd' && selection.objects.length) duplicate()
     else if (command && key === 'a') setSelection({ objects: objects.map(({ id }) => id), part: null })
-    else if (command) return
+    else if (command || event.altKey) return
     else if ((key === 'delete' || key === 'backspace') && selection.objects.length) remove()
+    else if (key === 'escape' && isPaint(tool)) setTool('move')
     else if (key === 'escape') setSelection(NOTHING)
-    else if (nudge && selection.objects.length) {
+    else if (key === 'a') arrangeAll()
+    else if (key === 'q') findBestSide()
+    else if (chosen) chooseTool(chosen)
+    else if (nudge && !isControl && selection.objects.length) {
       const reach = event.shiftKey ? 10 : 1
       moveBy(selection, new Matrix4().makeTranslation(nudge[0]! * reach, nudge[1]! * reach, 0))
     } else return
@@ -413,6 +479,7 @@ function Bench({
     tool,
     brush,
     towerWidth,
+    panelWidth: isWide ? PANEL_WIDTH : 0,
     overhang: Number(processValue('support_threshold_angle')) || 30,
   }
   const actions: Actions = {
@@ -429,194 +496,242 @@ function Bench({
       }),
     moveTower: (tower) => change((plate) => ({ ...plate, tower })),
   }
-  const chooseTool = (next: Tool) => {
-    setTool(next)
-    // Each kind of mark has its own values.
-    if (next !== tool) setBrush({ ...brush, value: next === 'color' ? Math.min(2, plate.materials.length) : 1 })
-  }
-
   const part = only?.parts.find(({ id }) => id === selection.part)
   const objectPages = useMemo(() => filtered(catalog.process, ({ per_object }) => !!per_object), [catalog])
-  const filamentChoice = { isChoice: namesFilament, names: plate.materials.map(materialName) }
   const source = opened.request.scene ? undefined : opened.meshes.get(opened.request.file_id)
   const problem = !objects.length ? 'empty' : objects.every((object) => isOnPlate(object, meshes)) ? null : 'outside'
 
+  /** The settings of the plate, or of what is selected. */
+  const scoped =
+    only && scope === 'selection'
+      ? {
+          pages: objectPages,
+          settings: (part ?? only).settings,
+          base: (key: string) => (part ? only.settings[key] : undefined) ?? processValue(key),
+          onChange: (settings: Settings) =>
+            changeObjects([only.id], (object) =>
+              part ? withPart(object, part.id, (p) => ({ ...p, settings })) : { ...object, settings },
+            ),
+        }
+      : {
+          pages: catalog.process,
+          settings: plate.settings,
+          base: (key: string) => preset?.[key],
+          onChange: (settings: Settings) => change((plate) => ({ ...plate, settings })),
+        }
+  const changes = Object.keys(scoped.settings).length
+  const whatPrints = (
+    <>
+      <Quality
+        presets={presets.process}
+        value={plate.preset}
+        onChange={(preset) => change((plate) => ({ ...plate, preset }))}
+      />
+      {only && (
+        <Segmented
+          label={t.editor.scope}
+          options={{ plate: t.editor.wholePlate, selection: part ? partName(only, part) : only.name }}
+          value={scope}
+          onChange={setScope}
+        />
+      )}
+    </>
+  )
+
+  const panel =
+    objects.length > 0 &&
+    toolPanel({
+      tool,
+      object: only,
+      selection,
+      materials: plate.materials,
+      meshes,
+      brush,
+      uniform,
+      onUniform: setUniform,
+      onBrush: (next) => setBrush({ ...brush, ...next }),
+      onTurn: (change) => turnEach(() => change),
+      onMove: (change) => moveBy(selection, change),
+      onScale: (factors) =>
+        turnEach((object) => scaleAlong(turnOf(object, object.parts.find(({ id }) => id === selection.part)), factors)),
+      onCenter: () => {
+        const { x, y } = objectBox(only!, meshes).getCenter(new Vector3())
+        moveBy({ objects: selection.objects, part: null }, new Matrix4().makeTranslation(-x, -y, 0))
+      },
+      onBestSide: findBestSide,
+      onClear: clearPaint,
+    })
+
   return (
-    <div className="grid min-h-0 grid-cols-1 gap-4 md:h-[calc(100dvh-8.5rem)] md:grid-cols-[minmax(0,1fr)_20rem] md:gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
-      <div className="relative min-w-0">
-        <div className="relative isolate h-[48dvh] overflow-hidden rounded-lg bg-sheet md:h-full">
-          <Canvas view={view} actions={actions} />
-          <div className="absolute top-3 left-3">
-            <ToolBar tool={tool} onChange={chooseTool} />
-          </div>
-          <div className="absolute top-3 right-3 flex gap-1">
-            <Button
-              icon={ArrowUturnLeftIcon}
-              aria-label={t.editor.undo}
-              title={t.editor.undo}
-              disabled={!past.length}
-              onClick={() => dispatch('undo')}
-            />
-            <Button
-              icon={ArrowUturnRightIcon}
-              aria-label={t.editor.redo}
-              title={t.editor.redo}
-              disabled={!future.length}
-              onClick={() => dispatch('redo')}
-            />
-          </div>
-        </div>
-        <div className="max-md:mt-3 md:absolute md:right-3 md:bottom-3 md:max-w-[calc(100%-5rem)]">
-          <ToolPanel
-            tool={tool}
-            object={only}
-            materials={plate.materials}
-            meshes={meshes}
-            brush={brush}
-            uniform={uniform}
-            onUniform={setUniform}
-            onBrush={(next) => setBrush({ ...brush, ...next })}
-            onTurn={(change) => turnEach(() => change)}
-            onMove={(change) => moveBy(selection, change)}
-            onScale={(factors) =>
-              turnEach((object) =>
-                scaleAlong(turnOf(object, object.parts.find(({ id }) => id === selection.part)), factors),
-              )
-            }
-            onCenter={() => {
-              const box = objectBox(only!, meshes)
-              const { x, y } = box.getCenter(new Vector3())
-              moveBy({ objects: selection.objects, part: null }, new Matrix4().makeTranslation(-x, -y, 0))
-            }}
-            onArrange={() => change((plate) => arrange(plate, objects.map(({ id }) => id), towerWidth, meshes))}
-            onBestSide={() =>
-              changeObjects(targets, (object) =>
-                transform(
-                  object,
-                  null,
-                  around(objectBox(object, meshes).getCenter(new Vector3()), bestTurn(object, meshes)),
-                  meshes,
-                ),
-              )
-            }
-            onClear={clearPaint}
-          />
-        </div>
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-col gap-4">
-        <h1 className="type-title truncate" title={plate.name ?? name}>
-          {plate.name ?? name ?? t.editor.title}
-        </h1>
-        <Segmented label={t.editor.title} options={t.editor.tabs} value={tab} onChange={setTab} />
-        <div className="flex min-h-0 flex-1 flex-col gap-6 md:-mx-2 md:overflow-y-auto md:px-2 md:pb-4">
-          {opened.restored && !isChanged && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Note>{t.editor.restored}</Note>
-              <Button onClick={onStartOver}>{t.editor.startOver}</Button>
+    <>
+      <Workspace
+        stage={
+          <Canvas view={view} actions={actions} onArrange={arrangeAll}>
+            <div className="absolute top-3 right-3">
+              <StageGroup>
+                <StageButton
+                  tip="below"
+                  label={t.editor.undo}
+                  keys={withCommand('Z')}
+                  disabled={!past.length}
+                  onClick={() => dispatch('undo')}
+                >
+                  <ArrowUturnLeftIcon className="size-5 fill-current" aria-hidden="true" />
+                </StageButton>
+                <StageButton
+                  tip="below"
+                  label={t.editor.redo}
+                  keys={withCommand('Y')}
+                  disabled={!future.length}
+                  onClick={() => dispatch('redo')}
+                >
+                  <ArrowUturnRightIcon className="size-5 fill-current" aria-hidden="true" />
+                </StageButton>
+              </StageGroup>
             </div>
-          )}
-          {tab === 'plate' ? (
-            <>
-              {source && source.plates.length > 1 && (
-                <label className="flex items-center gap-4 text-base sm:text-sm">
-                  <span className="type-label shrink-0">{t.editor.sourcePlate}</span>
-                  <Select
-                    value={sourcePlate}
-                    onChange={(event) => {
-                      const index = Number(event.target.value)
-                      setSourcePlate(index)
-                      setSelection(NOTHING)
-                      change((plate) =>
-                        withMaterials({ ...plate, objects: objectsOf(plate.file, source, index, isAllowed, meshes) }, meshes),
-                      )
-                    }}
-                  >
-                    {source.plates.map((_, index) => (
-                      <option key={index} value={index}>
-                        {index + 1}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
+            <div className="pointer-events-none absolute inset-3 flex items-start gap-2 max-md:items-end">
+              <ToolBar tool={tool} hasPanel={!!panel} onChange={chooseTool} />
+              {isWide && panel && (
+                <div className="flex h-full flex-col">
+                  {/* Beside its tool, or higher when the panel needs the room. */}
+                  <div className="min-h-0" style={{ flexBasis: `calc(var(--tool) * ${tools.indexOf(tool)})` }} />
+                  <div className="pointer-events-auto shrink-0">{panel}</div>
+                </div>
               )}
-              <Objects
-                plate={plate}
-                meshes={meshes}
-                selection={selection}
-                onSelect={setSelection}
-                onChange={(object) => changeObjects([object.id], () => object)}
-                onAdd={(to) => setAdding(to ?? 'object')}
-                onDuplicate={duplicate}
-                onDelete={remove}
-                onMerge={merge}
-                onSeparate={separate}
-              />
-              <Filaments
-                materials={plate.materials}
-                slots={slots}
-                used={used}
-                presets={presets}
-                catalog={catalog}
-                onChange={(materials) => change((plate) => ({ ...plate, materials }))}
-              />
-            </>
-          ) : (
-            <>
-              <Quality
-                presets={presets.process}
-                value={plate.preset}
-                onChange={(preset) => change((plate) => ({ ...plate, preset }))}
-              />
-              {only && (
-                <Segmented
-                  label={t.editor.scope}
-                  options={{ plate: t.editor.wholePlate, selection: part ? partName(only, part) : only.name }}
-                  value={scope}
-                  onChange={setScope}
-                />
-              )}
-              {only && scope === 'selection' ? (
-                <SettingsForm
-                  key={part?.id ?? only.id}
-                  pages={objectPages}
-                  settings={(part ?? only).settings}
-                  base={(key) => (part ? only.settings[key] : undefined) ?? processValue(key)}
-                  filaments={filamentChoice}
-                  onChange={(settings) =>
-                    changeObjects([only.id], (object) =>
-                      part ? withPart(object, part.id, (p) => ({ ...p, settings })) : { ...object, settings },
-                    )
-                  }
-                />
-              ) : (
-                <SettingsForm
-                  pages={catalog.process}
-                  settings={plate.settings}
-                  base={(key) => preset?.[key]}
-                  filaments={filamentChoice}
-                  onChange={(settings) => change((plate) => ({ ...plate, settings }))}
-                />
-              )}
-            </>
-          )}
-        </div>
-        <div className="flex flex-col gap-2 max-md:sticky max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-md:z-1 max-md:-mx-4 max-md:bg-ground max-md:px-4 max-md:py-3">
-          {problem && <Note>{t.editor.problem[problem]}</Note>}
-          <div className="grid">
-            <Button size="md" look="primary" disabled={busy || problem !== null} onClick={slice}>
+            </div>
+          </Canvas>
+        }
+        foot={
+          <div className="flex flex-col gap-3">
+            {problem && (
+              <div id={PROBLEM}>
+                <Note>{t.editor.problem[problem]}</Note>
+              </div>
+            )}
+            <Button
+              size="md"
+              look="primary"
+              disabled={busy || problem !== null}
+              aria-describedby={problem ? PROBLEM : undefined}
+              onClick={slice}
+            >
               {t.editor.slice}
             </Button>
           </div>
-        </div>
-      </div>
+        }
+      >
+        {!isWide && !showsAll && panel && (
+          <div className="-mx-4 -mt-4 border-b border-line bg-sheet sm:-mx-6 sm:-mt-6">{panel}</div>
+        )}
+        {showsAll ? (
+          <>
+            <div className="flex items-center gap-2">
+              <Button
+                look="ghost"
+                icon={ArrowLeftIcon}
+                aria-label={t.editor.back}
+                title={t.editor.back}
+                autoFocus
+                onClick={() => {
+                  setShowsAll(false)
+                  setWasAll(true)
+                }}
+              />
+              <h1 className="type-title">{t.editor.allSettings}</h1>
+            </div>
+            {whatPrints}
+            <SettingsForm
+              key={only && scope === 'selection' ? (part ?? only).id : 'plate'}
+              {...scoped}
+              filaments={{ isChoice: namesFilament, names: plate.materials.map(materialName) }}
+            />
+          </>
+        ) : (
+          <>
+            <h1 className="type-title wrap-anywhere">{plate.name ?? name ?? t.editor.title}</h1>
+            {opened.restored && !isChanged && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Note>{t.editor.restored}</Note>
+                <Button onClick={onStartOver}>{t.editor.startOver}</Button>
+              </div>
+            )}
+            {source && source.plates.length > 1 && (
+              <label className="flex items-center gap-4 text-base sm:text-sm">
+                <span className="type-label shrink-0">{t.editor.sourcePlate}</span>
+                <Select
+                  value={sourcePlate}
+                  onChange={(event) => {
+                    const index = Number(event.target.value)
+                    setSourcePlate(index)
+                    setSelection(NOTHING)
+                    change((plate) =>
+                      withMaterials({ ...plate, objects: objectsOf(plate.file, source, index, isAllowed, meshes) }, meshes),
+                    )
+                  }}
+                >
+                  {source.plates.map((_, index) => (
+                    <option key={index} value={index}>
+                      {index + 1}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+            <Objects
+              plate={plate}
+              meshes={meshes}
+              selection={selection}
+              onSelect={setSelection}
+              onChange={(object) => changeObjects([object.id], () => object)}
+              onAdd={(to) => setAdding(to ?? 'object')}
+              onDuplicate={duplicate}
+              onDelete={remove}
+              onMerge={merge}
+              onSeparate={separate}
+            />
+            <Filaments
+              materials={plate.materials}
+              slots={slots}
+              used={used}
+              presets={presets}
+              catalog={catalog}
+              onChange={(materials) => change((plate) => ({ ...plate, materials }))}
+            />
+            <section className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="type-label text-base sm:text-sm">
+                  {t.editor.settings}
+                  {changes > 0 && <span className="ml-2 text-signal">{t.editor.changed(changes)}</span>}
+                </h2>
+                <Button icon={AdjustmentsHorizontalIcon} autoFocus={wasAll} onClick={() => setShowsAll(true)}>
+                  {t.editor.allSettings}
+                </Button>
+              </div>
+              {whatPrints}
+              <CommonSettings {...scoped} />
+            </section>
+          </>
+        )}
+      </Workspace>
       {adding && (
         <AddDialog to={adding === 'object' ? null : adding.name} onAdd={add} onClose={() => setAdding(null)} />
       )}
-    </div>
+    </>
   )
 }
 
-function Canvas({ view, actions }: { view: View; actions: Actions }) {
+/** Its buttons are `size-(--tool)`. */
+function Canvas({
+  view,
+  actions,
+  onArrange,
+  children,
+}: {
+  view: View
+  actions: Actions
+  onArrange: () => void
+  children: ReactNode
+}) {
   const host = useRef<HTMLDivElement>(null)
   const viewport = useRef<Viewport>(null)
   const latest = useRef(actions)
@@ -643,23 +758,31 @@ function Canvas({ view, actions }: { view: View; actions: Actions }) {
   }, [])
   useEffect(() => viewport.current?.update(view))
   return (
-    <>
+    <div className="absolute inset-0 [--tool:--spacing(9)] pointer-coarse:[--tool:--spacing(12)]">
       <div ref={host} className="absolute inset-0" />
-      {failed ? (
-        <div className="absolute inset-x-16 top-3">
+      {failed && (
+        <div className="absolute inset-x-3 top-20 bg-ground md:left-20">
           <Banner tone="warning">{t.editor.noWebgl}</Banner>
         </div>
-      ) : (
-        <div className="absolute bottom-3 left-3">
-          <Button
-            icon={ViewfinderCircleIcon}
-            aria-label={t.editor.home}
-            title={t.editor.home}
-            onClick={() => viewport.current?.home()}
-          />
-        </div>
       )}
-    </>
+      <div className="absolute max-md:top-3 max-md:left-3 md:right-3 md:bottom-3">
+        <StageGroup>
+          <StageButton tip="above" label={t.editor.home} disabled={failed} onClick={() => viewport.current?.home()}>
+            <ViewfinderCircleIcon className="size-5 fill-current" aria-hidden="true" />
+          </StageButton>
+          <StageButton
+            tip="above"
+            label={t.editor.arrange}
+            keys="A"
+            disabled={!view.plate.objects.length}
+            onClick={onArrange}
+          >
+            <Squares2X2Icon className="size-5 fill-current" aria-hidden="true" />
+          </StageButton>
+        </StageGroup>
+      </div>
+      {children}
+    </div>
   )
 }
 
@@ -672,17 +795,19 @@ function Quality({
   value: string | null
   onChange: (id: string) => void
 }) {
+  const id = useId()
   return (
-    <Field label={t.editor.quality}>
-      {(id) => (
+    <div className="flex items-center gap-4 text-base sm:text-sm">
+      <label htmlFor={id}>{t.editor.quality}</label>
+      <div className="min-w-0 flex-1">
         <Select id={id} value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
           {presets.map(({ id, layer_height_mm }) => (
             <option key={id} value={id}>
-              {id.replace(' @Kobra X', '').replace(/ [\d.]+$/, '')}, {t.prepare.layer(format.number(layer_height_mm, 2))}
+              {t.editor.preset(id.replace(' @Kobra X', '').replace(/ [\d.]+$/, ''), format.number(layer_height_mm, 2))}
             </option>
           ))}
         </Select>
-      )}
-    </Field>
+      </div>
+    </div>
   )
 }

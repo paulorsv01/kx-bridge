@@ -57,74 +57,76 @@ export function Objects({
           {t.editor.add}
         </Button>
       </div>
-      <ul role="list" className="-mx-2 flex flex-col">
-        {objects.map((object) => {
-          const isSelected = selection.objects.includes(object.id)
-          return (
-            <li key={object.id}>
-              <Row
-                name={object.name}
-                note={isOnPlate(object, meshes) ? undefined : t.editor.outside}
-                isSelected={isSelected && selection.part === null}
-                onSelect={(isMore) =>
-                  onSelect({
-                    objects: !isMore
-                      ? [object.id]
-                      : isSelected
-                        ? selection.objects.filter((id) => id !== object.id)
-                        : [...selection.objects, object.id],
-                    part: null,
-                  })
-                }
-              >
-                <FilamentPick
-                  label={t.editor.filamentOf(object.name)}
-                  materials={materials}
-                  value={object.material}
-                  onChange={(material) => onChange({ ...object, material: material ?? 0 })}
-                />
-              </Row>
-              {object === only && object.parts.length > 1 && (
-                <ul role="list" className="ml-5 flex flex-col border-l border-line pl-1">
-                  {object.parts.map((part) => (
-                    <PartRow
-                      key={part.id}
-                      name={partName(object, part)}
-                      part={part}
-                      plate={plate}
-                      object={object}
-                      isSelected={selection.part === part.id}
-                      onSelect={() => onSelect({ objects: [object.id], part: part.id })}
-                      onChange={(next) => onChange(withPart(object, part.id, () => next))}
-                    />
-                  ))}
-                </ul>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      {count > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {selection.part === null && (
-            <Button icon={DocumentDuplicateIcon} onClick={onDuplicate}>
-              {t.editor.duplicate}
+      <div className="divide-y divide-line rounded-lg bg-sheet inset-ring inset-ring-line">
+        <ul role="list" className="flex flex-col gap-0.5 p-1">
+          {objects.map((object) => {
+            const isSelected = selection.objects.includes(object.id)
+            return (
+              <li key={object.id}>
+                <Row
+                  name={object.name}
+                  note={isOnPlate(object, meshes) ? undefined : t.editor.outside}
+                  isSelected={isSelected && selection.part === null}
+                  onSelect={(isMore) =>
+                    onSelect({
+                      objects: !isMore
+                        ? [object.id]
+                        : isSelected
+                          ? selection.objects.filter((id) => id !== object.id)
+                          : [...selection.objects, object.id],
+                      part: null,
+                    })
+                  }
+                >
+                  <FilamentPick
+                    label={t.editor.filamentOf(object.name)}
+                    materials={materials}
+                    value={object.material}
+                    onChange={(material) => onChange({ ...object, material: material ?? 0 })}
+                  />
+                </Row>
+                {object === only && object.parts.length > 1 && (
+                  <ul role="list" className="ml-4 flex flex-col border-l border-line pl-1">
+                    {object.parts.map((part) => (
+                      <PartRow
+                        key={part.id}
+                        name={partName(object, part)}
+                        part={part}
+                        plate={plate}
+                        object={object}
+                        isSelected={selection.part === part.id}
+                        onSelect={() => onSelect({ objects: [object.id], part: part.id })}
+                        onChange={(next) => onChange(withPart(object, part.id, () => next))}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+        {count > 0 && (
+          <div className="flex flex-wrap gap-1 p-1">
+            {selection.part === null && (
+              <Button look="ghost" icon={DocumentDuplicateIcon} onClick={onDuplicate}>
+                {t.editor.duplicate}
+              </Button>
+            )}
+            <Button look="ghost" icon={TrashIcon} onClick={onDelete}>
+              {t.editor.delete}
             </Button>
-          )}
-          <Button icon={TrashIcon} onClick={onDelete}>
-            {t.editor.delete}
-          </Button>
-          {only && (
-            <Button icon={PlusIcon} onClick={() => onAdd(only)}>
-              {t.editor.addPart}
-            </Button>
-          )}
-          {count > 1 && <Button onClick={onMerge}>{t.editor.merge}</Button>}
-          {only && only.parts.filter(({ kind }) => kind === 'normal_part').length > 1 && (
-            <Button onClick={() => onSeparate(only)}>{t.editor.separate}</Button>
-          )}
-        </div>
-      )}
+            {only && (
+              <Button look="ghost" icon={PlusIcon} onClick={() => onAdd(only)}>
+                {t.editor.addPart}
+              </Button>
+            )}
+            {count > 1 && <Button look="ghost" onClick={onMerge}>{t.editor.merge}</Button>}
+            {only && only.parts.filter(({ kind }) => kind === 'normal_part').length > 1 && (
+              <Button look="ghost" onClick={() => onSeparate(only)}>{t.editor.separate}</Button>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   )
 }
@@ -143,14 +145,14 @@ function Row({
   children?: React.ReactNode
 }) {
   return (
-    <div className={`flex items-center rounded-md pr-1 ${isSelected ? 'bg-ink/10' : 'hover:bg-ink/5'}`}>
+    <div className={`flex items-center rounded-md ${isSelected ? 'bg-ink/10' : 'hover:bg-ink/5'}`}>
       <button
         type="button"
         aria-pressed={isSelected}
         onClick={(event) => onSelect(event.shiftKey || event.metaKey || event.ctrlKey)}
-        className="flex min-h-12 min-w-0 flex-1 flex-col justify-center rounded-md px-2 text-left text-base/5 -outline-offset-2 sm:min-h-10 sm:text-sm/5"
+        className="flex min-h-12 min-w-0 flex-1 flex-col justify-center rounded-md px-2 py-1 text-left text-base/5 -outline-offset-2 sm:min-h-10 sm:text-sm/5"
       >
-        <span className="w-full truncate">{name}</span>
+        <span className="wrap-anywhere">{name}</span>
         {note && <span className="text-fault">{note}</span>}
       </button>
       {children}

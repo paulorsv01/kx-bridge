@@ -1,7 +1,6 @@
 /** Temperatures, speed and filament of the printer. */
-import { PencilSquareIcon } from '@heroicons/react/16/solid'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { api } from '../api/client'
 import { useAction } from '../api/hooks'
 import { keys } from '../api/live'
@@ -9,64 +8,94 @@ import type { FilamentProfile, FilamentSlot, PrinterState } from '../api/types'
 import { isFree } from '../domain/printer'
 import { format, t } from '../text'
 import { Spool, slotName } from './spool'
-import { Button, Dialog, Field, Input, Note, Section, Segmented, Select } from './ui'
+import { Button, Dialog, Field, Input, Note, Segmented, Select } from './ui'
 
 const heaters = { nozzle: 300, bed: 120 }
 type Heater = keyof typeof heaters
 
-const row = 'flex min-h-12 items-center gap-4 text-base sm:min-h-10 sm:text-sm'
+/** Too hot to touch, though it no longer heats. */
+const HOT = 50
+
+const row = 'flex min-h-12 items-center gap-4 text-base sm:text-sm'
 
 export function Machine({ state }: { state: PrinterState }) {
   const { run, busy } = useAction()
   const [heater, setHeater] = useState<Heater>()
   const online = state.link.status === 'online'
   return (
-    <section aria-label={t.machine.title} className="divide-y divide-line border-y border-line">
-      {(Object.keys(heaters) as Heater[]).map((heater) => {
-        const { current, target } = state.temperatures[heater]
-        const heating = !!target && current !== null && current < target - 3
-        return (
-          <button
-            key={heater}
-            type="button"
-            aria-label={t.machine.edit(t.machine[heater])}
-            disabled={!online}
-            onClick={() => setHeater(heater)}
-            className={`${row} group w-full justify-between text-left transition-colors duration-100 enabled:hover:bg-ink/5`}
-          >
-            <span className="text-soft">{t.machine[heater]}</span>
-            <span className="flex items-center gap-2">
-              <span className={`type-label tabular-nums ${heating ? 'text-heat' : ''}`}>
-                {target
-                  ? t.machine.of(format.degrees(current), format.degrees(target))
-                  : `${format.degrees(current)}, ${t.machine.off.toLowerCase()}`}
-              </span>
-              <PencilSquareIcon className="size-4 fill-soft opacity-60 group-hover:opacity-100" aria-hidden="true" />
-            </span>
-          </button>
-        )
-      })}
-      <Fan state={state} />
-      {online && state.printer.phase === 'printing' && (
-        <div className={`${row} justify-between py-1.5`}>
-          <span className="text-soft">{t.machine.speed}</span>
-          <Segmented
-            label={t.machine.speed}
-            options={t.machine.modes}
-            value={state.speed_mode.mode}
-            disabled={busy}
-            onChange={(mode) => run(() => api.setSpeedMode(mode))}
-          />
-        </div>
-      )}
-      {heater && (
-        <TemperatureDialog
-          heater={heater}
-          target={state.temperatures[heater].target}
-          onClose={() => setHeater(undefined)}
-        />
-      )}
+    <section aria-label={t.machine.title} className="flex flex-col gap-2">
+      {!online && <Note>{t.machine.lastKnown}</Note>}
+      <div className="grid grid-cols-2 gap-2">
+        {(Object.keys(heaters) as Heater[]).map((heater) => (
+          <Temperature key={heater} heater={heater} state={state} disabled={!online} onEdit={() => setHeater(heater)} />
+        ))}
+      </div>
+      <div className="divide-y divide-line">
+        <Fan state={state} />
+        {online && state.printer.phase === 'printing' && (
+          <div className={`${row} justify-between py-1.5`}>
+            <span className="type-caption text-soft">{t.machine.speed}</span>
+            <Segmented
+              label={t.machine.speed}
+              options={t.machine.modes}
+              value={state.speed_mode.mode}
+              disabled={busy}
+              onChange={(mode) => run(() => api.setSpeedMode(mode))}
+            />
+          </div>
+        )}
+      </div>
+      {heater && <TemperatureDialog heater={heater} state={state} onClose={() => setHeater(undefined)} />}
     </section>
+  )
+}
+
+/** What it is now, and how far that is from its target. */
+function Temperature({
+  heater,
+  state,
+  disabled,
+  onEdit,
+}: {
+  heater: Heater
+  state: PrinterState
+  disabled: boolean
+  onEdit: () => void
+}) {
+  const id = useId()
+  const { current, target } = state.temperatures[heater]
+  const heating = !!target && current !== null && current < target - 3
+  const cooling = !target && current !== null && current >= HOT
+  const reached = target && current !== null ? Math.min(current / target, 1) : 0
+  return (
+    <button
+      type="button"
+      aria-label={t.machine.edit(t.machine[heater])}
+      aria-describedby={id}
+      disabled={disabled}
+      onClick={onEdit}
+      className="relative flex min-w-0 flex-col overflow-hidden rounded-lg bg-sheet p-3 text-left -outline-offset-2 transition-colors duration-100 enabled:hover:bg-[color-mix(in_srgb,var(--sheet),var(--ink)_6%)] disabled:opacity-60"
+    >
+      <span id={id} className="flex flex-col text-base/6 sm:text-sm/5">
+        <span className="type-caption text-soft">{t.machine[heater]}</span>
+        <span className="type-figure py-1">{format.degrees(current)}</span>
+        <span className={heating || cooling ? 'type-label text-heat' : target ? 'type-label text-signal' : 'text-soft'}>
+          {target
+            ? (heating ? t.machine.heating : t.machine.holding)(format.degrees(target))
+            : cooling
+              ? t.machine.cooling
+              : t.machine.off}
+        </span>
+      </span>
+      {!!target && (
+        <span className="absolute inset-x-0 bottom-0 h-1 bg-ink/12" aria-hidden="true">
+          <span
+            className={`block h-full w-(--reached) ${heating ? 'bg-heat' : 'bg-signal'}`}
+            style={{ '--reached': `${reached * 100}%` } as React.CSSProperties}
+          />
+        </span>
+      )}
+    </button>
   )
 }
 
@@ -80,7 +109,7 @@ function Fan({ state }: { state: PrinterState }) {
   }
   return (
     <label className={row}>
-      <span className="shrink-0 text-soft">{t.machine.fan}</span>
+      <span className="type-caption shrink-0 text-soft">{t.machine.fan}</span>
       <input
         type="range"
         name="fan"
@@ -93,7 +122,7 @@ function Fan({ state }: { state: PrinterState }) {
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
-        className="min-w-0 flex-1 accent-ink disabled:opacity-50"
+        className="h-12 min-w-0 flex-1 accent-signal disabled:opacity-50 sm:h-8"
       />
       <span className="type-label w-10 shrink-0 text-right tabular-nums">
         {fan === null ? '–' : format.percent(fan / 100)}
@@ -102,16 +131,22 @@ function Fan({ state }: { state: PrinterState }) {
   )
 }
 
-function TemperatureDialog({
-  heater,
-  target,
-  onClose,
-}: {
-  heater: Heater
-  target: number | null
-  onClose: () => void
-}) {
+/** What the loaded filaments ask of a heater, each temperature once. */
+function useLoadedTemperatures(heater: Heater, state: PrinterState): [number, string][] {
+  const { data: profiles = [] } = useQuery({ queryKey: keys.profiles, queryFn: api.profiles })
+  const materials = new Map<number, string>()
+  for (const slot of state.filament.slots) {
+    const profile = profiles.find(({ id }) => id === slot.profile?.id)
+    const degrees = profile && (heater === 'nozzle' ? profile.nozzle_temp : profile.bed_temp)
+    if (degrees && !materials.has(degrees)) materials.set(degrees, profile.material_family)
+  }
+  return [...materials]
+}
+
+function TemperatureDialog({ heater, state, onClose }: { heater: Heater; state: PrinterState; onClose: () => void }) {
   const { run, busy } = useAction()
+  const presets = useLoadedTemperatures(heater, state)
+  const { target } = state.temperatures[heater]
   const [value, setValue] = useState(target ? String(target) : '')
   const max = heaters[heater]
   const apply = (degrees: number) =>
@@ -144,6 +179,20 @@ function TemperatureDialog({
             />
           )}
         </Field>
+        {presets.length > 0 && (
+          <div role="group" aria-label={t.machine.presets} className="flex flex-wrap gap-2">
+            {presets.map(([degrees, material]) => (
+              <Button
+                key={degrees}
+                look={value === String(degrees) ? 'on' : 'soft'}
+                aria-pressed={value === String(degrees)}
+                onClick={() => setValue(String(degrees))}
+              >
+                {`${material}, ${format.degrees(degrees)}`}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <Button size="md" disabled={busy || !target} onClick={() => apply(0)}>
             {t.machine.turnOff}
@@ -157,44 +206,59 @@ function TemperatureDialog({
   )
 }
 
+/** The four spools on their rod over the toolhead. The one in use feeds the plate above it. */
 export function Filaments({ state }: { state: PrinterState }) {
+  const id = useId()
   const [editing, setEditing] = useState<number>()
   const slot = state.filament.slots.find(({ index }) => index === editing)
   return (
-    <Section title={t.filament.title}>
-      <div className="@container">
-        <ul role="list" className="grid grid-cols-1 gap-px overflow-hidden rounded-lg bg-line @md:grid-cols-2 @3xl:grid-cols-4">
-          {state.filament.slots.map((slot) => (
-            <li key={slot.index} className="bg-sheet">
+    <section aria-label={t.filament.title} className="@container">
+      <ul role="list" className="grid grid-cols-2 @lg:grid-cols-4">
+        {state.filament.slots.map((slot) => {
+          const color = slot.status === 'loaded' ? slot.color : null
+          return (
+            <li key={slot.index}>
               <button
                 type="button"
                 aria-label={t.filament.edit(slot.index + 1)}
+                aria-describedby={`${id}${slot.index}`}
                 onClick={() => setEditing(slot.index)}
-                className="flex size-full items-center gap-4 p-4 text-left -outline-offset-2 transition-colors duration-100 hover:bg-ink/5"
+                className="relative isolate flex size-full flex-col gap-2 p-4 text-left -outline-offset-2 transition-colors duration-100 hover:bg-ink/5 @3xl:flex-row @3xl:items-center @3xl:gap-3"
               >
-                <Spool color={slot.status === 'loaded' ? slot.color : null} left={slot.remaining_percent} />
-                <span className="min-w-0 flex-1 text-base/6 sm:text-sm/5">
-                  <span className="type-label block truncate">{slotName(slot)}</span>
-                  <span className="block truncate text-soft tabular-nums">
-                    {slot.remaining_percent === null
-                      ? t.filament.position(slot.index + 1)
-                      : `${t.filament.position(slot.index + 1)}, ${t.filament.remaining(slot.remaining_percent)}`}
+                <span className="absolute inset-x-0 top-9 -z-1 h-2 bg-ink/25 @3xl:top-1/2 @3xl:-mt-1" aria-hidden="true" />
+                {slot.is_active && color && (
+                  <span
+                    className="absolute top-0 left-10.5 -z-1 h-8 w-1 inset-ring inset-ring-ink/40 @3xl:h-1/2"
+                    style={{ backgroundColor: color }}
+                    aria-hidden="true"
+                  />
+                )}
+                <Spool color={color} left={slot.remaining_percent} />
+                <span id={`${id}${slot.index}`} className="grid text-base/6 sm:text-sm/5 @3xl:grid-rows-[1fr_1fr] @3xl:gap-3">
+                  <span className="type-label self-end wrap-anywhere @3xl:line-clamp-1" title={slotName(slot)}>
+                    {slotName(slot)}
                   </span>
-                  {(slot.activity !== 'idle' || slot.is_active) && (
-                    <span className="type-label block truncate">
-                      {slot.activity === 'idle' ? t.filament.active : t.filament[slot.activity]}
-                    </span>
-                  )}
+                  <span className="self-start text-soft tabular-nums">
+                    {[
+                      t.filament.position(slot.index + 1),
+                      slot.activity !== 'idle' ? t.filament[slot.activity] : slot.is_active && t.filament.active,
+                      slot.remaining_percent !== null && t.filament.remaining(slot.remaining_percent),
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </span>
                 </span>
               </button>
             </li>
-          ))}
-        </ul>
-      </div>
+          )
+        })}
+      </ul>
       {slot && <SlotDialog slot={slot} free={isFree(state)} onClose={() => setEditing(undefined)} />}
-    </Section>
+    </section>
   )
 }
+
+const common = ['PLA', 'PETG', 'TPU', 'ABS', 'ASA']
 
 function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean; onClose: () => void }) {
   const { run, busy } = useAction()
@@ -203,6 +267,10 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
   const [material, setMaterial] = useState(slot.material ?? '')
   const [color, setColor] = useState(slot.color ?? '#ffffff')
   const [profile, setProfile] = useState(override)
+  const describe = (next: string) => {
+    setMaterial(next)
+    setProfile('')
+  }
   const loaded = slot.status === 'loaded'
   const typed = material.trim().toUpperCase()
   const fits = ({ material_family }: FilamentProfile) =>
@@ -234,10 +302,7 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
                       required
                       disabled={!free}
                       value={material}
-                      onChange={(event) => {
-                        setMaterial(event.target.value)
-                        setProfile('')
-                      }}
+                      onChange={(event) => describe(event.target.value)}
                     />
                   )}
                 </Field>
@@ -251,10 +316,23 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
                     disabled={!free}
                     value={color}
                     onChange={(event) => setColor(event.target.value)}
-                    className="h-12 w-16 rounded-md bg-ground p-1 inset-ring inset-ring-ink/30 disabled:opacity-50 sm:h-10"
+                    className="h-12 w-16 rounded-md bg-ground p-1 inset-ring inset-ring-ink/50 disabled:opacity-50 sm:h-10"
                   />
                 )}
               </Field>
+            </div>
+            <div role="group" aria-label={t.filament.common} className="-mt-2 flex flex-wrap gap-2">
+              {common.map((name) => (
+                <Button
+                  key={name}
+                  look={typed === name ? 'on' : 'soft'}
+                  aria-pressed={typed === name}
+                  disabled={!free}
+                  onClick={() => describe(name)}
+                >
+                  {name}
+                </Button>
+              ))}
             </div>
             <Field label={t.filament.profile}>
               {(id) => (
@@ -270,9 +348,9 @@ function SlotDialog({ slot, free, onClose }: { slot: FilamentSlot; free: boolean
             </Field>
           </>
         ) : (
-          <Note>{t.filament.emptyText}</Note>
+          <Note>{free ? t.filament.emptyText : t.filament.busyEmpty}</Note>
         )}
-        <Note>{free ? t.filament.saveHint : t.filament.busy}</Note>
+        {loaded && <Note>{free ? t.filament.saveHint : t.filament.busy}</Note>}
         <div className="flex flex-wrap items-center gap-2">
           <Button size="md" disabled={!free || busy} onClick={() => feed('load')}>
             {t.filament.load}

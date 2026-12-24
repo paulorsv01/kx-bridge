@@ -4,15 +4,16 @@ import {
   BufferGeometry,
   Color,
   DirectionalLight,
+  ExtrudeGeometry,
   Float32BufferAttribute,
   LineBasicMaterial,
   LineSegments,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
-  PlaneGeometry,
   Raycaster,
   Scene,
+  Shape,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -22,13 +23,24 @@ import { BED } from './plate'
 
 const HOME = new Vector3(0.45, -1, 0.75)
 
-const colors = ['ground', 'sheet', 'plate', 'ink', 'soft', 'live', 'heat', 'fault', 'done'] as const
-export type Palette = Record<(typeof colors)[number], Color>
+const colors = ['ground', 'sheet', 'plate', 'grid', 'signal', 'ink', 'soft', 'heat', 'fault', 'done'] as const
+type Palette = Record<(typeof colors)[number], Color>
 
 function readPalette(): Palette {
   const style = getComputedStyle(document.documentElement)
   return Object.fromEntries(colors.map((name) => [name, new Color(style.getPropertyValue(`--${name}`).trim())])) as Palette
 }
+
+/** The steel reaches a little past where the printer prints, with round corners. */
+function plate(): BufferGeometry {
+  const [edge, corner] = [BED / 2 + 5, 9]
+  const shape = new Shape()
+  for (const [x, y, from] of [[1, 1, 0], [-1, 1, 0.5], [-1, -1, 1], [1, -1, 1.5]] as const) {
+    shape.absarc(x * (edge - corner), y * (edge - corner), corner, from * Math.PI, (from + 0.5) * Math.PI)
+  }
+  return new ExtrudeGeometry(shape, { depth: THICK, bevelEnabled: false })
+}
+const THICK = 1.6
 
 /** Lines `step` mm apart, without those that a coarser grid draws. */
 function grid(step: number, except: number): BufferGeometry {
@@ -41,13 +53,24 @@ function grid(step: number, except: number): BufferGeometry {
   return new BufferGeometry().setAttribute('position', new Float32BufferAttribute(points, 3))
 }
 
+/** Where the eye was in the stage that closed last. */
+let last: { position: Vector3; target: Vector3; at: number } | undefined
+/** The next stage takes over that view if it opens within this time. */
+const HANDOVER_MS = 3_000
+const isFresh = (at: number) => performance.now() - at < HANDOVER_MS
+
+let picture: { src: string; at: number } | undefined
+/** What the editor showed when it closed just now. */
+export const lastPicture = () => (picture && isFresh(picture.at) ? picture.src : undefined)
+
 export abstract class Stage3D {
   protected readonly scene = new Scene()
   protected readonly camera = new PerspectiveCamera(32, 1, 5, 5000)
   protected readonly orbit: OrbitControls
   protected palette = readPalette()
   private readonly renderer: WebGLRenderer
-  private readonly bed = new Mesh(new PlaneGeometry(BED, BED), new MeshBasicMaterial())
+  /** Its faces, and its edge. */
+  private readonly bed = new Mesh(plate(), [new MeshBasicMaterial(), new MeshBasicMaterial()])
   private readonly fine = new LineSegments(grid(10, 50), new LineBasicMaterial({ transparent: true, opacity: 0.1 }))
   private readonly coarse = new LineSegments(grid(50, 0), new LineBasicMaterial({ transparent: true, opacity: 0.3 }))
   private readonly resizes: ResizeObserver
@@ -73,7 +96,7 @@ export abstract class Stage3D {
     this.orbit.addEventListener('change', this.invalidate)
 
     // A little below the plate, so that nothing standing on it flickers.
-    this.bed.position.z = -0.15
+    this.bed.position.z = -0.15 - THICK
     this.fine.position.z = this.coarse.position.z = -0.1
     const sun = new DirectionalLight(0xffffff, 2.2)
     sun.position.set(-0.4, 0.8, 1)
@@ -93,6 +116,30 @@ export abstract class Stage3D {
     this.themes.observe(document.documentElement, { attributeFilter: ['class'] })
     this.resize()
     this.home()
+    this.orbit.addEventListener('start', () => {
+      this.isPlaced = true
+    })
+    if (last && isFresh(last.at)) {
+      this.orbit.target.copy(last.target)
+      this.camera.position.copy(last.position)
+      this.orbit.update()
+      this.isPlaced = true
+    }
+  }
+
+  /** The view comes from the user or from the stage before, so it stays. */
+  protected isPlaced = false
+
+  /** Leaves a picture to show in this stage's place once it is gone. */
+  protected leavePicture() {
+    // The canvas keeps what it shows only until the next frame, so draw and read it at once.
+    this.draw()
+    picture = { src: this.renderer.domElement.toDataURL('image/webp', 0.9), at: performance.now() }
+  }
+
+  /** Whether the next stage starts from this view. */
+  protected handsOver() {
+    return true
   }
 
   /** The colours of the page changed. */
@@ -101,12 +148,22 @@ export abstract class Stage3D {
   readonly invalidate = () => {
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0
-      this.renderer.render(this.scene, this.camera)
+      this.draw()
     })
   }
 
+  private draw() {
+    // From below the steel is a window: what lies on it is what the person wants to see.
+    const isBelow = this.camera.position.z < 0
+    for (const material of this.bed.material as MeshBasicMaterial[]) {
+      if (material.transparent === isBelow) continue
+      Object.assign(material, { transparent: isBelow, opacity: isBelow ? 0.15 : 1, depthWrite: !isBelow, needsUpdate: true })
+    }
+    this.renderer.render(this.scene, this.camera)
+  }
+
   /** What `home` shows: its middle, and how far across it is. */
-  protected subject = { middle: new Vector3(0, 0, 25), across: BED * Math.SQRT2 }
+  protected subject = { middle: new Vector3(0, 0, 0), across: BED * Math.SQRT2 }
 
   /** Back to where all of it is in view. */
   home() {
@@ -119,6 +176,9 @@ export abstract class Stage3D {
   }
 
   dispose() {
+    if (this.handsOver()) {
+      last = { position: this.camera.position.clone(), target: this.orbit.target.clone(), at: performance.now() }
+    }
     cancelAnimationFrame(this.frame)
     this.resizes.disconnect()
     this.themes.disconnect()
@@ -146,7 +206,9 @@ export abstract class Stage3D {
   }
 
   private paint() {
-    this.bed.material.color = this.palette.plate
-    this.fine.material.color = this.coarse.material.color = this.palette.ink
+    const [face, edge] = this.bed.material as [MeshBasicMaterial, MeshBasicMaterial]
+    face.color.copy(this.palette.plate)
+    edge.color.copy(this.palette.plate).multiplyScalar(0.5)
+    this.fine.material.color = this.coarse.material.color = this.palette.grid
   }
 }

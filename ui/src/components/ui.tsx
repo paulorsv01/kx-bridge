@@ -1,5 +1,5 @@
 /** The interface's building blocks. Sizes: `md` for the main action, `sm` for the rest. */
-import { XMarkIcon } from '@heroicons/react/16/solid'
+import { ExclamationTriangleIcon, XMarkIcon } from '@heroicons/react/16/solid'
 import {
   type ComponentProps,
   type ComponentType,
@@ -15,18 +15,19 @@ import { t } from '../text'
 export type Icon = ComponentType<SVGProps<SVGSVGElement>>
 
 const looks = {
-  primary: 'bg-ink text-ground hover:bg-ink/85 disabled:bg-ink/10 disabled:text-soft',
+  primary: 'bg-signal text-on-signal hover:bg-[color-mix(in_srgb,var(--signal),#000000_12%)] disabled:bg-ink/10 disabled:text-soft',
   danger: 'bg-fault text-ground hover:bg-fault/85 disabled:bg-ink/10 disabled:text-soft',
+  on: 'bg-ink text-ground',
   soft: 'bg-sheet text-ink inset-ring inset-ring-line hover:bg-[color-mix(in_srgb,var(--sheet),var(--ink)_10%)] disabled:text-soft/70 disabled:hover:bg-sheet',
   ghost: 'text-soft hover:bg-ink/8 hover:text-ink disabled:opacity-50',
 }
 
 function look(style: keyof typeof looks, size: 'sm' | 'md', icon: boolean, label: boolean) {
   const padding = !label
-    ? 'size-12 sm:size-8'
+    ? 'size-12 sm:size-8 pointer-coarse:size-12'
     : size === 'md'
-      ? `min-h-12 sm:min-h-10 ${icon ? 'pr-4 pl-3' : 'px-4'}`
-      : `min-h-12 sm:min-h-8 ${icon ? 'pr-3 pl-2' : 'px-3'}`
+      ? `min-h-12 sm:min-h-10 pointer-coarse:min-h-12 ${icon ? 'pr-4 pl-3' : 'px-4'}`
+      : `min-h-12 sm:min-h-8 pointer-coarse:min-h-12 ${icon ? 'pr-3 pl-2' : 'px-3'}`
   return `type-label inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md text-base whitespace-nowrap transition-colors duration-100 sm:text-sm *:[svg]:fill-current ${padding} ${looks[style]}`
 }
 
@@ -64,7 +65,7 @@ export function ButtonLink({
 
 const tones: Record<Tone, string> = {
   neutral: 'bg-soft',
-  info: 'bg-ink',
+  info: 'bg-signal',
   success: 'bg-done',
   warning: 'bg-heat',
   danger: 'bg-fault',
@@ -81,14 +82,17 @@ export function Status({ tone, children }: { tone: Tone; children: ReactNode }) 
 }
 
 export function Banner({ tone, title, children }: { tone: 'warning' | 'danger'; title?: string; children?: ReactNode }) {
-  const surface = { warning: 'border-heat bg-heat/10', danger: 'border-fault bg-fault/10' }[tone]
+  const colors = { warning: 'inset-ring-heat *:first:fill-heat', danger: 'inset-ring-fault *:first:fill-fault' }[tone]
   return (
     <div
       role={tone === 'danger' ? 'alert' : 'status'}
-      className={`min-w-0 border-l-4 px-4 py-3 text-base/6 text-pretty wrap-anywhere sm:text-sm/5 ${surface}`}
+      className={`flex min-w-0 gap-3 rounded-lg bg-sheet p-4 text-base/6 text-pretty wrap-anywhere inset-ring-2 sm:text-sm/5 ${colors}`}
     >
-      {title && <p className="type-label">{title}</p>}
-      {children}
+      <ExclamationTriangleIcon className="h-lh w-4 shrink-0" aria-hidden="true" />
+      <div className="min-w-0">
+        {title && <p className="type-label">{title}</p>}
+        {children}
+      </div>
     </div>
   )
 }
@@ -104,7 +108,7 @@ export function Progress({ value, label }: { value: number | null; label: string
       className="h-1.5 overflow-hidden bg-ink/12"
     >
       <div
-        className={`h-full bg-ink ${value === null ? 'w-1/3 animate-indeterminate' : 'w-(--progress)'}`}
+        className={`h-full bg-signal ${value === null ? 'w-1/3 animate-indeterminate' : 'w-(--progress)'}`}
         style={{ '--progress': `${(value ?? 0) * 100}%` } as React.CSSProperties}
       />
     </div>
@@ -132,8 +136,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       className="m-auto w-full max-w-md rounded-lg bg-sheet text-ink shadow-2xl backdrop:bg-[#10171a]/55 max-sm:mb-0 max-sm:max-w-none max-sm:rounded-b-none dark:shadow-none dark:inset-ring dark:inset-ring-line"
     >
       <div className="flex flex-col gap-5 p-6 max-sm:pb-[max(--spacing(6),env(safe-area-inset-bottom))]">
-        <div className="flex items-start justify-between gap-4">
-          <h2 id={id} className="type-title min-w-0 pt-1 text-balance wrap-anywhere">
+        <div className="-mr-2 flex items-center justify-between gap-4">
+          <h2 id={id} className="type-title min-w-0 text-balance wrap-anywhere">
             {title}
           </h2>
           <Button look="ghost" icon={XMarkIcon} aria-label={t.common.close} onClick={onClose} />
@@ -182,7 +186,7 @@ export function Confirm({
 }
 
 const control =
-  'min-h-12 w-full rounded-md bg-ground px-3 text-base text-ink inset-ring inset-ring-ink/30 placeholder:text-soft disabled:opacity-50 sm:min-h-10 sm:text-sm'
+  'min-h-12 w-full rounded-md bg-ground px-3 text-base text-ink inset-ring inset-ring-ink/50 placeholder:text-soft disabled:opacity-50 sm:min-h-10 sm:text-sm pointer-coarse:min-h-12 pointer-coarse:text-base'
 
 /** Text that explains what is next to it. */
 export function Note({ children }: { children: ReactNode }) {
@@ -232,20 +236,20 @@ export function Checkbox({
 }: { label: string } & Omit<ComponentProps<'input'>, 'className' | 'type' | 'id'>) {
   const id = useId()
   return (
-    <div className="flex gap-3 text-base/6 sm:text-sm/6">
-      <div className="flex h-lh items-center">
+    <div className="flex items-center gap-3 text-base/6 sm:text-sm/6">
+      <div className="flex shrink-0">
         <span className="group inline-grid size-6 grid-cols-1 sm:size-5">
           <input
             {...props}
             id={id}
             type="checkbox"
-            className="col-start-1 row-start-1 appearance-none rounded-sm border border-soft bg-ground checked:border-ink checked:bg-ink disabled:opacity-50 forced-colors:appearance-auto"
+            className="col-start-1 row-start-1 appearance-none rounded-sm border border-soft bg-ground checked:border-signal checked:bg-signal disabled:opacity-50 forced-colors:appearance-auto"
           />
           <svg
             viewBox="0 0 14 14"
             fill="none"
             aria-hidden="true"
-            className="pointer-events-none col-start-1 row-start-1 size-7/8 self-center justify-self-center stroke-ground"
+            className="pointer-events-none col-start-1 row-start-1 size-7/8 self-center justify-self-center stroke-on-signal"
           >
             <path
               d="M3 8L6 11L11 3.5"
@@ -257,7 +261,7 @@ export function Checkbox({
           </svg>
         </span>
       </div>
-      <label htmlFor={id} className="min-w-0 flex-1">
+      <label htmlFor={id} className="flex min-h-12 min-w-0 flex-1 items-center sm:min-h-6 pointer-coarse:min-h-12">
         {label}
       </label>
     </div>
@@ -270,11 +274,11 @@ export function Toggle({
 }: { label: string } & Omit<ComponentProps<'input'>, 'className' | 'type' | 'id'>) {
   const id = useId()
   return (
-    <div className="flex min-h-12 items-center justify-between gap-4 text-base/6 sm:min-h-0 sm:text-sm/6">
+    <div className="flex min-h-12 items-center justify-between gap-4 text-base/6 sm:min-h-0 sm:text-sm/6 pointer-coarse:min-h-12">
       <label htmlFor={id} className="min-w-0 flex-1">
         {label}
       </label>
-      <div className="group relative inline-flex w-12 shrink-0 rounded-full bg-ink/25 p-0.5 outline-offset-2 outline-live transition-colors duration-100 has-checked:bg-ink has-focus-visible:outline-2 has-disabled:opacity-50 sm:w-10">
+      <div className="group relative inline-flex w-12 shrink-0 rounded-full bg-ink/50 p-0.5 outline-offset-2 outline-signal transition-colors duration-100 has-checked:bg-signal has-focus-visible:outline-2 has-disabled:opacity-50 sm:w-10">
         <span className="aspect-square w-1/2 rounded-full bg-sheet transition-transform duration-100 group-has-checked:translate-x-full dark:bg-ground" />
         <input
           {...props}
@@ -307,12 +311,12 @@ export function Segmented<V extends string>({
     <fieldset
       disabled={disabled}
       aria-label={label}
-      className="flex rounded-md bg-ink/8 p-0.5 disabled:opacity-50"
+      className="flex max-w-full shrink-0 overflow-x-auto rounded-md bg-ink/8 p-0.5 [scrollbar-width:none] disabled:opacity-50"
     >
       {(Object.entries(options) as [V, string][]).map(([option, text]) => (
         <label
           key={option}
-          className="type-label relative flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-[5px] px-3 text-base whitespace-nowrap text-soft outline-live transition-colors duration-100 has-checked:bg-ink has-checked:text-ground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 sm:min-h-8 sm:text-sm"
+          className="type-label relative flex min-h-11 flex-auto items-center justify-center rounded-[calc(var(--radius-md)-2px)] px-3 text-base whitespace-nowrap text-soft outline-signal transition-colors duration-100 has-checked:bg-ink has-checked:text-ground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 sm:min-h-8 sm:text-sm pointer-coarse:min-h-11"
         >
           <input
             type="radio"
@@ -322,7 +326,7 @@ export function Segmented<V extends string>({
             onChange={() => onChange(option)}
             className="absolute inset-0 appearance-none focus:outline-hidden"
           />
-          <span className="truncate">{text}</span>
+          <span className="max-w-48 truncate">{text}</span>
         </label>
       ))}
     </fieldset>
@@ -365,6 +369,13 @@ export function Empty({ title, text, action }: { title: string; text?: string; a
   )
 }
 
+/** What matters most, in the colour of the filament. It joins the header at the top of a workspace's side. */
+export const Readout = ({ children }: { children: ReactNode }) => (
+  <div className="on-filament -mx-4 -mt-4 flex flex-col gap-5 px-4 pt-5 pb-6 sm:-mx-6 sm:-mt-6 sm:px-6">
+    {children}
+  </div>
+)
+
 /** Rows on a sheet, with a line between them. */
 export function List({ children }: { children: ReactNode }) {
   return (
@@ -380,7 +391,7 @@ export function Facts({ items }: { items: [string, ReactNode][] }) {
     <dl className="divide-y divide-line text-base/6 sm:text-sm/5">
       {items.map(([term, value]) => (
         <div key={term} className="flex justify-between gap-6 py-2.5 first:pt-0 last:pb-0">
-          <dt className="shrink-0 text-soft">{term}</dt>
+          <dt className="type-caption shrink-0 text-soft">{term}</dt>
           <dd className="type-label min-w-0 text-right wrap-anywhere tabular-nums">{value}</dd>
         </div>
       ))}

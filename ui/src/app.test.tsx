@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import type { LogEntry } from './api/types'
 import { printerState, problem, renderApp, sliced } from './test/bridge'
 
 const user = userEvent.setup()
@@ -115,7 +116,25 @@ describe('a running print', () => {
     await waitFor(() =>
       expect(screen.getByAltText('Live picture of the printer')).toHaveAttribute('src', '/api/v2/camera/stream?token=T'),
     )
-    expect(screen.getByText('42%, Layer 377 of 880')).toBeInTheDocument()
+    expect(screen.getByText('42%')).toBeInTheDocument()
+    expect(screen.getByText('Layer 377 of 880')).toBeInTheDocument()
+  })
+
+  it('turns the camera on for whoever asks to see it, and the print stays readable', async () => {
+    let camera = { pipeline: 'idle', capture: 'unknown' }
+    const { sent } = renderApp('#/', {
+      ...answers,
+      'GET /camera': () => camera,
+      'POST /camera/capture': () => (camera = { pipeline: 'idle', capture: 'requested' }),
+      'POST /camera/stream-token': { token: 'T' },
+    })
+    await user.click(await screen.findByRole('radio', { name: 'Camera' }))
+    expect(await screen.findByAltText('Live picture of the printer')).toBeInTheDocument()
+    expect(sent[0]).toEqual({ route: 'POST /camera/capture', body: { enabled: true } })
+    expect(screen.getByRole('progressbar', { name: 'Print progress' })).toHaveAttribute('aria-valuenow', '42')
+    await user.click(screen.getByRole('radio', { name: 'Part' }))
+    expect(screen.queryByAltText('Live picture of the printer')).toBeNull()
+    expect(sent.filter(({ route }) => route === 'POST /camera/capture')).toHaveLength(1)
   })
 
   it('says why the bridge refused a command', async () => {
@@ -153,4 +172,113 @@ it('asks for the token when the bridge refuses the page, and keeps it', async ()
   await user.click(await button('Sign in'))
   expect(await screen.findByText('Ready to print')).toBeInTheDocument()
   expect(localStorage.getItem('kx.token')).toBe('right')
+})
+
+describe('the files', () => {
+  const file = (name: string) => ({
+    id: name,
+    kind: 'model_stl',
+    filename: `${name}.stl`,
+    size_bytes: 1_000_000,
+    uploaded_at: '2026-12-23T18:00:00.000Z',
+    has_thumbnail: false,
+    metadata: { type: 'model', plates: 1, paints: [] },
+  })
+
+  it('deletes the chosen ones after one yes, and says which stayed and why', async () => {
+    let files = ['one', 'two', 'three', 'four']
+    const remove = (name: string) => () => {
+      files = files.filter((known) => known !== name)
+      return new Response(null, { status: 204 })
+    }
+    const { sent } = renderApp('#/files', {
+      'GET /files': () => ({ files: files.map(file), next_page_token: null }),
+      'DELETE /files/one': remove('one'),
+      'DELETE /files/two': () => problem(409, 'job_conflict'),
+      'DELETE /files/three': remove('three'),
+    })
+    for (const name of ['one', 'two', 'three']) await user.click(await screen.findByLabelText(`Select ${name}.stl`))
+    await user.click(await button('Delete'))
+    expect(sent).toEqual([])
+    await user.click(within(screen.getByRole('dialog', { name: 'Delete 3 files?' })).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('two.stl: Another print is running or the file is in use.')).toBeInTheDocument()
+    expect(sent.map(({ route }) => route)).toEqual(['DELETE /files/one', 'DELETE /files/two', 'DELETE /files/three'])
+    expect(screen.queryByText('one.stl')).toBeNull()
+    expect(screen.getByLabelText('Select two.stl')).toBeChecked()
+    expect(screen.getByLabelText('Select four.stl')).not.toBeChecked()
+  })
+})
+
+describe('a printer error', () => {
+  const at = '2026-12-23T18:00:00.000Z'
+  const raised: LogEntry = {
+    event_id: 'k:1',
+    type: 'printer.error',
+    occurred_at: at,
+    data: {
+      error_id: 'err_1',
+      kind: 'print_paused_by_printer',
+      state: 'raised',
+      message: 'Filament runout',
+      printer_code: null,
+      help_url: null,
+      job_id: job.id,
+      job_origin: 'ui',
+      raised_at: at,
+      cleared_at: null,
+      detail: {},
+    },
+  }
+  const cleared: LogEntry = {
+    ...raised,
+    event_id: 'k:2',
+    data: { ...raised.data, state: 'cleared', cleared_at: '2026-12-23T18:05:00.000Z' },
+  }
+
+  it('leaves the screen once it is solved', async () => {
+    const log = [raised]
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const say = (entry: LogEntry) =>
+      stream.enqueue(new TextEncoder().encode(`event: log\nid: ${entry.event_id}\ndata: ${JSON.stringify(entry)}\n\n`))
+    renderApp('#/files', {
+      'GET /files': { files: [], next_page_token: null },
+      'GET /events': () => ({ events: log, cursor: 'c', has_more: false }),
+      'GET /stream': () => new Response(new ReadableStream({ start: (controller) => void (stream = controller) })),
+    })
+    await screen.findByText('No files yet')
+    say(raised)
+    expect(await screen.findByText('Filament runout')).toBeInTheDocument()
+    log.push(cleared)
+    say(cleared)
+    await waitFor(() => expect(screen.queryByText('Filament runout')).toBeNull())
+  })
+
+  it('stands once in the log, with the print it stopped', async () => {
+    const step = (event_id: string, status: 'printing' | 'paused'): LogEntry => ({
+      event_id,
+      type: 'print.job',
+      occurred_at: at,
+      data: {
+        job_id: job.id,
+        origin: 'ui',
+        status,
+        previous_status: null,
+        name: 'suporte',
+        file_id: null,
+        printer_filename: null,
+        process_preset: null,
+        progress: null,
+        estimated_remaining_s: null,
+        started_at: at,
+        ended_at: null,
+        error: null,
+      },
+    })
+    renderApp('#/events', {
+      'GET /events': { events: [step('k:0', 'printing'), step('k:0b', 'paused'), raised, cleared], cursor: 'c', has_more: false },
+    })
+    expect(await screen.findByText('Filament runout')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'suporte' })).toHaveLength(1)
+    expect(screen.getByText(/solved at/)).toBeInTheDocument()
+  })
 })

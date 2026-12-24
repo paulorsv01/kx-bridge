@@ -1,5 +1,6 @@
 /** The filaments a plate can print with, numbered as on the plate. */
-import { AdjustmentsHorizontalIcon, PlusIcon } from '@heroicons/react/16/solid'
+import { readable } from '../color'
+import { PlusIcon } from '@heroicons/react/16/solid'
 import { useState } from 'react'
 import type { FilamentSlot, PresetCatalog, SettingsCatalog } from '../api/types'
 import { slotName } from '../components/spool'
@@ -18,22 +19,16 @@ export const fromSlot = (slot: FilamentSlot): Material => ({
   settings: {},
 })
 
-export function Swatch({ color, children }: { color: string | null; children?: string }) {
+export function Swatch({ color, small, children }: { color: string | null; small?: boolean; children?: string }) {
   return (
     <span
-      className="type-label inline-flex size-6 shrink-0 items-center justify-center rounded-full text-sm tabular-nums inset-ring inset-ring-ink/30"
+      className={`type-label inline-flex shrink-0 items-center justify-center rounded-full text-sm tabular-nums inset-ring inset-ring-ink/30 ${small ? 'size-3' : 'size-6'}`}
       style={color ? { backgroundColor: color, color: readable(color) } : undefined}
       aria-hidden="true"
     >
       {children}
     </span>
   )
-}
-
-/** Black or white, whichever is seen on the colour. */
-function readable(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16))
-  return r! * 0.299 + g! * 0.587 + b! * 0.114 > 140 ? '#10171a' : '#ffffff'
 }
 
 /** The filament of one thing: the number in its colour, over a native list. */
@@ -53,8 +48,11 @@ export function FilamentPick({
 }) {
   const shown = value ?? inherited ?? 0
   return (
-    <span className="relative flex size-12 shrink-0 items-center justify-center rounded-md outline-live hover:bg-ink/8 has-focus-visible:outline-2 sm:size-8">
+    <span className="relative flex h-12 shrink-0 items-center gap-1.5 rounded-md px-2 text-soft outline-signal hover:bg-ink/8 has-focus-visible:outline-2 sm:h-8" title={label}>
       <Swatch color={materials[shown]?.color ?? null}>{`${shown + 1}`}</Swatch>
+      <svg viewBox="0 0 8 5" width="8" height="5" fill="none" aria-hidden="true" className="stroke-current">
+        <path d="M.5.5 4 4 7.5.5" />
+      </svg>
       <select
         aria-label={label}
         value={value ?? ''}
@@ -91,47 +89,52 @@ export function Filaments({
   const current = editing === undefined ? undefined : materials[editing]
   const isLast = editing === materials.length - 1
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-3">
       <h2 className="type-label text-base sm:text-sm">{t.editor.filaments}</h2>
-      <ul role="list" className="flex flex-col">
+      <ul role="list" className="grid grid-cols-2 gap-2">
         {materials.map((material, index) => {
           const slot = slots.find((slot) => slot.index === material.slot)
           const changes = Object.keys(material.settings).length
           return (
-            <li key={index} className="flex min-h-12 items-center gap-3 text-base/5 sm:min-h-11 sm:text-sm/5">
-              <Swatch color={material.color}>{`${index + 1}`}</Swatch>
-              <div className="min-w-0 flex-1">
-                <p className="truncate">{slot ? slotName(slot) : material.material}</p>
-                <p className="truncate text-soft">
-                  {material.slot === null ? t.editor.anySlot : t.filament.position(material.slot + 1)}
-                  {changes > 0 && <span className="text-live">, {t.editor.changed(changes)}</span>}
-                </p>
-              </div>
-              <Button
-                look="ghost"
-                icon={AdjustmentsHorizontalIcon}
-                aria-label={t.editor.editFilament(index + 1)}
-                title={t.editor.editFilament(index + 1)}
+            <li key={index} className="flex min-w-0">
+              <button
+                type="button"
                 onClick={() => setEditing(index)}
-              />
+                className={`flex min-h-14 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-base/5 inset-ring inset-ring-line transition-colors duration-100 sm:min-h-12 sm:text-sm/5 ${
+                  used.has(index)
+                    ? 'bg-sheet hover:bg-[color-mix(in_srgb,var(--sheet),var(--ink)_8%)]'
+                    : 'text-soft hover:bg-ink/5 hover:text-ink'
+                }`}
+              >
+                <Swatch color={material.color}>{`${index + 1}`}</Swatch>
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  <span className="sr-only">{t.editor.editFilament(index + 1)}, </span>
+                  <span className="block">{slot ? slotName(slot) : material.material}</span>
+                  <span className="block text-soft">
+                    {material.slot === null ? t.editor.anySlot : t.filament.position(material.slot + 1)}
+                  </span>
+                  {changes > 0 && <span className="block text-signal">{t.editor.changed(changes)}</span>}
+                </span>
+              </button>
             </li>
           )
         })}
+        {materials.length < MAX_MATERIALS && (
+          <li className="grid *:min-h-14 sm:*:min-h-12">
+            <Button
+              look="ghost"
+              icon={PlusIcon}
+              onClick={() => {
+                const free = slots.find(({ index }) => !materials.some(({ slot }) => slot === index))
+                onChange([...materials, free ? fromSlot(free) : ANY_PLA])
+                if (!free) setEditing(materials.length)
+              }}
+            >
+              {t.editor.addFilament}
+            </Button>
+          </li>
+        )}
       </ul>
-      {materials.length < MAX_MATERIALS && (
-        <div>
-          <Button
-            icon={PlusIcon}
-            onClick={() => {
-              const free = slots.find(({ index }) => !materials.some(({ slot }) => slot === index))
-              onChange([...materials, free ? fromSlot(free) : ANY_PLA])
-              if (!free) setEditing(materials.length)
-            }}
-          >
-            {t.editor.addFilament}
-          </Button>
-        </div>
-      )}
       {current && (
         <FilamentDialog
           index={editing!}

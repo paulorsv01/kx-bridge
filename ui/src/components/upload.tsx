@@ -34,7 +34,7 @@ export function UploadArea({ children }: { children: (pick: () => void, uploadin
 
   return (
     <div
-      className="flex min-h-[calc(100dvh-10rem)] flex-col gap-6"
+      className="flex min-w-0 flex-1 flex-col gap-6 md:min-h-0"
       onDragOver={(event) => {
         event.preventDefault()
         setDragging(true)
@@ -59,15 +59,18 @@ export function UploadArea({ children }: { children: (pick: () => void, uploadin
           event.target.value = ''
         }}
       />
+      {children(() => picker.current?.click(), !!uploading)}
       {uploading && (
-        <div role="status" className="flex flex-col gap-2">
-          <p className="truncate text-base sm:text-sm">{t.files.uploading(uploading)}</p>
+        <div
+          role="status"
+          className="fixed inset-x-4 bottom-4 z-10 mx-auto flex max-w-sm flex-col gap-3 rounded-lg bg-sheet p-4 shadow-xl inset-ring inset-ring-line max-md:bottom-[calc(--spacing(18)+env(safe-area-inset-bottom))] dark:shadow-none"
+        >
+          <p className="text-base wrap-anywhere sm:text-sm">{t.files.uploading(uploading)}</p>
           <Progress value={null} label={t.files.uploading(uploading)} />
         </div>
       )}
-      {children(() => picker.current?.click(), !!uploading)}
       {dragging && (
-        <div className="pointer-events-none fixed inset-3 z-10 flex items-center justify-center rounded-lg bg-ground/85 outline-3 outline-ink outline-dashed">
+        <div className="pointer-events-none fixed inset-3 z-10 flex items-center justify-center rounded-lg bg-ground/95 outline-3 outline-ink outline-dashed">
           <p className="type-display">{t.files.drop}</p>
         </div>
       )}

@@ -1,6 +1,6 @@
 /** Every slicing setting, laid out like OrcaSlicer's tabs. */
-import { ArrowUturnLeftIcon, InformationCircleIcon } from '@heroicons/react/16/solid'
-import { useId, useState } from 'react'
+import { ArrowUturnLeftIcon, MinusIcon, PlusIcon } from '@heroicons/react/16/solid'
+import { type ReactNode, type SVGProps, useId, useState } from 'react'
 import type { SettingDefinition, Settings } from '../api/types'
 import { Button, Input, Note, Segmented, Select, Toggle } from '../components/ui'
 import { t } from '../text'
@@ -63,7 +63,7 @@ export function SettingsForm({
               <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-base sm:min-h-10 sm:text-sm [&::-webkit-details-marker]:hidden">
                 <span className="type-label">{page.title}</span>
                 <span className="flex items-center gap-2 text-soft">
-                  {count > 0 && <span className="text-live">{t.editor.changed(count)}</span>}
+                  {count > 0 && <span className="text-signal">{t.editor.changed(count)}</span>}
                   <svg viewBox="0 0 8 5" width="8" height="5" fill="none" aria-hidden="true" className="stroke-current group-open/page:rotate-180">
                     <path d="M.5.5 4 4 7.5.5" />
                   </svg>
@@ -95,12 +95,24 @@ export function SettingsForm({
   )
 }
 
-function Setting({
+/** An outline, since every row has one. */
+const InfoIcon = (props: SVGProps<SVGSVGElement>) => (
+  <svg viewBox="0 0 16 16" {...props}>
+    <path
+      fillRule="evenodd"
+      d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM2.75 8a5.25 5.25 0 1 1 10.5 0 5.25 5.25 0 0 1-10.5 0ZM8 4.4A.85.85 0 1 1 8 6.1.85.85 0 0 1 8 4.4ZM7.35 7.1h1.3v4.3h-1.3Z"
+    />
+  </svg>
+)
+
+/** Give the container `--control` for controls of another width. */
+export function Setting({
   setting,
   label,
   value,
   isChanged,
   filaments,
+  step,
   onChange,
 }: {
   setting: SettingDefinition
@@ -108,6 +120,8 @@ function Setting({
   value: string
   isChanged: boolean
   filaments?: string[]
+  /** Adds buttons that change a number by this much. */
+  step?: number
   onChange: (value: string | null) => void
 }) {
   const [explained, setExplained] = useState(false)
@@ -115,41 +129,10 @@ function Setting({
   const { kind, help, choices, unit } = setting
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex min-h-12 items-center gap-2 sm:min-h-9">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          {kind === 'toggle' ? (
-            <div className="min-w-0 flex-1">
-              <Toggle label={label} checked={value === '1'} onChange={(event) => onChange(event.target.checked ? '1' : '0')} />
-            </div>
-          ) : (
-            <label htmlFor={id} className="min-w-0 flex-1 text-base/5 sm:text-sm/5">
-              {label}
-            </label>
-          )}
-        </div>
-        {kind !== 'toggle' && (
-          <div className="w-32 shrink-0">
-            {choices || filaments ? (
-              <Select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
-                {filaments
-                  ? [t.editor.automatic, ...filaments].map((name, index) => (
-                      <option key={index} value={index}>
-                        {name}
-                      </option>
-                    ))
-                  : choices!.map((choice) => (
-                      <option key={choice.value} value={choice.value}>
-                        {choice.label}
-                      </option>
-                    ))}
-              </Select>
-            ) : (
-              <ValueInput id={id} setting={setting} value={value} unit={unit} onChange={onChange} />
-            )}
-          </div>
-        )}
-        <div className="flex shrink-0">
-          {isChanged && (
+      <div className={`relative flex min-h-12 items-center gap-2 sm:min-h-10 ${isChanged ? 'text-signal' : ''}`}>
+        {isChanged && (
+          // In the margin, so that nothing moves when a value changes.
+          <span className="sm:absolute sm:-left-7">
             <Button
               look="ghost"
               icon={ArrowUturnLeftIcon}
@@ -157,15 +140,50 @@ function Setting({
               title={t.editor.reset(label)}
               onClick={() => onChange(null)}
             />
-          )}
-          <Button
-            look="ghost"
-            icon={InformationCircleIcon}
-            aria-label={t.editor.help(label)}
-            aria-expanded={explained}
-            onClick={() => setExplained(!explained)}
-          />
-        </div>
+          </span>
+        )}
+        {kind === 'toggle' ? (
+          <div className="min-w-0 flex-1">
+            <Toggle label={label} checked={value === '1'} onChange={(event) => onChange(event.target.checked ? '1' : '0')} />
+          </div>
+        ) : (
+          <>
+            <label htmlFor={id} className="min-w-0 flex-1 text-base/5 sm:text-sm/5">
+              {label}
+            </label>
+            <div className="w-[var(--control,--spacing(32))] shrink-0">
+              {choices || filaments ? (
+                <Select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+                  {filaments
+                    ? [t.editor.automatic, ...filaments].map((name, index) => (
+                        <option key={index} value={index}>
+                          {name}
+                        </option>
+                      ))
+                    : choices!.map((choice) => (
+                        <option key={choice.value} value={choice.value}>
+                          {choice.label}
+                        </option>
+                      ))}
+                </Select>
+              ) : step ? (
+                <Stepper label={label} setting={setting} value={value} step={step} onChange={onChange}>
+                  <ValueInput id={id} setting={setting} value={value} unit={unit} onChange={onChange} />
+                </Stepper>
+              ) : (
+                <ValueInput id={id} setting={setting} value={value} unit={unit} onChange={onChange} />
+              )}
+            </div>
+          </>
+        )}
+        <Button
+          look="ghost"
+          icon={InfoIcon}
+          aria-label={t.editor.help(label)}
+          title={t.editor.help(label)}
+          aria-expanded={explained}
+          onClick={() => setExplained(!explained)}
+        />
       </div>
       {explained && (
         <div className="pb-2 whitespace-pre-line">
@@ -173,6 +191,47 @@ function Setting({
         </div>
       )}
     </div>
+  )
+}
+
+function Stepper({
+  label,
+  setting,
+  value,
+  step,
+  onChange,
+  children,
+}: {
+  label: string
+  setting: SettingDefinition
+  value: string
+  step: number
+  onChange: (value: string) => void
+  children: ReactNode
+}) {
+  /** The next multiple of `step`, or null past the end. */
+  const next = (by: 1 | -1) => {
+    const steps = Number.parseFloat(value) / step
+    return parse(setting, `${(by > 0 ? Math.floor(steps + 1) : Math.ceil(steps - 1)) * step}`)
+  }
+  const button = (by: 1 | -1) => {
+    const target = next(by)
+    const name = by > 0 ? t.editor.more(label) : t.editor.less(label)
+    return (
+      <Button
+        icon={by > 0 ? PlusIcon : MinusIcon}
+        aria-label={name}
+        disabled={target === null}
+        onClick={() => target !== null && onChange(target)}
+      />
+    )
+  }
+  return (
+    <span className="grid grid-cols-[auto_1fr_auto] gap-1 sm:*:min-h-10">
+      {button(-1)}
+      {children}
+      {button(1)}
+    </span>
   )
 }
 

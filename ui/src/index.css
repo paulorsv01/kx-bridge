@@ -12,45 +12,71 @@
   src: url("@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2-variations");
 }
 
-/* Greys of the machine. The filament brings the colour. */
+/* The Kobra X: a white body with soft corners, a slate plate, and a touchscreen
+   that shows parts on lavender and what is set in blue. The spools on top bring
+   the other colours.
+   - signal: the next step, what is on or set, and where you are.
+   - filament: what prints now. The readout takes it whole, with `on-filament`
+     for its text, since a spool can have any colour.
+   - badge: the X of the name, and nothing else.
+   - heat, fault, done: warming up, trouble, success. */
 :root {
-  --ground: #e4e8e9;
-  --sheet: #f6f8f8;
-  --plate: #c5cdd1;
-  --ink: #1a2327;
-  --soft: #4d5b62;
-  --line: rgb(26 35 39 / 0.14);
-  --live: #0a5cc9;
-  --heat: #a84a00;
-  --fault: #b82a1c;
-  --done: #17703f;
+  --ground: #e9ecf3;
+  --sheet: #ffffff;
+  --stage: #c3d0f3;
+  --plate: #454c5c;
+  --grid: #ffffff;
+  --ink: #151b28;
+  --soft: #535b6e;
+  --line: rgb(21 27 40 / 0.13);
+  --signal: #2a55e5;
+  --on-signal: #ffffff;
+  --filament: var(--signal);
+  --on-filament: var(--on-signal);
+  --badge: #e5372b;
+  --heat: #8f4700;
+  --fault: #b3202c;
+  --done: #146c43;
 }
 
+/* Also for the camera on a light page. */
 .dark {
-  --ground: #1e262a;
-  --sheet: #293338;
-  --plate: #56656d;
-  --ink: #edf2f3;
-  --soft: #a7b4ba;
-  --line: rgb(237 242 243 / 0.14);
-  --live: #7db7ff;
-  --heat: #f7a94a;
-  --fault: #ff8d7d;
-  --done: #6ad39e;
+  --ground: #1a2231;
+  --sheet: #27324a;
+  --stage: #2e3c62;
+  --plate: #151b28;
+  --grid: #ffffff;
+  --ink: #eef1f8;
+  --soft: #a9b4cb;
+  --line: rgb(238 241 248 / 0.14);
+  --signal: #8faaff;
+  --on-signal: #101725;
+  --badge: #ff6a5c;
+  --heat: #ffb45c;
+  --fault: #ff8d86;
+  --done: #62d59b;
 }
 
 @theme inline {
   --font-sans: "ArchivoVariable", ui-sans-serif, system-ui, sans-serif;
   --color-ground: var(--ground);
   --color-sheet: var(--sheet);
+  --color-stage: var(--stage);
   --color-plate: var(--plate);
+  --color-filament: var(--filament);
+  --color-signal: var(--signal);
+  --color-on-signal: var(--on-signal);
   --color-ink: var(--ink);
   --color-soft: var(--soft);
   --color-line: var(--line);
-  --color-live: var(--live);
+  --color-badge: var(--badge);
   --color-heat: var(--heat);
   --color-fault: var(--fault);
   --color-done: var(--done);
+
+  --radius-sm: 5px;
+  --radius-md: 9px;
+  --radius-lg: 14px;
 
   --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 
@@ -74,28 +100,69 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--live);
+    outline: 2px solid var(--signal);
     outline-offset: 2px;
   }
 }
 
-/* The three voices. Body text is Tailwind's `text-base sm:text-sm`. */
+/* One family, five voices. The width axis tells them apart: wide names a
+   thing, narrow measures it. Body text is Tailwind's `text-base sm:text-sm`. */
+
+/** A surface in the filament's colour. Every other colour could vanish on it, so all of them give way. */
+@utility on-filament {
+  --ink: var(--on-filament);
+  --soft: var(--on-filament);
+  --signal: var(--on-filament);
+  --heat: var(--on-filament);
+  --fault: var(--on-filament);
+  --done: var(--on-filament);
+  --line: color-mix(in srgb, var(--on-filament), transparent 75%);
+  background-color: var(--filament);
+  color: var(--on-filament);
+}
+
+/** The figure that matters now. */
+@utility type-readout {
+  font-size: clamp(3.75rem, 3rem + 2.4vw, 5rem);
+  line-height: 0.86;
+  font-weight: 700;
+  font-stretch: 66%;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+
 @utility type-display {
-  font-size: clamp(1.75rem, 1.35rem + 1.4vw, 2.5rem);
-  line-height: 1.05;
-  font-weight: 640;
-  font-stretch: 122%;
-  letter-spacing: -0.02em;
+  font-size: clamp(1.875rem, 1.45rem + 1.5vw, 2.625rem);
+  line-height: 1;
+  font-weight: 780;
+  font-stretch: 125%;
+  letter-spacing: -0.03em;
 }
 
 @utility type-title {
-  font-size: 1.25rem;
+  font-size: 1.1875rem;
   line-height: 1.25;
-  font-weight: 620;
-  font-stretch: 112%;
-  letter-spacing: -0.01em;
+  font-weight: 700;
+  font-stretch: 116%;
+  letter-spacing: -0.015em;
+}
+
+/** A smaller reading: a temperature, a weight. */
+@utility type-figure {
+  font-size: 1.75rem;
+  line-height: 1;
+  font-weight: 650;
+  font-stretch: 72%;
+  font-variant-numeric: tabular-nums;
 }
 
 @utility type-label {
-  font-weight: 620;
+  font-weight: 640;
+}
+
+/** Names a reading. */
+@utility type-caption {
+  font-weight: 560;
+  font-stretch: 84%;
+  letter-spacing: 0.005em;
 }

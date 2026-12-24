@@ -52,7 +52,7 @@ it('slices a stored model as it stands, with the filament in the printer', async
 
 it('gives the plate and one object their own settings', async () => {
   const { sent } = renderApp(`#/prepare/${FILE}`, bridge)
-  await user.click(await screen.findByRole('radio', { name: 'Settings' }))
+  await user.click(await button('All settings'))
   await user.click(screen.getByText('Strength'))
   const field = () => screen.getByLabelText('Wall loops')
   expect(field()).toHaveValue('2')
@@ -63,9 +63,9 @@ it('gives the plate and one object their own settings', async () => {
   await user.type(screen.getByLabelText('Search settings'), 'patt')
   await user.selectOptions(screen.getByLabelText('Pattern'), 'Gyroid')
 
-  await user.click(screen.getByRole('radio', { name: 'Plate' }))
-  await user.click(screen.getByRole('button', { name: 'part 0' }))
-  await user.click(screen.getByRole('radio', { name: 'Settings' }))
+  await user.click(await button('Back to the plate'))
+  await user.click(await button('part 0'))
+  await user.click(await button('All settings'))
   await user.click(screen.getByRole('radio', { name: 'part 0' }))
   await user.click(screen.getByText('Strength'))
   expect(field()).toHaveValue('4')
@@ -77,12 +77,36 @@ it('gives the plate and one object their own settings', async () => {
   expect(body.scene.objects[0]!.settings).toEqual({ wall_loops: '6' })
 })
 
+it('changes a common setting in place, and takes it back', async () => {
+  const { sent } = renderApp(`#/prepare/${FILE}`, bridge)
+  await user.click(await button('More walls'))
+  await user.click(await button('More walls'))
+  expect(screen.getByLabelText('Walls')).toHaveValue('4')
+  await user.click(await button('Reset Walls'))
+  expect(screen.getByLabelText('Walls')).toHaveValue('2')
+  await user.click(await button('Less walls'))
+  // Only what the catalogue has.
+  expect(screen.queryByLabelText('Supports')).toBeNull()
+  await user.click(await button('Slice'))
+  expect((await request(sent)).process_settings).toEqual({ wall_loops: '1' })
+})
+
+it('takes the tools by their letter, but not while somebody types', async () => {
+  renderApp(`#/prepare/${FILE}`, bridge)
+  await button('Slice')
+  await user.keyboard('s')
+  expect(screen.getByLabelText('Height')).toHaveValue('10')
+  await user.click(await button('All settings'))
+  await user.type(screen.getByLabelText('Search settings'), 'mr')
+  expect(await button('Scale')).toHaveAttribute('aria-pressed', 'true')
+})
+
 it('adds a shape, resizes it, and takes it back', async () => {
   const { sent } = renderApp(`#/prepare/${FILE}`, bridge)
   await user.click(await button('Add model'))
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cube' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  await user.click(await button('Resize'))
+  await user.click(await button('Scale'))
   const height = screen.getByLabelText('Height')
   await user.clear(height)
   await user.type(height, '40{Enter}')

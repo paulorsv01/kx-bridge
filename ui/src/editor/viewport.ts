@@ -1,14 +1,13 @@
 /** The editor's view: shows a plate, and turns the pointer into changes to it. */
 import {
   Box3,
-  Box3Helper,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
   DoubleSide,
   Group,
-  LineBasicMaterial,
+  MathUtils,
   Matrix4,
   Mesh as Mesh3D,
   MeshBasicMaterial,
@@ -21,6 +20,9 @@ import {
   Vector3,
 } from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { type Layer, layers, type Mesh, normalsFor, smoothArea } from './mesh'
 import {
@@ -62,6 +64,8 @@ export interface View {
   brush: Brush
   /** The prime tower's width, or null when there is none. */
   towerWidth: number | null
+  /** How much of the left side a tool may cover, in pixels. */
+  panelWidth: number
   /** Steeper than this needs support, in degrees. */
   overhang: number
 }
@@ -97,7 +101,60 @@ function shapeOf(mesh: Mesh) {
   return shape
 }
 
-type PartMesh = Mesh3D<BufferGeometry, MeshLambertMaterial> & { userData: { object: string; part: string } }
+/** The marks go on the dark plate and on filament of any colour, so they are the same in both themes. */
+export const marks = {
+  selected: new Color('#2f8dff'),
+  support: new Color('#2f8dff'),
+  blocked: new Color('#f0452f'),
+  steep: new Color('#ff9a1f'),
+  neutral: new Color('#c3ccd0'),
+  light: new Color('#ffffff'),
+}
+
+/** Light along the outline, so that a dark part does not sink into the dark plate. */
+interface Rim {
+  rimColor: { value: Color }
+  rimStrength: { value: number }
+}
+
+type PartMesh = Mesh3D<BufferGeometry, MeshLambertMaterial> & { userData: { object: string; part: string; rim: Rim } }
+
+function rimmed(rim: Rim): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({ flatShading: true, side: DoubleSide })
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, rim)
+    shader.fragmentShader = `uniform vec3 rimColor;\nuniform float rimStrength;\n${shader.fragmentShader}`.replace(
+      '#include <opaque_fragment>',
+      `float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
+      outgoingLight = mix(outgoingLight, rimColor, min(rim * rimStrength, 1.0));
+      #include <opaque_fragment>`,
+    )
+  }
+  return material
+}
+
+/** The corners of a box of 1 mm, as lines of `width` pixels. The later ones go over the others. */
+function corners(width: number, color: string, opacity: number, order: number): LineSegments2 {
+  const reach = 0.18
+  const points: number[] = []
+  for (const x of [-0.5, 0.5]) {
+    for (const y of [-0.5, 0.5]) {
+      for (const z of [-0.5, 0.5]) {
+        for (const axis of [0, 1, 2]) {
+          const end = [x, y, z]
+          end[axis]! *= 1 - reach * 2
+          points.push(x, y, z, ...end)
+        }
+      }
+    }
+  }
+  const lines = new LineSegments2(
+    new LineSegmentsGeometry().setPositions(points),
+    new LineMaterial({ color, linewidth: width, transparent: true, opacity, depthWrite: false }),
+  )
+  lines.renderOrder = order
+  return lines
+}
 
 type Gesture =
   | { kind: 'move'; start: Vector3; plane: Plane; ids: string[]; clicked: Selection; change: Matrix4 | null }
@@ -113,7 +170,9 @@ export class Viewport extends Stage3D {
   private readonly pivot = new Object3D()
   private pivotStart = new Matrix4()
   private gesture: Gesture | null = null
-  private readonly frameBox = new Box3Helper(new Box3())
+  private hovered: string | undefined
+  /** Light lines on dark ones: seen on the plate and on what is around it. */
+  private readonly frameBox = new Group().add(corners(4, '#10171a', 0.4, 1), corners(2, '#a5d1ff', 1, 2))
   private readonly tower = new Mesh3D(
     new BoxGeometry(1, 1, 1),
     new MeshLambertMaterial({ transparent: true, opacity: 0.45 }),
@@ -135,11 +194,15 @@ export class Viewport extends Stage3D {
       canvas.addEventListener('pointermove', (event) => this.moved(event))
       canvas.addEventListener('pointerup', (event) => this.up(event))
       canvas.addEventListener('pointercancel', () => this.cancel())
-      canvas.addEventListener('pointerleave', () => this.hideCursor())
+      canvas.addEventListener('pointerleave', () => {
+        this.hideCursor()
+        this.hover(undefined)
+      })
     })
     this.gizmo = gizmo
     this.raycaster.firstHitOnly = true
     gizmo.setSize(0.9)
+    gizmo.setColors('#ff6a5c', '#5fd07a', '#55a8ff', '#ffd23f')
     gizmo.setRotationSnap(Math.PI / 36)
     gizmo.addEventListener('change', this.invalidate)
     gizmo.addEventListener('mouseDown', () => {
@@ -183,10 +246,34 @@ export class Viewport extends Stage3D {
     this.attach()
     this.showTower()
     if (!isPaint(tool)) this.hideCursor()
+    if (!before) this.approach()
     this.invalidate()
   }
 
+  /** Starts close to what stands on the plate, with room to move it. */
+  private approach() {
+    const { plate, meshes, panelWidth } = this.view!
+    const box = new Box3()
+    for (const object of plate.objects) box.union(objectBox(object, meshes))
+    if (this.isPlaced || box.isEmpty()) return
+    const whole = this.subject
+    const across = MathUtils.clamp(box.getSize(new Vector3()).length() * 1.8, 110, whole.across)
+    if (across < whole.across) this.subject = { middle: box.getCenter(new Vector3()), across }
+    this.home()
+    this.subject = whole
+    // On a narrow plate the panel of a tool would cover the part. Narrower still, half of the part would leave the view.
+    const { clientWidth: width, clientHeight: height } = this.host
+    if (panelWidth && width > panelWidth * 1.5 && width < panelWidth * 2.5) this.camera.setViewOffset(width, height, -panelWidth / 2, 0, width, height)
+  }
+
+  override home() {
+    this.camera.clearViewOffset()
+    super.home()
+  }
+
   override dispose() {
+    this.gizmo.detach()
+    this.leavePicture()
     for (const [id, { group }] of this.groups) this.drop(id, group)
     this.gizmo.dispose()
     super.dispose()
@@ -209,8 +296,9 @@ export class Viewport extends Stage3D {
       const geometry = new BufferGeometry().setAttribute('position', position)
       geometry.boundsTree = tree
       geometry.boundingSphere = tree.getBoundingBox(new Box3()).getBoundingSphere(new Sphere())
-      const shown = new Mesh3D(geometry, new MeshLambertMaterial({ flatShading: true, side: DoubleSide }))
-      shown.userData = { object: object.id, part: part.id }
+      const rim: Rim = { rimColor: { value: marks.light }, rimStrength: { value: 0 } }
+      const shown = new Mesh3D(geometry, rimmed(rim))
+      shown.userData = { object: object.id, part: part.id, rim }
       shown.matrixAutoUpdate = false
       shown.matrix.copy(toMatrix4(part.matrix))
       group.add(shown)
@@ -232,7 +320,8 @@ export class Viewport extends Stage3D {
 
   private filament(index: number): Color {
     const color = this.view!.plate.materials[index]?.color
-    return color ? new Color(color) : this.palette.soft
+    // Pure black would swallow the light, and with it the shape.
+    return color ? new Color(color).lerp(marks.neutral, 0.05) : marks.neutral
   }
 
   private color(object: PlateObject, group: Group) {
@@ -246,25 +335,32 @@ export class Viewport extends Stage3D {
       material.transparent = !solid
       material.opacity = solid ? 1 : 0.45
       material.depthWrite = solid
-      const lit = isSelected && (selection.part === null || selection.part === part.id)
-      material.emissive.copy(outside ? this.palette.fault : this.palette.live)
-      material.emissiveIntensity = outside ? 0.45 : lit && !isPaint(tool) ? 0.16 : 0
+      const lit = isSelected && (selection.part === null || selection.part === part.id) && !isPaint(tool)
+      material.emissive.copy(marks.blocked)
+      material.emissiveIntensity = outside ? 0.45 : 0
+      this.rim(child, lit ? 'selected' : 'plain')
       this.colorFacets(child, object, part, isPaint(tool) ? tool : 'color')
     }
+  }
+
+  private rim(child: PartMesh, look: 'plain' | 'hovered' | 'selected') {
+    const { rimColor, rimStrength } = child.userData.rim
+    rimColor.value = look === 'plain' ? marks.light : marks.selected
+    rimStrength.value = { plain: 0.4, hovered: 1, selected: 1.6 }[look]
   }
 
   /** What a triangle painted with `value` looks like, or null as the part itself. */
   private facetColor(layer: Layer, value: number): Color | null {
     if (value === 0) return null
     if (layer === 'color') return this.filament(value - 1)
-    return value === 1 ? this.palette.live : this.palette.fault
+    return value === 1 ? marks.support : marks.blocked
   }
 
   private colorFacets(child: PartMesh, object: PlateObject, part: Part, layer: Layer, values?: Uint8Array) {
     const { material, geometry } = child
     if (part.kind !== 'normal_part') {
-      const { ink, heat, live, fault } = this.palette
-      const kinds = { negative_part: ink, modifier_part: heat, support_enforcer: live, support_blocker: fault }
+      const { neutral, steep, support, blocked } = marks
+      const kinds = { negative_part: neutral, modifier_part: steep, support_enforcer: support, support_blocker: blocked }
       material.color.copy(kinds[part.kind])
       return
     }
@@ -289,7 +385,7 @@ export class Viewport extends Stage3D {
     }
     const bytes = (color: Color) => color.toArray().map((n) => Math.round(Math.min(n, 1) * 255))
     const unpainted = bytes(own)
-    const warning = bytes(own.clone().lerp(this.palette.heat, 0.65))
+    const warning = bytes(own.clone().lerp(marks.steep, 0.65))
     const known = new Map<number, number[]>()
     const array = colors.array as Uint8Array
     for (let t = 0; t < count; t++) {
@@ -328,8 +424,10 @@ export class Viewport extends Stage3D {
     const { tool, selection } = this.view!
     const box = this.selectedBox()
     this.frameBox.visible = !box.isEmpty() && !isPaint(tool)
-    this.frameBox.box = box
-    ;(this.frameBox.material as LineBasicMaterial).color = this.palette.live
+    if (!box.isEmpty()) {
+      box.getCenter(this.frameBox.position)
+      box.getSize(this.frameBox.scale)
+    }
     const [only, second] = this.selected()
     const mode = tool === 'rotate' || tool === 'scale' ? tool : tool === 'move' && selection.part ? 'translate' : null
     // Scaling several turned objects along one axis would skew them.
@@ -379,7 +477,7 @@ export class Viewport extends Stage3D {
     const height = Math.max(5, ...plate.objects.map((object) => objectBox(object, meshes).max.z).filter(Number.isFinite))
     this.tower.scale.set(towerWidth, TOWER_DEPTH, height)
     this.tower.position.set(plate.tower[0] + towerWidth / 2, plate.tower[1] + TOWER_DEPTH / 2, height / 2)
-    this.tower.material.color = this.palette.soft
+    this.tower.material.color = marks.neutral
   }
 
   // ----- pointer ------------------------------------------------------------
@@ -468,6 +566,9 @@ export class Viewport extends Stage3D {
       }
     }
     if (isPaint(this.view.tool)) this.showCursor(event)
+    else if (!gesture && !this.gizmo.dragging && event.pointerType === 'mouse') {
+      this.hover(this.hit(event)?.object.userData.object)
+    }
     if (gesture?.kind === 'move') {
       // Only the move tool drags. With the others a drag on an object does nothing.
       const at = this.view.tool === 'move' && this.view.selection.part === null ? this.onPlane(event, gesture.plane) : null
@@ -489,6 +590,19 @@ export class Viewport extends Stage3D {
       this.tower.position.add(at.sub(gesture.start).setZ(0))
       this.invalidate()
     }
+  }
+
+  /** Shows that a click does something to this object. */
+  private hover(id: string | undefined) {
+    if (!this.view || id === this.hovered) return
+    this.hovered = id
+    const { selection, tool } = this.view
+    this.host.style.cursor = !id ? '' : tool === 'move' && selection.objects.includes(id) ? 'move' : 'pointer'
+    for (const { source, group } of this.groups.values()) {
+      if (selection.objects.includes(source.id)) continue
+      for (const child of group.children as PartMesh[]) this.rim(child, source.id === id ? 'hovered' : 'plain')
+    }
+    this.invalidate()
   }
 
   private up(event: PointerEvent) {
@@ -548,7 +662,7 @@ export class Viewport extends Stage3D {
       this.cursor.position.copy(hit.point)
       this.cursor.scale.setScalar(brush.radius)
       this.cursor.material.color.copy(
-        (!event.shiftKey && isPaint(tool) && this.facetColor(tool, brush.value)) || this.palette.sheet,
+        (!event.shiftKey && isPaint(tool) && this.facetColor(tool, brush.value)) || marks.light,
       )
     }
     this.invalidate()
