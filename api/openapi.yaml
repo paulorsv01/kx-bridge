@@ -1675,6 +1675,7 @@ components:
                 examples:
                   - "Quality 0.12 @Kobra X"
                   - "Quality Fast 0.12 @Kobra X"
+                  - "Optimal Fast 0.16 @Kobra X"
                   - "Balanced 0.20 @Kobra X"
                   - "Balanced Fast 0.20 @Kobra X"
                   - "Fast 0.28 @Kobra X"
