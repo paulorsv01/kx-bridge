@@ -55,8 +55,17 @@ pub struct CoreConfig {
     /// Port the UI listener serves on, for the `print/start` `url`
     /// (protocol.md §8.4 rule 7).
     pub ui_port: u16,
-    /// Read-only GitHub token for the update check; `None` gives `no_token`.
-    pub github_token: Option<String>,
+    /// For the update check; `None` gives `no_token`.
+    pub github_token: Option<GithubToken>,
+}
+
+/// A read-only GitHub token and what it reads besides the bridge's releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubToken {
+    pub value: String,
+    /// `owner/repository` where a pull request may bring a new version to the
+    /// server (docs/update.md §3).
+    pub deploy_repository: Option<String>,
 }
 
 /// The boundary implementations the core runs against.

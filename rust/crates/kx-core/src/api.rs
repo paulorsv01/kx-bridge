@@ -38,7 +38,7 @@ pub type CoreResult<T> = Result<T, CoreError>;
 pub enum Surface {
     /// The UI listener with the `ui` token (also inside OrcaSlicer's Device tab).
     Ui,
-    /// The MCP listener (printer-mcp Worker through the Workers VPC service).
+    /// The MCP listener (the Worker in `mcp/`, through the Workers VPC service).
     Mcp,
     /// The Moonraker routes (OrcaSlicer).
     Orca,

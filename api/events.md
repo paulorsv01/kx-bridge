@@ -3,7 +3,7 @@
 The bridge owns an append-only event log in SQLite. Every consumer reads it by cursor:
 
 - the React UI, through `GET /api/v2/stream` (SSE) or `GET /api/v2/events`;
-- the printer-mcp Worker, whose SEP-3415 `check()` proxies `GET /api/v2/events`.
+- the MCP server, a Cloudflare Worker in [`mcp/`](../mcp), whose SEP-3415 `check()` proxies `GET /api/v2/events`.
 
 The Worker is stateless. It keeps no copy of the log. The bridge is the single owner of "what happened".
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kx-bridge.local/schemas/print-job-event.json",
   "title": "print.job event payload",
-  "description": "data of a print.job event. Emitted once per job status transition, never per progress tick. The printer-mcp Worker uses this schema as payloadSchema for the MCP event type print.job.",
+  "description": "data of a print.job event. Emitted once per job status transition, never per progress tick. The MCP server uses this schema as payloadSchema for the MCP event type print.job.",
   "type": "object",
   "additionalProperties": false,
   "required": [

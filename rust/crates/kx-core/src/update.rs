@@ -10,15 +10,16 @@ use reqwest::StatusCode;
 use semver::Version;
 use serde::Deserialize;
 
+use crate::GithubToken;
+
 pub const GITHUB_API: &str = "https://api.github.com";
+/// Where the releases are.
 const REPOSITORY: &str = "paulorsv01/kx-bridge";
-const DEPLOY_OWNER: &str = "paulorsv01";
-const DEPLOY_REPOSITORY: &str = "owner/server-config";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Checker {
     pub api: String,
-    pub token: Option<String>,
+    pub token: Option<GithubToken>,
     pub version: String,
     pub install_mode: InstallMode,
 }
@@ -67,8 +68,8 @@ impl Checker {
                 mode: ApplyMode::from(self.install_mode),
                 instructions: match self.install_mode {
                     InstallMode::Nix => {
-                        "Bring the server-config bump to main from a clone, with a signed commit. The server applies it \
-                         about 5 minutes after its checks pass."
+                        "Update the kx-bridge input of the server's flake and rebuild, or land the pull request that \
+                         does it when there is one."
                     }
                     InstallMode::Standalone => {
                         "Download the release archive, check it against SHA256SUMS and replace the binary."
@@ -84,10 +85,10 @@ impl Checker {
     /// Asks GitHub. A failure keeps what was known and says why.
     pub async fn check(&self, cached: Option<UpdateStatus>, now: Timestamp) -> UpdateStatus {
         let mut status = self.status(cached);
-        let Some(token) = self.token.as_deref().filter(|_| self.install_mode != InstallMode::Dev) else {
+        let Some(token) = self.token.as_ref().filter(|_| self.install_mode != InstallMode::Dev) else {
             return status;
         };
-        match self.latest_release(token).await {
+        match self.latest_release(&token.value).await {
             Ok(latest) => {
                 status.latest = Some(latest);
                 status.checked_at = Some(now);
@@ -160,9 +161,11 @@ impl Checker {
         }
     }
 
-    async fn bump_pull_request(&self, token: &str, version: &str) -> Option<String> {
-        let path = format!("/repos/{DEPLOY_REPOSITORY}/pulls?state=open&head={DEPLOY_OWNER}:kx-bridge/v{version}");
-        let found: Vec<PullRequest> = self.get(token, &path).await.ok()?.json().await.ok()?;
+    async fn bump_pull_request(&self, token: &GithubToken, version: &str) -> Option<String> {
+        let repository = token.deploy_repository.as_deref()?;
+        let (owner, _) = repository.split_once('/')?;
+        let path = format!("/repos/{repository}/pulls?state=open&head={owner}:kx-bridge/v{version}");
+        let found: Vec<PullRequest> = self.get(&token.value, &path).await.ok()?.json().await.ok()?;
         found.into_iter().next().map(|pr| pr.html_url)
     }
 }
@@ -183,28 +186,38 @@ mod tests {
     use pretty_assertions::assert_eq;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
 
     use super::*;
 
     /// Answers each connection with the next canned response.
     async fn github(answers: Vec<(&'static str, &'static str)>) -> String {
+        github_log(answers).await.0
+    }
+
+    /// The same, with the request lines it got.
+    async fn github_log(answers: Vec<(&'static str, &'static str)>) -> (String, mpsc::UnboundedReceiver<String>) {
+        let (log, requests) = mpsc::unbounded_channel();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
             for (status, body) in answers {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = [0u8; 4096];
-                let _ = socket.read(&mut request).await;
+                let read = socket.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..read]);
+                let _ = log.send(request.lines().next().unwrap_or_default().to_owned());
                 let answer =
                     format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
                 socket.write_all(answer.as_bytes()).await.unwrap();
             }
         });
-        address
+        (address, requests)
     }
 
     fn checker(api: String, install_mode: InstallMode) -> Checker {
-        Checker { api, token: Some("t".into()), version: "2.0.0".into(), install_mode }
+        let token = GithubToken { value: "t".into(), deploy_repository: Some("someone/server".into()) };
+        Checker { api, token: Some(token), version: "2.0.0".into(), install_mode }
     }
 
     fn now() -> Timestamp {
@@ -228,12 +241,29 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_release_points_to_the_deploy_pull_request() {
-        let api = github(vec![("200 OK", RELEASE), ("200 OK", r#"[{"html_url":"https://github.com/pr/7"}]"#)]).await;
+        let answers = vec![("200 OK", RELEASE), ("200 OK", r#"[{"html_url":"https://github.com/pr/7"}]"#)];
+        let (api, mut requests) = github_log(answers).await;
         let status = checker(api, InstallMode::Nix).check(None, now()).await;
         assert!(status.update_available);
         assert_eq!(status.latest.unwrap().version, "2.1.0");
         assert_eq!(status.apply.mode, ApplyMode::Pipeline);
         assert_eq!(status.apply.pipeline_pr_url.as_deref(), Some("https://github.com/pr/7"));
+        requests.recv().await.unwrap();
+        assert_eq!(
+            requests.recv().await.unwrap(),
+            "GET /repos/someone/server/pulls?state=open&head=someone:kx-bridge/v2.1.0 HTTP/1.1"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_deployment_repository_no_pull_request_is_looked_for() {
+        let answers = vec![("200 OK", RELEASE), ("200 OK", r#"[{"html_url":"https://github.com/pr/7"}]"#)];
+        let (api, mut requests) = github_log(answers).await;
+        let token = GithubToken { value: "t".into(), deploy_repository: None };
+        let status = Checker { token: Some(token), ..checker(api, InstallMode::Nix) }.check(None, now()).await;
+        assert_eq!((status.update_available, status.check_error, status.apply.pipeline_pr_url), (true, None, None));
+        requests.recv().await.unwrap();
+        assert!(requests.try_recv().is_err());
     }
 
     #[tokio::test]

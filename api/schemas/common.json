@@ -19,7 +19,7 @@
     "JobOrigin": {
       "type": "string",
       "enum": ["mcp", "ui", "orca", "printer"],
-      "description": "Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/jobs.md section 3a). mcp: the MCP listener (printer-mcp Worker). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client)."
+      "description": "Who ordered the print. Derived from the calling surface, never from a request body: set when the job is created and replaced by the caller of the print request (POST /jobs/{id}/print or /printer/print/start); fixed from then on (docs/jobs.md section 3a). mcp: the MCP listener (the MCP server). ui: the UI listener (bridge web UI). orca: OrcaSlicer through the Moonraker surface. printer: a print the bridge observed but did not start (touchscreen, Anycubic Slicer Next, another client)."
     },
     "JobStatus": {
       "type": "string",

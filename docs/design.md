@@ -1,21 +1,21 @@
 # How KX-Bridge is built
 
-KX-Bridge runs on a home server and controls one Anycubic Kobra X on the same network. It is one Rust program with a web interface, and it speaks the printer's own protocol, so neither Anycubic's cloud nor its app is involved.
+KX-Bridge runs on a home server and controls one Anycubic Kobra X on the same network. It is one Rust program with a web interface, and it speaks the printer's own protocol, so neither Anycubic's cloud nor its app is involved. An optional Cloudflare Worker, the MCP server, opens it to assistants and to browsers outside the home.
 
 ## 1. Parts
 
 ```
- browser, OrcaSlicer ──▶ :7125 ─┐
-                                ├─▶ kx-bridge ──MQTT, HTTP, camera──▶ Kobra X
- assistant ──▶ printer-mcp ──▶ 127.0.0.1:7126 ─┘   │
-               (Cloudflare Worker,                 ├─▶ OrcaSlicer CLI
-                through a tunnel)                  ├─▶ ffmpeg
-                                                   └─▶ SQLite and files
+ at home:  browser, OrcaSlicer ─────────────▶ :7125 ─┐
+                                                     ├─▶ kx-bridge ──MQTT, HTTP, camera──▶ Kobra X
+ outside:  browser ───▶ MCP server ──tunnel─▶ :7125 ─┤       │
+           assistant ─▶ (Cloudflare ─tunnel─▶ :7126 ─┘       ├─▶ OrcaSlicer CLI
+                         Worker)                             ├─▶ ffmpeg
+                                                             └─▶ SQLite and files
 ```
 
 - **The bridge** is a Rust workspace (tokio, axum, rusqlite). [`rust/README.md`](../rust/README.md) has the crates, their boundaries and which one owns each fact.
 - **The interface** is React and Tailwind in [`ui/`](../ui), built into one HTML file that the bridge serves at `/`. OrcaSlicer's Device tab shows the same page. State arrives by Server-Sent Events (`/api/v2/stream`).
-- **printer-mcp** is a stateless [Cloudflare Worker](https://github.com/paulorsv01/printer-mcp) that gives assistants access. It reaches the bridge through a Workers VPC service over a Cloudflare Tunnel, and the bridge has no public address.
+- **The MCP server** is a Cloudflare Worker in [`mcp/`](../mcp/README.md). It gives assistants their tools, and serves the interface to a browser outside the home, both behind the owner's sign-in. It reaches the bridge through two Workers VPC services over a Cloudflare Tunnel, and the bridge has no public address. It is optional.
 - **Data** is in one directory: the SQLite database `kx-core.db` (jobs, events, preferences, filament profiles), the stored `files/`, and `staging/` and `work/` for uploads and slices in progress.
 
 | Document | What it defines |
@@ -25,7 +25,8 @@ KX-Bridge runs on a home server and controls one Anycubic Kobra X on the same ne
 | [`api/moonraker-compat.md`](../api/moonraker-compat.md) | What OrcaSlicer calls, and what it needs back |
 | [`protocol.md`](protocol.md) | How the printer talks: MQTT, credentials, upload, camera |
 | [`jobs.md`](jobs.md) | A job from file to finished print: states, confirmation, slots, slicing, recovery |
-| [`update.md`](update.md) | Releases, the update check and how a version reaches the server |
+| [`deploy.md`](deploy.md) | How to put all of it on the air, step by step |
+| [`update.md`](update.md) | Releases, the update check and how a version reaches a server |
 
 ## 2. Rules of the product
 
@@ -54,7 +55,7 @@ The code and the other documents cite these numbers.
 | C5 | One function starts prints and one builder writes `print/start`. An upload from OrcaSlicer never starts a print; only `/printer/print/start` does. | OrcaSlicer sends the upload and the start apart, and starting on both would print twice |
 | C9 | No credential, camera address or camera token in any API response, and no `Access-Control-Allow-Origin: *` | The camera address contains its token, and any page in the browser could read an open API |
 | C10 | Preferences live in SQLite and change through the API, at once. The connection to the printer comes from the configuration file and is read-only. | Changing a preference must not restart the bridge or touch its connection |
-| D1 | Two listeners with one token each. `:7125` serves the interface, OrcaSlicer and the whole API. `127.0.0.1:7126` serves only the MCP's operations and is the only port printer-mcp's VPC service points to. The token of one is refused by the other. | The assistant can do less than the owner, even if its token leaks |
+| D1 | Two listeners with one token each. `:7125` serves the interface, OrcaSlicer and the whole API. `127.0.0.1:7126` serves only the MCP's operations and is the only port the MCP server's tools use. The token of one is refused by the other. | The assistant can do less than the owner, even if its token leaks |
 | D2 | rustls, with the printer's self-signed certificate pinned on first use | No CA can vouch for the printer. It negotiates TLS 1.3, so OpenSSL's legacy settings are not needed. |
 | D3 | Files on the printer are called `<name>-<first 8 of the SHA-256>.gcode`. The preference `printer_filename_style` can keep the original name. | Two files never overwrite each other, and the name stays readable on the printer's screen |
 | D4 | Models with several materials are sliced on the server, with up to four. A job may carry a scene (objects, parts, paint, settings), which the bridge writes as an OrcaSlicer project. | The OrcaSlicer CLI refuses filament ids with a 3MF, and reads them from a project |

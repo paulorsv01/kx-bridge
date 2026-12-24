@@ -101,8 +101,11 @@ pub struct Slicer {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Update {
-    /// Read-only token for the releases of the bridge's private repository.
+    /// Read-only token for the releases of the bridge's repository.
     pub github_token_file: Option<PathBuf>,
+    /// `owner/repository` with the server's configuration, where a pull
+    /// request may bring a new version (docs/update.md §3).
+    pub deploy_repository: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -129,6 +132,11 @@ impl Config {
         if config.printer.username.is_some() != config.printer.password_file.is_some() {
             return Err(ConfigError::Invalid("printer.username and printer.password_file go together".into()));
         }
+        if let Some(name) = &config.update.deploy_repository
+            && !is_repository(name)
+        {
+            return Err(ConfigError::Invalid(format!("update.deploy_repository must be owner/repository, not {name}")));
+        }
         Ok(config)
     }
 
@@ -146,6 +154,13 @@ impl Config {
         }
         Ok(tokens)
     }
+}
+
+fn is_repository(name: &str) -> bool {
+    let is_name = |part: &str| {
+        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    name.split_once('/').is_some_and(|(owner, repository)| is_name(owner) && is_name(repository))
 }
 
 /// A secret file's content without the newline editors leave at the end.
@@ -178,6 +193,15 @@ mod tests {
     fn a_reachable_mcp_listener_is_refused() {
         let error = load(&EXAMPLE.replace("127.0.0.1:7126", "0.0.0.0:7126")).unwrap_err();
         assert!(error.to_string().contains("loopback"), "{error}");
+    }
+
+    #[test]
+    fn the_deployment_repository_has_an_owner_and_a_name() {
+        let load = |name: &str| load(&format!("{EXAMPLE}\ndeploy_repository = \"{name}\""));
+        assert_eq!(load("someone/server").unwrap().update.deploy_repository.unwrap(), "someone/server");
+        for wrong in ["", "server", "/server", "someone/", "https://github.com/someone/server"] {
+            assert!(load(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

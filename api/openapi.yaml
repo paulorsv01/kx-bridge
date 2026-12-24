@@ -3,11 +3,11 @@ jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: KX-Bridge API v2
   version: 2.0.0
-  summary: Native API of KX-Bridge for the React UI and the printer-mcp Worker.
+  summary: Native API of KX-Bridge for the React UI and the MCP server.
   description: |
     KX-Bridge controls one Anycubic Kobra X on the local network. This document is the contract of its native API.
 
-    - Clients: the React UI (served by the bridge at `/`) and `printer-mcp`, a Cloudflare Worker that reaches the bridge only through a Workers VPC service binding over a Cloudflare Tunnel.
+    - Clients: the React UI (served by the bridge at `/`) and the MCP server in `mcp/`, a Cloudflare Worker that reaches the bridge only through a Workers VPC service binding over a Cloudflare Tunnel.
     - OrcaSlicer uses the Moonraker surface of the same server. It is not part of this document: see `api/moonraker-compat.md`.
     - Design and its reasons: `docs/design.md`. Printer protocol: `docs/protocol.md`. Job state machine: `docs/jobs.md`. Event log: `api/events.md`.
 
@@ -20,8 +20,8 @@ info:
     name: GPL-3.0-only
     identifier: GPL-3.0-only
 servers:
-  - url: http://home-server:7125
-    description: UI listener on the LAN (Tailscale/LAN). Serves every operation tagged ui.
+  - url: http://kx-bridge.local:7125
+    description: UI listener on the LAN. Serves every operation tagged ui.
   - url: http://localhost:7126
     description: MCP listener, reached only by the Workers VPC service through the tunnel. Serves operations tagged mcp. The port is configurable.
 security:
@@ -1333,7 +1333,7 @@ components:
     InstallMode:
       type: string
       enum: [nix, standalone, dev]
-      description: "nix: the binary is in the Nix store and is updated only by the pipeline of server-config, the repository that deploys it (docs/update.md §3). standalone: a release binary outside Nix (update by hand). dev: a local build (no update check)."
+      description: "nix: the binary is in the Nix store and is updated only through the server's own configuration, which may live in a deployment repository (docs/update.md §3). standalone: a release binary outside Nix (update by hand). dev: a local build (no update check)."
 
     UpdateStatus:
       type: object
@@ -1371,12 +1371,12 @@ components:
             mode:
               type: string
               enum: [pipeline, manual, none]
-              description: "pipeline (install_mode nix): the update lands through a signed server-config commit; the bridge never replaces itself. manual (standalone): download the release asset. none (dev)."
+              description: "pipeline (install_mode nix): the update lands through the server's own configuration; the bridge never replaces itself. manual (standalone): download the release asset. none (dev)."
             instructions: { type: string }
             pipeline_pr_url:
               type: [string, "null"]
               format: uri
-              description: Open server-config bump PR for latest.version, if the release workflow opened one.
+              description: Open pull request for latest.version in the deployment repository. null if there is none or no deployment repository is configured.
 
     Preferences:
       type: object

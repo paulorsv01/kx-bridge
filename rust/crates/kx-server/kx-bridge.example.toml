@@ -37,3 +37,6 @@ presets_dir = "/usr/share/kx-bridge/presets"
 [update]
 # Read-only token for the releases of this repository.
 # github_token_file = "/run/credentials/kx-bridge.service/github-token"
+# Repository with the server's configuration, if releases open a pull request
+# there. The token also needs read access to its pull requests.
+# deploy_repository = "owner/repository"

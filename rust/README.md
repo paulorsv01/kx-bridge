@@ -2,7 +2,7 @@
 
 The Cargo workspace of KX-Bridge: the printer protocol, jobs, slicing and the HTTP server, built into one binary, `kx-bridge`.
 
-The contract is the source of truth: `api/openapi.yaml`, `api/events.md`, `api/schemas/` and `api/moonraker-compat.md` say what the bridge answers. `docs/protocol.md`, `docs/jobs.md` and `docs/update.md` say how it behaves, and `docs/design.md` records the decisions. The tests read the contract from `api/`.
+The contract is the source of truth: `api/openapi.yaml`, `api/events.md`, `api/schemas/` and `api/moonraker-compat.md` say what the bridge answers. `docs/protocol.md`, `docs/jobs.md` and `docs/update.md` say how it behaves, `docs/deploy.md` how to install it, and `docs/design.md` records the decisions. The tests read the contract from `api/`.
 
 ## Toolchain and commands
 

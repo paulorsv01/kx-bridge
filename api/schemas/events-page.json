@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kx-bridge.local/schemas/events-page.json",
   "title": "GET /api/v2/events response",
-  "description": "One page of the event log. Field semantics mirror the SEP-3415 events/poll result so the printer-mcp Worker's check() can return it almost verbatim (cursor, hasMore, truncated, nextPollMs). See api/events.md section 3.",
+  "description": "One page of the event log. Field semantics mirror the SEP-3415 events/poll result so the MCP server's check() can return it almost verbatim (cursor, hasMore, truncated, nextPollMs). See api/events.md section 3.",
   "type": "object",
   "additionalProperties": false,
   "required": ["events", "cursor", "has_more", "truncated", "next_poll_ms"],

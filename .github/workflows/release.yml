@@ -1,6 +1,6 @@
-# A tag vX.Y.Z on main becomes a GitHub release and a pull request that brings
-# it to the home server. The server applies it only after the owner lands that
-# pull request with a signed commit (docs/update.md).
+# A tag vX.Y.Z on main becomes a GitHub release. If the variable
+# DEPLOY_REPOSITORY names the repository with a server's configuration, it also
+# becomes a pull request there that brings the version (docs/update.md).
 name: release
 
 on:
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      # For machines without Nix. The home server builds from source.
+      # For machines without Nix. The flake builds from source.
       - name: Build the archive
         env:
           KX_INSTALL_MODE: standalone
@@ -55,22 +55,23 @@ jobs:
 
   server:
     needs: publish
+    if: vars.DEPLOY_REPOSITORY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # Contents and pull requests, write, on server-config only.
+      # Contents and pull requests, write, on DEPLOY_REPOSITORY only.
       GH_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
     steps:
       - name: Stop without the token
         if: env.GH_TOKEN == ''
-        run: echo "::error::set the secret DEPLOY_TOKEN to open the pull request on server-config" && exit 1
+        run: echo "::error::set the secret DEPLOY_TOKEN to open the pull request on DEPLOY_REPOSITORY" && exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.repository_owner }}/server-config
+          repository: ${{ vars.DEPLOY_REPOSITORY }}
           token: ${{ secrets.DEPLOY_TOKEN }}
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
         with:
-          # Reads this private repository.
+          # Reads this repository, which may be private.
           github_access_token: ${{ github.token }}
       - name: Open the pull request
         run: |

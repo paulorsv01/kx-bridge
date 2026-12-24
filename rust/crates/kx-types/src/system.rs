@@ -23,7 +23,7 @@ pub struct Health {
 string_enum! {
     /// openapi `InstallMode`, fixed at build time (docs/update.md §2).
     pub enum InstallMode {
-        /// Nix store; updated only through the server-config repository
+        /// Nix store; updated only through the server's own configuration
         /// (docs/update.md §3).
         Nix = "nix",
         /// Release binary outside Nix (update by hand).
@@ -128,8 +128,7 @@ pub struct UpdateCheckError {
 string_enum! {
     /// `UpdateStatus.apply.mode`.
     pub enum ApplyMode {
-        /// install_mode nix: lands through a signed commit in the server-config
-        /// repository.
+        /// install_mode nix: lands through the server's own configuration.
         Pipeline = "pipeline",
         /// install_mode standalone: download the release asset.
         Manual = "manual",
@@ -154,7 +153,8 @@ impl From<InstallMode> for ApplyMode {
 pub struct UpdateApply {
     pub mode: ApplyMode,
     pub instructions: String,
-    /// Open server-config bump PR for `latest.version`, if any.
+    /// Open pull request for `latest.version` in the deployment repository, if
+    /// any.
     #[serde(default)]
     pub pipeline_pr_url: Option<String>,
 }

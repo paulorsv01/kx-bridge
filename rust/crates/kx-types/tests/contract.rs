@@ -339,7 +339,7 @@ fn update_status() -> UpdateStatus {
         check_error: None,
         apply: UpdateApply {
             mode: ApplyMode::from(InstallMode::Nix),
-            instructions: "Merge the server-config bump PR with a signed commit.".into(),
+            instructions: "Land the pull request in the deployment repository.".into(),
             pipeline_pr_url: None,
         },
     }
