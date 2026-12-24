@@ -30,7 +30,7 @@
     "@cloudflare/vitest-plugin": "1.10.0",
     "@modelcontextprotocol/client": "2.6.0",
     "typescript": "5.9.3",
-    "vitest": "4.1.5",
+    "vitest": "5.1.2",
     "wrangler": "4.169.0"
   }
 }
