@@ -71,6 +71,7 @@ describe("printing needs the owner", () => {
     const { _meta, structuredContent } = await call("prepare_print", { job_id: JOB });
     expect(_meta!["printer/ticket"]).toBeTruthy();
     expect((structuredContent as { expires_at: number }).expires_at).toBeGreaterThan(Date.now());
+    expect(structuredContent).toMatchObject({ message: expect.stringContaining("nothing happened yet") });
     const token = _meta!["printer/preview"]!.split("/preview/")[1]!;
     expect(await (await previewPicture(token, bridge)).text()).toBe("png");
     expect((await previewPicture(_meta!["printer/ticket"]!, bridge)).status).toBe(404);
@@ -233,6 +234,29 @@ describe("tools", () => {
     for (const { name, annotations } of tools) expect(annotations, name).toMatchObject({ readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean) });
     const { _meta } = tools.find(({ name }) => name === "confirm_action")!;
     expect(_meta).toMatchObject({ ui: { visibility: ["app"] } });
+  });
+
+  it("show the printer on a card, which can be opened without a chat", async () => {
+    const progress = { fraction: 0.417, layer: 96, total_layers: 410, elapsed_s: 1800, remaining_s: 2580 };
+    const { client, call } = await connect({
+      "GET /printer": state({ active_job_id: JOB, progress: progress as never, printer: { ...state().printer, phase: "printing" } }),
+      [`GET /jobs/${JOB}`]: job({ status: "printing" }),
+    });
+    const { text, structuredContent } = await call("get_printer_status");
+    expect(structuredContent).toMatchObject({ phase: "printing", print: { name: "phone-stand", progress_percent: 41, remaining: "43 min", remaining_s: 2580 } });
+    // Some clients give the assistant only one of the two.
+    expect(structuredContent).toMatchObject(JSON.parse(text));
+    const { _meta } = (await client.listTools()).tools.find(({ name }) => name === "get_printer_status")!;
+    expect(_meta!["openai/ui"]).toEqual({ entrypoints: [{ type: "global" }] });
+    const { contents } = await client.readResource({ uri: (_meta!.ui as { resourceUri: string }).resourceUri });
+    expect(contents[0]).toMatchObject({ mimeType: "text/html;profile=mcp-app" });
+  });
+
+  it("have an icon that Claude accepts", async () => {
+    const server = (await connect()).client.getServerVersion()!;
+    expect(server.icons![0]!.src).toMatch(/^data:image\/png;base64,/);
+    // Past about 16,000 characters Claude drops the whole description.
+    expect(JSON.stringify(server).length).toBeLessThan(16_000);
   });
 
   it("say why the printer needs attention", async () => {

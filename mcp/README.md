@@ -12,7 +12,7 @@ The same address serves the bridge's web interface, behind your sign-in: `https:
 
 | Tool | What it does |
 |---|---|
-| `get_printer_status` | Phase, current print with progress and time left, temperatures, speed, fan, light and a `problem` field |
+| `get_printer_status` | Phase, current print with progress and time left, temperatures, speed, fan, light and a `problem` field. It comes with the status card |
 | `get_camera_snapshot` | A current picture from the camera |
 | `list_filaments` | The 4 slots: material, color, profile and how much is left |
 | `list_files`, `list_jobs`, `get_job`, `list_quality_presets` | Stored files, the print history, one job, and the slicing presets |
@@ -23,6 +23,8 @@ The same address serves the bridge's web interface, behind your sign-in: `https:
 | `prepare_cancel` | Asks you to confirm cancelling. Cancels nothing |
 | `pause_print`, `resume_print`, `set_light`, `set_speed` | What they say |
 | `send_to_printer`, `discard_job` | Copies a job to the printer without printing, or drops a job |
+
+In a client that shows cards, such as claude.ai, the **status card** has the camera, the progress, and buttons for the light and to pause or resume. It updates while it is on screen, and only the newest one in a chat does. Claude can also list it on its Artifacts page, to open it without asking.
 
 `confirm_action` also exists, for the confirmation card only. Clients hide it from the assistant.
 
@@ -95,6 +97,7 @@ npm run generate    # src/bridge-api.d.ts, after a change in ../api
 | `src/events.ts` | MCP events |
 | `src/actions.ts` | What needs the owner: printing and cancelling |
 | `src/card.ts`, `src/pages.ts` | The confirmation card, the review page and the upload page. `src/review.ts` is the style the first two share |
+| `src/status.ts` | The status card |
 | `src/web.ts` | The web interface behind the sign-in |
 | `wrangler.jsonc` | The example configuration, which the tests also use. Yours is `wrangler.local.jsonc`, which Git ignores. |
 | `src/seal.ts` | Signed, expiring links and tickets |

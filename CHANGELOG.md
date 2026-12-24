@@ -11,7 +11,7 @@ The bridge is rewritten in Rust, with a new web interface, slicing on the server
 - **A new web interface**, light and dark, for phone, desktop and OrcaSlicer's Device tab. It shows a running print in 3D, in the colors of its filaments, up to the current layer. Every stored model has a picture, also a plain `.stl`, and several files can be deleted at once.
 - **Every print is a job** with its own status and history, including prints started at the printer or in OrcaSlicer.
 - **A print starts only after a person confirms** that the bed is clear and the plate is in place.
-- **An MCP server for assistants**, in `mcp/`: a Cloudflare Worker with the printer's tools, a confirmation card, and the web interface behind your sign-in, for use away from home.
+- **An MCP server for assistants**, in `mcp/`: a Cloudflare Worker with the printer's tools, a confirmation card, a status card with the camera, and the web interface behind your sign-in, for use away from home.
 - **Access tokens.** One for the interface and OrcaSlicer (its API key field), another for MCP, which has its own local port with fewer operations.
 - **Event log** with print changes and printer errors, for MCP events and other clients.
 - **Update check** against this repository's releases. The bridge tells and never replaces itself. A release can open a pull request on the repository with your server's configuration.

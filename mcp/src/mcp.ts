@@ -6,7 +6,9 @@ import { type Action, ACTION_TTL_MS, type Check, CHECKS, duration, perform, type
 import { type Bridge, BridgeError, type Job, type JobCreate, type PrinterState, type Slot, type StoredFile } from "./bridge";
 import { CARD_URI, cardHtml, OLD_CARD_URI, PREVIEW_META_KEY, TICKET_META_KEY } from "./card";
 import { origin } from "./connection";
+import { ICON } from "./icon";
 import { seal, unseal } from "./seal";
+import { STATUS_URI, statusHtml } from "./status";
 
 export const VERSION = "1.0.0";
 
@@ -94,7 +96,7 @@ const confirmation = z.object({ bed_clear: tick(CHECKS.bed_clear), plate_in_plac
 
 export function createServer(bridge: Bridge, events: EventsExtension, era: McpRequestContext["era"]): McpServer {
   const server = new McpServer(
-    { name: "printer", title: "3D printer", version: VERSION, websiteUrl: origin() },
+    { name: "printer", title: "3D printer", version: VERSION, websiteUrl: origin(), icons: [ICON] },
     {
       extensions: [events],
       instructions:
@@ -126,20 +128,23 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
     return active;
   };
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "get_printer_status",
     {
-      title: "Get printer status",
+      title: "Printer status",
       description:
         "What the printer is doing now: phase, the current print with progress, layer and time left, temperatures, speed, fan and light. " +
         "problem is null when all is well; otherwise it says what is wrong.",
       annotations: READ,
+      // The entry point lets the owner open the card without asking in a chat.
+      _meta: { ui: { resourceUri: STATUS_URI }, "openai/ui": { entrypoints: [{ type: "global" }] } },
     },
     guard(async () => {
       const state = await bridge.printer();
       const job = state.active_job_id ? await bridge.job(state.active_job_id) : null;
       const { progress, temperatures } = state;
-      return json({
+      const status = {
         problem: problemOf(state),
         phase: state.printer.phase,
         preparation_step: state.printer.preparation_step,
@@ -152,13 +157,15 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
           total_layers: progress?.total_layers ?? null,
           elapsed: time(progress?.elapsed_s),
           remaining: time(progress?.remaining_s),
+          remaining_s: progress?.remaining_s ?? null,
         },
         nozzle_celsius: temperatures.nozzle,
         bed_celsius: temperatures.bed,
         speed: state.speed_mode.mode,
         fan_percent: state.fan.part_cooling_percent,
         light_on: state.light.on,
-      });
+      };
+      return { ...json(status), structuredContent: { ...status, at: Date.now() } };
     }),
   );
 
@@ -367,13 +374,14 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
       });
     }
     const link = `${origin()}/review/${await seal("review", { action, review }, ACTION_TTL_MS)}`;
+    const message =
+      `${review.title} Waiting for the owner; nothing happened yet. ` +
+      `Only they can confirm${card ? ", on the card or" : ","} at [the review page](${link}), for 15 minutes. ` +
+      `${card ? "Show the link too, in case the card is missing. " : "Show them the link. "}Do not open it yourself.`;
     return {
-      ...text(
-        `${review.title} Waiting for the owner; nothing happened yet. ` +
-          `Only they can confirm${card ? ", on the card or" : ","} at [the review page](${link}), for 15 minutes. ` +
-          `${card ? "Show the link too, in case the card is missing. " : "Show them the link. "}Do not open it yourself.`,
-      ),
-      structuredContent: { ...review, expires_at: Date.now() + ACTION_TTL_MS },
+      ...text(message),
+      // Some clients give the assistant only this, so it has the message too.
+      structuredContent: { ...review, message, expires_at: Date.now() + ACTION_TTL_MS },
       _meta: card
         ? {
             [TICKET_META_KEY]: await seal("card", action, ACTION_TTL_MS),
@@ -458,9 +466,14 @@ export function createServer(bridge: Bridge, events: EventsExtension, era: McpRe
   );
 
   const _meta = { ui: { csp: { resourceDomains: [origin()] }, prefersBorder: false } };
-  for (const [name, uri] of [["Confirmation card", CARD_URI], ["Confirmation card (old address)", OLD_CARD_URI]] as const) {
-    registerAppResource(server, name, uri, { description: "Asks the owner to confirm a print or its cancellation.", _meta }, async () => ({
-      contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: cardHtml(origin()), _meta }],
+  const confirm = "Asks the owner to confirm a print or its cancellation.";
+  for (const [name, uri, description, html] of [
+    ["Confirmation card", CARD_URI, confirm, cardHtml],
+    ["Confirmation card (old address)", OLD_CARD_URI, confirm, cardHtml],
+    ["Status card", STATUS_URI, "The camera, the print and its progress.", statusHtml],
+  ] as const) {
+    registerAppResource(server, name, uri, { description, _meta }, async () => ({
+      contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: html(origin()), _meta }],
     }));
   }
 
