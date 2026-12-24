@@ -18,9 +18,9 @@ use zip::{ZipArchive, ZipWriter};
 
 use crate::presets::{Preset, bed_size};
 
-const PROJECT_SETTINGS: &str = "Metadata/project_settings.config";
-const MODEL_SETTINGS: &str = "Metadata/model_settings.config";
-const ROOT_MODEL: &str = "3D/3dmodel.model";
+pub const PROJECT_SETTINGS: &str = "Metadata/project_settings.config";
+pub const MODEL_SETTINGS: &str = "Metadata/model_settings.config";
+pub const ROOT_MODEL: &str = "3D/3dmodel.model";
 /// OrcaSlicer leaves a fifth of the bed between plates.
 const PLATE_STRIDE: f64 = 1.2;
 /// Plate settings that name another printer's bed or filaments.

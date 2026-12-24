@@ -19,7 +19,7 @@ pub use link::{
     PrinterLink, ProjectReport, Report, RequestId, SentCommand, SlotReport, StorageEntry, TemperatureReport,
     UploadError, UploadRequest,
 };
-pub use slicer::{SliceError, SliceOutput, SliceRequest, Slicer};
+pub use slicer::{SliceError, SliceFilament, SliceOutput, SliceRequest, SliceSource, Slicer};
 
 /// A boxed, `Send` future, so the boundary traits are object safe.
 pub type BoxFuture<'a, T> = futures::future::BoxFuture<'a, T>;

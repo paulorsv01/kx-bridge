@@ -4,7 +4,8 @@ description = "Server-side slicing with the pinned OrcaSlicer CLI and the preset
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The settings catalogue and the purge volumes derive from OrcaSlicer (NOTICE.md).
+license = "GPL-3.0-only AND AGPL-3.0-only"
 publish.workspace = true
 
 [dependencies]

@@ -11,7 +11,7 @@ use kx_fake_printer::{CAMERA_TOKEN, PASSWORD, UPLOAD_TOKEN, USERNAME};
 use pretty_assertions::assert_eq;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use support::{Bench, MCP_TOKEN, UI_TOKEN, confirmation, form, gcode, operations, stl};
+use support::{Bench, MCP_TOKEN, UI_TOKEN, confirmation, form, gcode, operations, stl, wedge};
 use tokio::time::timeout;
 
 /// A path with valid ids that name nothing.
@@ -75,6 +75,7 @@ async fn reads_match_the_contract_and_leak_no_credential() {
         "/api/v2/filament/profiles?material=PLA&source=system",
         "/api/v2/files?kind=gcode&q=CUBE&limit=1",
         "/api/v2/presets",
+        "/api/v2/presets/settings",
         "/api/v2/jobs?state=active&origin=ui",
         "/api/v2/events?start=oldest&type=print.job&type=printer.error&origin=mcp&include_cleared=false",
     ] {
@@ -114,6 +115,42 @@ async fn files_are_uploaded_listed_and_downloaded() {
 
     assert_eq!(bench.ui.send(bench.ui.request(Method::DELETE, &path)).await.status, StatusCode::NO_CONTENT);
     assert_eq!(bench.ui.get(&path).await.status, StatusCode::NOT_FOUND);
+}
+
+/// Catches the web interface losing a plate it laid out, or one that does not
+/// fit in a request.
+#[tokio::test]
+async fn a_plate_laid_out_in_the_browser_is_sliced_and_opens_again() {
+    let bench = Bench::new().await;
+    let model = bench.ui.upload("wedge.stl", wedge()).await["id"].clone();
+    let geometry = bench.ui.get(&format!("/api/v2/files/{}/geometry", model.as_str().unwrap())).await;
+    assert_eq!(
+        (geometry.status, &geometry.headers["content-type"]),
+        (StatusCode::OK, &"application/octet-stream".parse().unwrap())
+    );
+
+    let painted: Vec<_> = (0..200_000).map(|_| json!([0, 1, 1])).collect();
+    let request = json!({
+        "file_id": model,
+        "name": "two wedges",
+        "materials": [{ "paint_index": 0, "material": "PLA" }, { "paint_index": 1, "material": "PLA" }],
+        "process_settings": { "wall_loops": "4" },
+        "scene": { "objects": [
+            { "name": "a", "matrix": [1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 0, 0],
+              "parts": [{ "file_id": model, "painting": { "supports": painted } }] },
+            { "name": "b", "matrix": [1, 0, 0, 0, 1, 0, 0, 0, 1, 20, 0, 0], "paint_index": 1,
+              "parts": [{ "file_id": model }] },
+        ] },
+    });
+    let created = bench.ui.post("/api/v2/jobs", request).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let job = bench.wait_job(&created.body["id"], "ready").await;
+    let again = bench.ui.get(&format!("/api/v2/jobs/{}/request", job["id"].as_str().unwrap())).await;
+    assert_eq!(again.body["process_settings"], json!({ "wall_loops": "4" }));
+    assert_eq!(again.body["scene"]["objects"][1]["matrix"][9], json!(20.0));
+
+    let gcode = format!("/api/v2/files/{}/toolpath", job["slice"]["gcode_file_id"].as_str().unwrap());
+    assert_eq!(bench.ui.get(&gcode).await.status, StatusCode::OK);
 }
 
 #[tokio::test]

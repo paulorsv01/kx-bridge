@@ -2,6 +2,7 @@
 //!
 //! `cargo run -p kx-server --example demo [-- <ui.html>]`
 //!
+//! Slicing answers with a fixed G-code, unless `ORCA_BIN` names a real slicer.
 //! A print advances by itself. The pages at `/demo/...` on the UI listener's
 //! neighbour port script the rest; see the list it prints.
 

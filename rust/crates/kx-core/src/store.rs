@@ -68,6 +68,9 @@ pub struct JobInternal {
     /// The paints the job prints, with materials, for `print/start`.
     #[serde(default)]
     pub paints: Vec<kx_types::Paint>,
+    /// What the job was created from, to change it and slice again.
+    #[serde(default)]
+    pub request: Option<kx_types::JobCreate>,
 }
 
 /// The start baseline (api/events.md §6 rule 1).

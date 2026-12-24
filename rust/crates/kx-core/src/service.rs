@@ -17,9 +17,9 @@ use kx_types::{
     FeedDirection, FieldError, FilamentProfiles, FilamentProfilesQuery, FilamentSlot, FilamentSlots, FileId, FileKind,
     FileMetadata, FilesPage, FilesQuery, Health, HealthStatus, Job, JobCreate, JobError, JobId, JobsPage, JobsQuery,
     LightRequest, LightRequested, Paint, Patch, Preferences, PreferencesPatch, PresetCatalog, PrintRequest,
-    PrinterState, PrinterStorage, PrinterStorageFile, ProblemCode, ProfileImport, ProfileSource, SliceResult,
-    SlotStatus, SlotUpdate, SpeedModeRequest, StoredFile, SystemInfo, SystemPrinter, TemperaturesRequest, Timestamp,
-    UpdateStatus, job_error_code,
+    PrinterState, PrinterStorage, PrinterStorageFile, ProblemCode, ProfileImport, ProfileSource, SettingsCatalog,
+    SliceResult, SlotStatus, SlotUpdate, SpeedModeRequest, StoredFile, SystemInfo, SystemPrinter, TemperaturesRequest,
+    Timestamp, UpdateStatus, job_error_code,
 };
 use tokio::sync::{Semaphore, broadcast, watch};
 use tokio::task::AbortHandle;
@@ -31,11 +31,13 @@ use crate::api::{
 use crate::domain::{AcceptedPrint, Control, Domain, Effect, SliceTask, StartRequest, UploadTask, gcode_id, stem};
 use crate::ports::{
     BoxFuture, CameraUnavailable, Command, CommandOutcome, FeedKind, Inbound, LinkError, PrintSetting, Report,
-    SentCommand, SliceError, SliceRequest, UploadError, UploadRequest,
+    SentCommand, SliceError, SliceRequest, SliceSource, UploadError, UploadRequest,
 };
 use crate::store::{FileRow, Store, StoreResult};
 use crate::update::{Checker, GITHUB_API};
-use crate::{CoreConfig, CoreDeps, StartError, gcode, legacy, material, model, phase, picture, profiles};
+use crate::{
+    CoreConfig, CoreDeps, StartError, gcode, legacy, material, mesh, model, phase, picture, profiles, toolpath,
+};
 
 const TICK: Duration = Duration::from_secs(1);
 /// How long the camera may take to show that the printer sends video.
@@ -466,13 +468,18 @@ impl Core {
         let _turn = self.slicing.acquire().await;
         let work = WorkDir(self.config.data_dir.join("work").join(task.job_id.as_str()));
         std::fs::create_dir_all(&work.0).map_err(|e| failed(job_error_code::SLICER_FAILED, e.to_string()))?;
+        let source = match &task.scene {
+            Some((scene, files)) => SliceSource::Scene {
+                scene: scene.clone(),
+                files: files.iter().map(|f| (f.id.clone(), (self.path_of(f), f.kind))).collect(),
+            },
+            None => SliceSource::File { path: self.path_of(&task.model), kind: task.model.kind, plate: task.plate },
+        };
         let request = SliceRequest {
-            model_path: self.path_of(&task.model),
-            kind: task.model.kind,
-            plate: task.plate,
+            source,
             process_preset: task.process_preset.clone(),
-            filament_presets: vec![task.filament_preset.clone()],
-            filament_colors: vec![task.color],
+            process_settings: task.process_settings.clone(),
+            filaments: task.filaments.clone(),
             work_dir: work.0.clone(),
         };
         let output = self.deps.slicer.slice(request).await.map_err(|error| {
@@ -490,8 +497,8 @@ impl Core {
             return Err(failed(job_error_code::SLICER_FAILED, "the slicer wrote no G-code".to_owned()));
         };
         // Painted parts keep their colours whatever the project says.
-        if metadata.paints.iter().any(|p| p.used && p.paint_index > 0) {
-            let message = "the model changes filaments; slice it in OrcaSlicer and send the G-code";
+        if metadata.paints.iter().any(|p| p.used && p.paint_index as usize >= task.filaments.len()) {
+            let message = "the model has painted colours; open it on the plate and give each one a filament";
             return Err(failed(job_error_code::MODEL_INVALID, message.to_owned()));
         }
         prepared.file.has_thumbnail |= output.preview.is_some();
@@ -501,7 +508,7 @@ impl Core {
             slice_id: format!("slice_{}", ulid::Ulid::generate()),
             gcode_file_id: stored.file.id,
             process_preset: Some(task.process_preset),
-            filament_presets: vec![task.filament_preset],
+            filament_presets: task.filaments.into_iter().map(|f| f.preset).collect(),
             presets_revision: output.presets_revision,
             slicer_version: output.slicer_version,
             estimated_duration_s: metadata.estimated_duration_s,
@@ -1097,8 +1104,44 @@ impl CoreApi for Service {
         }))
     }
 
+    fn file_geometry(&self, file_id: FileId) -> BoxFuture<'_, CoreResult<Bytes>> {
+        Box::pin(async move {
+            let file = self.0.read(|d| d.file(&file_id))?;
+            if !file.kind.is_model() {
+                return Err(problem(ProblemCode::UnsupportedFileType, "only a model has geometry"));
+            }
+            let path = self.0.path_of(&file);
+            blocking(move || {
+                let geometry = mesh::read(&path, file.kind, stem(&file.filename))
+                    .map_err(|why| problem(ProblemCode::UnsupportedFileType, why))?;
+                geometry.encode().map(Bytes::from).map_err(|e| internal("could not encode a model", e))
+            })
+            .await
+        })
+    }
+
+    fn file_toolpath(&self, file_id: FileId) -> BoxFuture<'_, CoreResult<Bytes>> {
+        Box::pin(async move {
+            let file = self.0.read(|d| d.file(&file_id))?;
+            if file.kind.is_model() {
+                return Err(problem(ProblemCode::UnsupportedFileType, "only G-code has a toolpath"));
+            }
+            let path = self.0.path_of(&file);
+            blocking(move || toolpath::encode(&path).map(Bytes::from).map_err(|e| internal("could not read G-code", e)))
+                .await
+        })
+    }
+
     fn presets(&self) -> PresetCatalog {
         self.0.deps.slicer.presets()
+    }
+
+    fn settings(&self) -> Arc<SettingsCatalog> {
+        self.0.deps.slicer.settings()
+    }
+
+    fn job_request(&self, job_id: JobId) -> BoxFuture<'_, CoreResult<JobCreate>> {
+        ready(self.0.read(|d| d.job_request(&job_id)))
     }
 
     fn list_jobs(&self, query: JobsQuery) -> BoxFuture<'_, CoreResult<JobsPage>> {
@@ -1107,12 +1150,13 @@ impl CoreApi for Service {
 
     fn create_job(&self, surface: Surface, request: JobCreate) -> BoxFuture<'_, CoreResult<Job>> {
         let catalog = self.presets();
+        let settings = self.0.deps.slicer.settings();
         let slicer = self.0.deps.slicer.info();
         let created = self.0.with(|domain, now| {
             if domain.file(&request.file_id)?.kind.is_model() && !slicer.available {
                 return Err(problem(ProblemCode::SlicerUnavailable, "OrcaSlicer is not available on the server"));
             }
-            domain.create_job(surface, &request, &catalog, now)
+            domain.create_job(surface, &request, &catalog, &settings, now)
         });
         ready(created.map(|(job, task)| {
             if let Some(task) = task {

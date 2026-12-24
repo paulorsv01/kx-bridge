@@ -21,6 +21,7 @@ mod legacy;
 mod live;
 mod mapping;
 pub mod material;
+pub mod mesh;
 mod model;
 mod phase;
 pub mod picture;
@@ -28,6 +29,7 @@ pub mod ports;
 mod profiles;
 mod service;
 pub mod store;
+mod toolpath;
 mod update;
 
 use std::path::PathBuf;

@@ -527,6 +527,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/files/{file_id}/geometry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The meshes of a model and how the file arranges them.
+         * @description One binary answer, little-endian: a `u32` with the length of a JSON header, the header, padding to a multiple of 4, then the meshes.
+         *
+         *     The header has `meshes` (`vertices`, `triangles` and the names of the `painted` layers), `objects` (as in `SceneObject`, with a mesh number in each part) and `plates` (for each plate, the objects on it and their matrices around its middle).
+         *
+         *     Each mesh follows in order: its vertices (`f32` x 3, mm), its triangles (`u32` x 3) and, for each painted layer, one byte per triangle with the value it mostly has (see `Painting`). The mesh ends with padding to a multiple of 4.
+         */
+        get: operations["getFileGeometry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/files/{file_id}/toolpath": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The moves of a G-code file, for a preview by layer.
+         * @description One binary answer, little-endian: a `u32` with the length of a JSON header, the header, padding to a multiple of 4, then 16 bytes for each move.
+         *
+         *     The header has `features` (the names the slicer gives), `layers` (the height `z` in mm and `start`, the first move of each) and `moves`, how many there are.
+         *
+         *     Each move, in printing order: `x` and `y` where it starts and where it ends (four `u16`, 1/200 mm, from 30 mm below zero), the top of the layer (`u16`, 1/200 mm), the speed (`u16`, mm/min), the width and height of the line (`u8`, 1/100 mm), the feature (`u8`) and the filament (`u8`). Feature 0 is travel.
+         */
+        get: operations["getFileToolpath"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/presets": {
         parameters: {
             query?: never;
@@ -539,6 +587,26 @@ export interface paths {
          * @description The default process preset is "Balanced Fast 0.20 @Kobra X". Presets must use the firmware-verified start G-code (`docs/kobra_x_custom_start_gcode.md`).
          */
         get: operations["listPresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/presets/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every setting a job may change, and its value in each preset.
+         * @description Laid out like OrcaSlicer's own tabs. Settings that could run a program, write a file or replace the G-code of the printer are not in it, and a job that names one is refused.
+         */
+        get: operations["getSettings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -588,6 +656,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/jobs/{job_id}/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the job was created from, to change it and slice again. */
+        get: operations["getJobRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/jobs/{job_id}/preview": {
         parameters: {
             query?: never;
@@ -595,7 +680,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Plate preview PNG of the sliced result. */
+        /**
+         * Plate preview PNG of the sliced result.
+         * @description The part as it stands on the bed, drawn from the G-code in its filament's colour, on a transparent ground. When the file holds no part, the picture its slicer put into the G-code.
+         *
+         *     A drawn picture carries a `kxHt` chunk: a grey PNG of the same size with the height of each pixel, from 0 (no part) and 1 (the bed) to 255 (the top of the part). With it a client can show the part as printed so far.
+         */
         get: operations["getJobPreview"];
         put?: never;
         post?: never;
@@ -1141,7 +1231,7 @@ export interface components {
             }[];
         };
         MaterialRequest: {
-            /** @description Which filament channel this request is for. Omitted means channel 0. In v1 server-side slicing is single-material (docs/rewrite/README.md D4). */
+            /** @description Which filament channel this request is for. Omitted means channel 0. A model takes up to four, numbered from 0 without gaps (docs/rewrite/README.md D4). */
             paint_index?: number;
             /**
              * @description Material family or variant as the user names it (PLA, PLA Matte, PETG).
@@ -1166,7 +1256,124 @@ export interface components {
             plate: number;
             /** @description Required for models. For G-code, defaults to the materials declared in the file. */
             materials?: components["schemas"]["MaterialRequest"][];
+            /** @description Changes to the process preset, for this job only. */
+            process_settings?: components["schemas"]["Settings"];
+            /** @description Changes to the filament preset of each material, in the order of `materials`. */
+            filament_settings?: components["schemas"]["Settings"][];
+            /** @description What stands on the plate. Without it, the file as it comes. */
+            scene?: components["schemas"]["Scene"];
         };
+        /**
+         * @description Slicing settings by OrcaSlicer's names, with the values as OrcaSlicer writes them. `getSettings` lists them.
+         * @example {
+         *       "wall_loops": "4",
+         *       "sparse_infill_density": "25%"
+         *     }
+         */
+        Settings: {
+            [key: string]: string;
+        };
+        SettingsCatalog: {
+            process: components["schemas"]["SettingsPage"][];
+            filament: components["schemas"]["SettingsPage"][];
+            /** @description The values of each preset, by its id. */
+            presets: {
+                process: {
+                    [key: string]: components["schemas"]["Settings"];
+                };
+                filament: {
+                    [key: string]: components["schemas"]["Settings"];
+                };
+            };
+        };
+        SettingsPage: {
+            /** @example Strength */
+            title: string;
+            groups: {
+                /** @example Walls */
+                title: string;
+                settings: components["schemas"]["SettingDefinition"][];
+            }[];
+        };
+        SettingDefinition: {
+            /** @example wall_loops */
+            key: string;
+            /** @example Wall loops */
+            label: string;
+            /** @description The label outside its group. */
+            full_label?: string;
+            /**
+             * @description What a value looks like. toggle: `0` or `1`. percent: `15%`. number_or_percent: `0.42` or `105%`. choice: one of `choices`.
+             * @enum {string}
+             */
+            kind: "toggle" | "integer" | "number" | "percent" | "number_or_percent" | "choice";
+            help: string;
+            /** @example mm/s */
+            unit?: string;
+            min?: number;
+            max?: number;
+            /** @enum {string} */
+            level: "simple" | "advanced" | "expert";
+            choices?: {
+                value: string;
+                label: string;
+            }[];
+            /**
+             * @description An object or a part may have its own value.
+             * @default false
+             */
+            per_object: boolean;
+        };
+        /** @description A plate laid out by hand. Its origin is the middle of the plate, in mm. */
+        Scene: {
+            objects: components["schemas"]["SceneObject"][];
+            /** @description The front left corner of the prime tower, which a plate with several materials gets. */
+            prime_tower?: number[];
+        };
+        SceneObject: {
+            name: string;
+            matrix: components["schemas"]["Matrix"];
+            /**
+             * @description The `paint_index` of its material.
+             * @default 0
+             */
+            paint_index: number;
+            settings?: components["schemas"]["Settings"];
+            parts: components["schemas"]["ScenePart"][];
+        };
+        /** @description One mesh of a stored model. */
+        ScenePart: {
+            name?: string;
+            file_id: string;
+            /**
+             * @description Its position in the geometry of the file.
+             * @default 0
+             */
+            mesh: number;
+            matrix?: components["schemas"]["Matrix"];
+            /**
+             * @description negative_part is carved out of the object. modifier_part changes the settings of what lies inside it.
+             * @default normal_part
+             * @enum {string}
+             */
+            kind: "normal_part" | "negative_part" | "modifier_part" | "support_enforcer" | "support_blocker";
+            /** @description The material of this part. Absent means the object's. */
+            paint_index?: number;
+            settings?: components["schemas"]["Settings"];
+            painting?: components["schemas"]["Painting"];
+        };
+        /** @description A 3MF transform: three rows for the axes and one for the position, in mm. Absent means in place. */
+        Matrix: number[];
+        /** @description Marks on the triangles of the mesh, as runs `[first triangle, how many, value]`. A layer that is absent stays as the file has it. */
+        Painting: {
+            /** @description 1 enforces supports and 2 blocks them. */
+            supports?: components["schemas"]["PaintRuns"];
+            /** @description 1 attracts the seam and 2 keeps it away. */
+            seam?: components["schemas"]["PaintRuns"];
+            /** @description The `paint_index` of a material plus 1. */
+            color?: components["schemas"]["PaintRuns"];
+        };
+        PaintRuns: number[][];
         /** @description The schema is deliberately loose on the confirmation: a missing or false flag is answered with 422 confirmation_required by the handler (printJob rule 1), not with validation_failed. */
         PrintRequest: {
             /** @description Required when job.slice is non-null, and must equal job.slice.slice_id; it proves the confirmation refers to the reviewed result. Must be absent when job.slice is null (G-code and OrcaSlicer jobs). */
@@ -2306,6 +2513,56 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
+    getFileGeometry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Geometry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getFileToolpath: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Moves. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
     listPresets: {
         parameters: {
             query?: never;
@@ -2322,6 +2579,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PresetCatalog"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsCatalog"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -2415,6 +2693,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Job"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    getJobRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The body of the createJob that made it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCreate"];
                 };
             };
             401: components["responses"]["Unauthorized"];

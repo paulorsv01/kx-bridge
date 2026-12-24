@@ -38,6 +38,8 @@ type App = State<AppState>;
 /// OrcaSlicer refuses to upload more than this too.
 pub(crate) const UPLOAD_LIMIT: u64 = 1 << 30;
 const PROFILES_LIMIT: u64 = 32 << 20;
+/// A painted scene names many triangles.
+const JOB_LIMIT: usize = 64 << 20;
 
 /// Operations of both listeners (`x-surface: [ui, mcp]`).
 pub(crate) fn shared(state: &AppState) -> Router<AppState> {
@@ -54,7 +56,8 @@ pub(crate) fn shared(state: &AppState) -> Router<AppState> {
         .route("/api/v2/files", get(list_files).post(upload_file).layer(DefaultBodyLimit::disable()))
         .route("/api/v2/files/{file_id}", get(get_file))
         .route("/api/v2/presets", get(list_presets))
-        .route("/api/v2/jobs", get(list_jobs).post(create_job))
+        .route("/api/v2/presets/settings", get(get_settings))
+        .route("/api/v2/jobs", get(list_jobs).post(create_job).layer(DefaultBodyLimit::max(JOB_LIMIT)))
         .route("/api/v2/jobs/{job_id}", get(get_job))
         .route("/api/v2/jobs/{job_id}/send", post(send_job))
         .route("/api/v2/jobs/{job_id}/print", post(print_job))
@@ -91,6 +94,9 @@ pub(crate) fn ui_only(state: &AppState) -> Router<AppState> {
         .route("/api/v2/filament/profiles", post(import_filament_profiles).layer(DefaultBodyLimit::disable()))
         .route("/api/v2/filament/profiles/{profile_id}", delete(delete_filament_profile))
         .route("/api/v2/files/{file_id}/content", get(download_file))
+        .route("/api/v2/files/{file_id}/geometry", get(get_file_geometry))
+        .route("/api/v2/files/{file_id}/toolpath", get(get_file_toolpath))
+        .route("/api/v2/jobs/{job_id}/request", get(get_job_request))
         .route("/api/v2/files/{file_id}", delete(delete_file));
     let camera = Router::new().route("/api/v2/camera/stream", get(get_camera_stream));
     let stream = Router::new().route("/api/v2/stream", get(sse::stream_updates));
@@ -288,10 +294,21 @@ async fn delete_file(State(app): App, Path1(id): Path1<FileId>) -> Result<Status
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What a file id names never changes.
+const FOREVER: (HeaderName, &str) = (header::CACHE_CONTROL, "private, max-age=31536000, immutable");
+const BINARY: (HeaderName, &str) = (header::CONTENT_TYPE, "application/octet-stream");
+
 async fn get_file_thumbnail(State(app): App, Path1(id): Path1<FileId>) -> Result<impl IntoResponse, ApiError> {
     let png = app.core.file_thumbnail(id).await?;
-    let cached = (header::CACHE_CONTROL, "private, max-age=31536000, immutable");
-    Ok(([(header::CONTENT_TYPE, "image/png"), cached], png))
+    Ok(([(header::CONTENT_TYPE, "image/png"), FOREVER], png))
+}
+
+async fn get_file_geometry(State(app): App, Path1(id): Path1<FileId>) -> Result<impl IntoResponse, ApiError> {
+    Ok(([BINARY, FOREVER], app.core.file_geometry(id).await?))
+}
+
+async fn get_file_toolpath(State(app): App, Path1(id): Path1<FileId>) -> Result<impl IntoResponse, ApiError> {
+    Ok(([BINARY, FOREVER], app.core.file_toolpath(id).await?))
 }
 
 async fn download_file(State(app): App, Path1(id): Path1<FileId>) -> Result<Response, ApiError> {
@@ -321,6 +338,10 @@ async fn list_presets(State(app): App) -> Json<PresetCatalog> {
     Json(app.core.presets())
 }
 
+async fn get_settings(State(app): App) -> Response {
+    Json(&*app.core.settings()).into_response()
+}
+
 // ----- jobs -----------------------------------------------------------------
 
 async fn list_jobs(State(app): App, Query(query): Query<JobsQuery>) -> Reply<JobsPage> {
@@ -337,6 +358,10 @@ async fn get_job(State(app): App, Path1(id): Path1<JobId>) -> Result<Response, A
     let body = serde_json::to_vec(&app.core.get_job(id).await?).expect("a job serializes");
     let etag = format!("\"{}\"", URL_SAFE_NO_PAD.encode(&Sha256::digest(&body)[..12]));
     Ok(([(header::CONTENT_TYPE, "application/json".to_owned()), (header::ETAG, etag)], body).into_response())
+}
+
+async fn get_job_request(State(app): App, Path1(id): Path1<JobId>) -> Reply<JobCreate> {
+    Ok(Json(app.core.job_request(id).await?))
 }
 
 async fn get_job_preview(State(app): App, Path1(id): Path1<JobId>) -> Result<impl IntoResponse, ApiError> {

@@ -2,10 +2,14 @@
 //! OrcaSlicer CLI and the presets under `presets/` (docs/rewrite/jobs.md §5,
 //! scope items 30-32).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-use kx_types::{ColorHex, FileKind, PresetCatalog, SlicerInfo, job_error_code};
+use kx_types::{
+    ColorHex, FileId, FileKind, PresetCatalog, Scene, Settings, SettingsCatalog, SlicerInfo, job_error_code,
+};
 
 use super::BoxFuture;
 
@@ -22,34 +26,54 @@ pub trait Slicer: Send + Sync + 'static {
     /// is `kx_types::DEFAULT_PROCESS_PRESET`.
     fn presets(&self) -> PresetCatalog;
 
+    /// The settings a job may change, for `GET /api/v2/presets/settings`.
+    fn settings(&self) -> Arc<SettingsCatalog>;
+
     /// Slices one plate of a model into G-code under `request.work_dir`.
     ///
     /// Runs as a child process with a 10 min timeout and no network.
     /// Dropping the returned future must kill the child (`kill_on_drop`):
     /// that is how kx-core cancels a slice when a job is discarded.
-    /// Single-material in v1 (decision D4): `filament_presets` has one entry.
     fn slice(&self, request: SliceRequest) -> BoxFuture<'_, Result<SliceOutput, SliceError>>;
 }
 
 /// Input of [`Slicer::slice`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SliceRequest {
-    /// The stored model file.
-    pub model_path: PathBuf,
-    /// `model_3mf` or `model_stl`.
-    pub kind: FileKind,
-    /// 1-based 3MF plate (1 for STL).
-    pub plate: u32,
+    pub source: SliceSource,
     /// A process preset id from [`Slicer::presets`], for example
     /// `Balanced Fast 0.20 @Kobra X`.
     pub process_preset: String,
-    /// One filament preset id per paint (jobs.md §4, "Slicing uses the mapping").
-    pub filament_presets: Vec<String>,
-    /// The colour of each paint, written into the G-code so the printer's
-    /// screen and later slot checks show the real spool.
-    pub filament_colors: Vec<Option<ColorHex>>,
+    /// Changes to it, already checked against [`Slicer::settings`].
+    pub process_settings: Settings,
+    /// By paint index (jobs.md §4, "Slicing uses the mapping").
+    pub filaments: Vec<SliceFilament>,
     /// An empty directory the slicer may write into; kx-core deletes it.
     pub work_dir: PathBuf,
+}
+
+/// What to slice.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SliceSource {
+    /// One plate of a model as it comes, with one filament.
+    File {
+        path: PathBuf,
+        kind: FileKind,
+        /// 1-based 3MF plate (1 for STL).
+        plate: u32,
+    },
+    /// A plate laid out by hand, and the files its parts come from.
+    Scene { scene: Scene, files: HashMap<FileId, (PathBuf, FileKind)> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SliceFilament {
+    /// A filament preset id.
+    pub preset: String,
+    /// Written into the G-code so the printer's screen and later slot checks
+    /// show the real spool.
+    pub color: Option<ColorHex>,
+    pub settings: Settings,
 }
 
 /// Output of [`Slicer::slice`].

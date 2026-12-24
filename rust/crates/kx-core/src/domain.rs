@@ -16,11 +16,14 @@ use kx_types::{
     SliceResult, SlotMappingStatus, SlotResolution, StoredFile, Timestamp, anycubic_help_url, error_detail,
     job_error_code,
 };
+use kx_types::{PartKind, Scene, ScenePart, SettingScope, Settings, SettingsCatalog};
 use serde_json::{Map, Value, json};
 
 use crate::api::{CoreError, CoreResult, Surface};
 use crate::live::{Live, PrintContext, Sighting};
-use crate::ports::{Command, CommandRejection, Inbound, PrintStart, PrintStartedReport, Report, SentCommand};
+use crate::ports::{
+    Command, CommandRejection, Inbound, PrintStart, PrintStartedReport, Report, SentCommand, SliceFilament,
+};
 use crate::profiles::Library;
 use crate::store::{JobInternal, PendingPrint, StartBaseline, Store, StoreError, StoreResult};
 use crate::{mapping, phase};
@@ -35,6 +38,20 @@ const IDLE_GRACE: Duration = Duration::from_secs(30);
 const ENDED_ECHO: Duration = Duration::from_secs(15);
 /// The Kobra X has four slots.
 const SLOTS: u8 = 4;
+/// Far more than fits the plate.
+const MAX_SCENE_OBJECTS: usize = 256;
+/// Process settings that name a filament, counted from 1.
+const FILAMENT_SETTINGS: [&str; 9] = [
+    "support_filament",
+    "support_interface_filament",
+    "outer_wall_filament_id",
+    "inner_wall_filament_id",
+    "sparse_infill_filament_id",
+    "internal_solid_filament_id",
+    "top_surface_filament_id",
+    "bottom_surface_filament_id",
+    "wipe_tower_filament",
+];
 
 const CONNECTION_LOST: &str = "connection_lost";
 const CREDENTIALS_REJECTED: &str = "credentials_rejected";
@@ -76,9 +93,11 @@ pub struct SliceTask {
     pub job_id: JobId,
     pub model: StoredFile,
     pub plate: u32,
+    /// A plate laid out by hand, and the files its parts come from.
+    pub scene: Option<(Scene, Vec<StoredFile>)>,
     pub process_preset: String,
-    pub filament_preset: String,
-    pub color: Option<kx_types::ColorHex>,
+    pub process_settings: Settings,
+    pub filaments: Vec<SliceFilament>,
     pub warnings: Vec<String>,
 }
 
@@ -314,6 +333,7 @@ impl Domain {
         surface: Surface,
         request: &JobCreate,
         catalog: &kx_types::PresetCatalog,
+        settings: &SettingsCatalog,
         now: Timestamp,
     ) -> CoreResult<(Job, Option<SliceTask>)> {
         let file = self.file(&request.file_id)?;
@@ -344,14 +364,6 @@ impl Domain {
                 None
             }
             FileMetadata::Model(metadata) => {
-                let [material] = materials else {
-                    let why = if materials.is_empty() {
-                        "name the material to print with"
-                    } else {
-                        "the server slices one material per job; slice multi-colour models in OrcaSlicer"
-                    };
-                    return Err(invalid("/materials", why));
-                };
                 let plate = request.plate();
                 if plate == 0 || plate > metadata.plates {
                     return Err(invalid("/plate", format!("the model has {} plate(s)", metadata.plates)));
@@ -361,30 +373,66 @@ impl Domain {
                 if !catalog.process.iter().any(|p| p.id == preset) {
                     return Err(invalid("/process_preset", format!("unknown preset {preset:?}")));
                 }
-                let mapping = mapping::resolve(
-                    &[MaterialRequest { paint_index: Some(0), ..material.clone() }],
-                    &self.slots(),
-                    self.live.slots_observed_at,
-                );
-                let slot = mapping.entries[0].slot_index;
-                let slot = self.slots().into_iter().find(|s| Some(s.index) == slot);
-                let family = crate::material::family(&material.material);
-                let profile = slot.as_ref().and_then(|s| s.profile.as_ref()).map(|p| p.name.clone());
-                let filament = catalog
-                    .filament
-                    .iter()
-                    .find(|p| Some(&p.id) == profile.as_ref())
-                    .or_else(|| catalog.filament.iter().find(|p| p.material_family == family))
-                    .ok_or_else(|| {
-                        invalid("/materials/0/material", format!("the server has no slicing preset for {family}"))
-                    })?;
+                let check = |pointer: &str, scope, changes: &Settings| {
+                    settings.check(scope, changes).map_err(|why| invalid(pointer, why))
+                };
+                check("/process_settings", SettingScope::Process, &request.process_settings)?;
+                for (index, changes) in request.filament_settings.iter().enumerate() {
+                    check(&format!("/filament_settings/{index}"), SettingScope::Filament, changes)?;
+                }
+                for key in FILAMENT_SETTINGS {
+                    let number = request.process_settings.get(key).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+                    if number > materials.len() {
+                        return Err(invalid("/process_settings", format!("{key}: there is no filament {number}")));
+                    }
+                }
+                let scene = match &request.scene {
+                    Some(scene) => Some((scene.clone(), self.scene_files(scene, materials.len(), &check)?)),
+                    None => None,
+                };
+                let why = match materials.len() {
+                    0 => Some("name the material to print with"),
+                    1 => None,
+                    _ if scene.is_none() => Some("several materials need a scene that says what prints with each"),
+                    count if count > usize::from(SLOTS) => Some("the printer holds four materials"),
+                    _ => None,
+                };
+                if let Some(why) = why {
+                    return Err(invalid("/materials", why));
+                }
+                let requests: Vec<MaterialRequest> = (0..)
+                    .zip(materials)
+                    .map(|(index, material)| MaterialRequest { paint_index: Some(index), ..material.clone() })
+                    .collect();
+                let mapping = mapping::resolve(&requests, &self.slots(), self.live.slots_observed_at);
                 let mut warnings = Vec::new();
-                if metadata.paints.iter().filter(|p| p.used).count() > 1 {
+                let mut filaments = Vec::new();
+                for (index, (material, entry)) in materials.iter().zip(&mapping.entries).enumerate() {
+                    let slot = self.slots().into_iter().find(|s| Some(s.index) == entry.slot_index);
+                    let family = crate::material::family(&material.material);
+                    let profile = slot.as_ref().and_then(|s| s.profile.as_ref()).map(|p| p.name.clone());
+                    let filament = catalog
+                        .filament
+                        .iter()
+                        .find(|p| Some(&p.id) == profile.as_ref())
+                        .or_else(|| catalog.filament.iter().find(|p| p.material_family == family))
+                        .ok_or_else(|| {
+                            let pointer = format!("/materials/{index}/material");
+                            invalid(&pointer, format!("the server has no slicing preset for {family}"))
+                        })?;
+                    if slot.is_none() {
+                        warnings.push(format!("no slot was chosen yet; sliced with {:?}", filament.id));
+                    }
+                    filaments.push(SliceFilament {
+                        preset: filament.id.clone(),
+                        color: material.color.or_else(|| slot.and_then(|s| s.color)),
+                        settings: request.filament_settings.get(index).cloned().unwrap_or_default(),
+                    });
+                }
+                if scene.is_none() && metadata.paints.iter().filter(|p| p.used).count() > 1 {
                     warnings.push("the model uses several filaments; it was sliced with one".to_owned());
                 }
-                if slot.is_none() {
-                    warnings.push(format!("no slot was chosen yet; sliced with {:?}", filament.id));
-                }
+                internal.request = Some(request.clone());
                 job.status = JobStatus::Slicing;
                 job.process_preset = Some(preset.clone());
                 job.slot_mapping = Some(mapping);
@@ -392,15 +440,69 @@ impl Domain {
                     job_id: job.id.clone(),
                     model: file.clone(),
                     plate,
+                    scene,
                     process_preset: preset,
-                    filament_preset: filament.id.clone(),
-                    color: material.color.or_else(|| slot.and_then(|s| s.color)),
+                    process_settings: request.process_settings.clone(),
+                    filaments,
                     warnings,
                 })
             }
         };
         self.insert(job.clone(), &internal, now)?;
         Ok((job, task))
+    }
+
+    /// Checks a scene and finds the files of its parts.
+    fn scene_files(
+        &self,
+        scene: &Scene,
+        materials: usize,
+        check: &dyn Fn(&str, SettingScope, &Settings) -> CoreResult<()>,
+    ) -> CoreResult<Vec<StoredFile>> {
+        if scene.objects.is_empty() || scene.objects.len() > MAX_SCENE_OBJECTS {
+            return Err(invalid("/scene/objects", format!("a plate holds 1 to {MAX_SCENE_OBJECTS} objects")));
+        }
+        let mut files: Vec<StoredFile> = Vec::new();
+        for (index, object) in scene.objects.iter().enumerate() {
+            let at = format!("/scene/objects/{index}");
+            let is_known = |paint: Option<u32>| paint.is_none_or(|p| (p as usize) < materials);
+            if !is_known(Some(object.paint_index)) || !object.parts.iter().all(|p| is_known(p.paint_index)) {
+                return Err(invalid(&at, "it prints with a material that is not in the list"));
+            }
+            let has_known_paint = |part: &ScenePart| {
+                let Some(painting) = &part.painting else { return true };
+                [(&painting.supports, 2), (&painting.seam, 2), (&painting.color, materials)]
+                    .into_iter()
+                    .all(|(runs, states)| runs.iter().flatten().all(|[_, _, state]| *state as usize <= states))
+            };
+            if !object.parts.iter().all(has_known_paint) {
+                return Err(invalid(&at, "it is painted with something that is not in the list"));
+            }
+            if !object.matrix.is_solid() || !object.parts.iter().all(|p| p.matrix.is_solid()) {
+                return Err(invalid(&at, "its matrix flattens it"));
+            }
+            if !object.parts.iter().any(|p| p.kind == PartKind::Normal) {
+                return Err(invalid(&at, "nothing in it prints"));
+            }
+            check(&at, SettingScope::Object, &object.settings)?;
+            for part in &object.parts {
+                check(&at, SettingScope::Object, &part.settings)?;
+                if !files.iter().any(|f| f.id == part.file_id) {
+                    let file = self.file(&part.file_id)?;
+                    if !file.kind.is_model() {
+                        return Err(invalid(&at, format!("{} is not a model", file.filename)));
+                    }
+                    files.push(file);
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    /// What a job was created from.
+    pub fn job_request(&self, id: &JobId) -> CoreResult<JobCreate> {
+        let (_, internal) = self.job(id)?;
+        internal.request.ok_or_else(|| problem(ProblemCode::NotFound, "the job was not sliced here"))
     }
 
     /// A job for a file OrcaSlicer put on the printer (moonraker-compat §2.5).
@@ -470,8 +572,13 @@ impl Domain {
             Ok((slice, paints)) => {
                 internal.paints = used_paints(&paints);
                 // The spools may have changed while it sliced.
-                let requests: Vec<_> =
-                    job.slot_mapping.iter().flat_map(|m| m.entries.iter().map(|e| e.requested.clone())).collect();
+                let requests: Vec<_> = job
+                    .slot_mapping
+                    .iter()
+                    .flat_map(|m| &m.entries)
+                    .filter(|entry| internal.paints.iter().any(|p| p.paint_index == entry.paint_index))
+                    .map(|entry| entry.requested.clone())
+                    .collect();
                 job.slot_mapping = Some(mapping::resolve(&requests, &self.slots(), self.live.slots_observed_at));
                 job.slice = Some(slice);
                 job.status = JobStatus::Ready;

@@ -18,8 +18,8 @@ use kx_types::{
     CameraStatus, CancelRequest, CommandAccepted, DiscardRequest, EventsPage, EventsQuery, FanRequest, FeedDirection,
     FieldError, FilamentProfiles, FilamentProfilesQuery, FilamentSlot, FilamentSlots, FileId, FilesPage, FilesQuery,
     Health, Job, JobCreate, JobId, JobOrigin, JobsPage, JobsQuery, LightRequest, Preferences, PreferencesPatch,
-    PresetCatalog, PrintRequest, PrinterState, PrinterStorage, Problem, ProblemCode, ProfileImport, SlotUpdate,
-    SpeedModeRequest, StoredFile, SystemInfo, TemperaturesRequest, UpdateStatus,
+    PresetCatalog, PrintRequest, PrinterState, PrinterStorage, Problem, ProblemCode, ProfileImport, SettingsCatalog,
+    SlotUpdate, SpeedModeRequest, StoredFile, SystemInfo, TemperaturesRequest, UpdateStatus,
 };
 use tokio::sync::{broadcast, watch};
 
@@ -248,6 +248,18 @@ pub trait CoreApi: Send + Sync + 'static {
 
     /// `listPresets`.
     fn presets(&self) -> PresetCatalog;
+
+    /// `getSettings`: what a job may change in them.
+    fn settings(&self) -> Arc<SettingsCatalog>;
+
+    /// `getJobRequest`: what a job was created from.
+    fn job_request(&self, job_id: JobId) -> BoxFuture<'_, CoreResult<JobCreate>>;
+
+    /// `getFileGeometry`: the meshes of a model.
+    fn file_geometry(&self, file_id: FileId) -> BoxFuture<'_, CoreResult<Bytes>>;
+
+    /// `getFileToolpath`: the moves of a G-code file.
+    fn file_toolpath(&self, file_id: FileId) -> BoxFuture<'_, CoreResult<Bytes>>;
 
     // ----- jobs -----------------------------------------------------------
 

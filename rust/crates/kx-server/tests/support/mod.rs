@@ -51,7 +51,7 @@ impl Bench {
         timeout(Duration::from_secs(10), status.wait_for(|l| l.status == LinkStatus::Online)).await.unwrap().unwrap();
         let camera = Arc::new(FakeCamera::default());
         let slicer = OrcaSlicer::new(SlicerConfig {
-            binary: fake_orca(dir.path()),
+            binary: std::env::var_os("ORCA_BIN").map_or_else(|| fake_orca(dir.path()), Into::into),
             presets_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"),
             timeout: Duration::from_secs(20),
         });
@@ -159,6 +159,20 @@ pub fn stl() -> Vec<u8> {
     let mut bytes = vec![0; 80];
     bytes.extend(1u32.to_le_bytes());
     bytes.extend([0; 50]);
+    bytes
+}
+
+/// A corner of a cube, 10 mm on each side, binary.
+pub fn wedge() -> Vec<u8> {
+    let corners = [[0.0f32; 3], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]];
+    let facets = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    let mut bytes = vec![0; 80];
+    bytes.extend(4u32.to_le_bytes());
+    for facet in facets {
+        bytes.extend([0; 12]);
+        bytes.extend(facet.iter().flat_map(|corner| corners[*corner]).flat_map(f32::to_le_bytes));
+        bytes.extend([0; 2]);
+    }
     bytes
 }
 

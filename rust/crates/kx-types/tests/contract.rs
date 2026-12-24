@@ -500,6 +500,58 @@ fn serialized_dtos_match_contract_schemas() {
             process_preset: None,
             plate: Some(1),
             materials: Some(vec![material_request()]),
+            process_settings: Settings::from([("wall_loops".into(), "4".into())]),
+            filament_settings: vec![Settings::from([("nozzle_temperature".into(), "215".into())])],
+            scene: Some(Scene {
+                objects: vec![SceneObject {
+                    name: "Razor stand".into(),
+                    matrix: Matrix::default(),
+                    paint_index: 0,
+                    settings: Settings::from([("brim_type".into(), "outer_only".into())]),
+                    parts: vec![ScenePart {
+                        name: Some("Body".into()),
+                        file_id: file_id(),
+                        mesh: 0,
+                        matrix: Matrix::default(),
+                        kind: PartKind::Modifier,
+                        paint_index: Some(1),
+                        settings: Settings::from([("sparse_infill_density".into(), "40%".into())]),
+                        painting: Some(Painting {
+                            supports: Some(vec![[0, 12, 1]]),
+                            seam: Some(vec![]),
+                            color: Some(vec![[3, 1, 2]]),
+                        }),
+                    }],
+                }],
+                prime_tower: Some([65.0, 55.0]),
+            }),
+        },
+    );
+    let setting = SettingDefinition {
+        key: "sparse_infill_pattern".into(),
+        label: "Pattern".into(),
+        full_label: Some("Sparse infill pattern".into()),
+        kind: SettingKind::Choice,
+        help: "Line pattern for the infill.".into(),
+        unit: Some("mm".into()),
+        min: Some(0.0),
+        max: Some(100.0),
+        level: SettingLevel::Simple,
+        choices: vec![SettingChoice { value: "gyroid".into(), label: "Gyroid".into() }],
+        per_object: true,
+    };
+    let page = |setting| SettingsPage {
+        title: "Strength".into(),
+        groups: vec![SettingsGroup { title: "Infill".into(), settings: vec![setting] }],
+    };
+    let values = std::collections::BTreeMap::from([("Balanced".into(), Settings::new())]);
+    check_openapi(
+        "/components/schemas/SettingsCatalog",
+        "SettingsCatalog",
+        &SettingsCatalog {
+            process: vec![page(setting.clone())],
+            filament: vec![page(setting)],
+            presets: PresetValues { process: values.clone(), filament: values },
         },
     );
     let mut problem = Problem::new(ProblemCode::CameraUnavailable, "no frame within 5 s");

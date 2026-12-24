@@ -217,7 +217,8 @@ From mapping to `print/start`: `ams_box_mapping` is built positionally from the 
   These are the lines a test slice by the OrcaSlicer CLI writes (spike output, not in the repo).
 - **Preview:** the plate thumbnail from the G-code thumbnail block, else from the 3MF.
 - Multi-plate 3MF: one job slices one plate (`plate`, default 1).
-- **v1 limit (README D4):** server-side slicing is single-material. The CLI refuses `--load-filament-ids` with 3MF input, so a 3MF that assigns objects to other filaments must first be normalised to filament 1. Multi-material prints are supported from G-code sliced on the desktop.
+- **Scene (README D4):** a job with `scene` slices the plate laid out in the web interface, with up to four materials. The bridge writes an OrcaSlicer project with the meshes, places, paint and settings, because the CLI refuses `--load-filament-ids` with 3MF input.
+- **Settings:** `process_settings`, `filament_settings` and the settings of an object or part change the preset for this job. Only the keys and limits of `getSettings` pass.
 
 Slicing failure → `slice_failed` with `error.code`:
 - `slicer_failed`, with the last 2 KB of slicer stderr in the job log, not in the event;

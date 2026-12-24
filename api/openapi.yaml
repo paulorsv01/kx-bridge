@@ -745,6 +745,54 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/Problem" }
 
+  /api/v2/files/{file_id}/geometry:
+    get:
+      tags: [files]
+      operationId: getFileGeometry
+      summary: The meshes of a model and how the file arranges them.
+      description: |
+        One binary answer, little-endian: a `u32` with the length of a JSON header, the header, padding to a multiple of 4, then the meshes.
+
+        The header has `meshes` (`vertices`, `triangles` and the names of the `painted` layers), `objects` (as in `SceneObject`, with a mesh number in each part) and `plates` (for each plate, the objects on it and their matrices around its middle).
+
+        Each mesh follows in order: its vertices (`f32` x 3, mm), its triangles (`u32` x 3) and, for each painted layer, one byte per triangle with the value it mostly has (see `Painting`). The mesh ends with padding to a multiple of 4.
+      x-surface: [ui]
+      parameters:
+        - { $ref: "#/components/parameters/FileId" }
+      responses:
+        "200":
+          description: Geometry.
+          content:
+            application/octet-stream:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v2/files/{file_id}/toolpath:
+    get:
+      tags: [files]
+      operationId: getFileToolpath
+      summary: The moves of a G-code file, for a preview by layer.
+      description: |
+        One binary answer, little-endian: a `u32` with the length of a JSON header, the header, padding to a multiple of 4, then 16 bytes for each move.
+
+        The header has `features` (the names the slicer gives), `layers` (the height `z` in mm and `start`, the first move of each) and `moves`, how many there are.
+
+        Each move, in printing order: `x` and `y` where it starts and where it ends (four `u16`, 1/200 mm, from 30 mm below zero), the top of the layer (`u16`, 1/200 mm), the speed (`u16`, mm/min), the width and height of the line (`u8`, 1/100 mm), the feature (`u8`) and the filament (`u8`). Feature 0 is travel.
+      x-surface: [ui]
+      parameters:
+        - { $ref: "#/components/parameters/FileId" }
+      responses:
+        "200":
+          description: Moves.
+          content:
+            application/octet-stream:
+              schema: { type: string, contentEncoding: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
   /api/v2/presets:
     get:
       tags: [presets]
@@ -758,6 +806,21 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PresetCatalog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v2/presets/settings:
+    get:
+      tags: [presets]
+      operationId: getSettings
+      summary: Every setting a job may change, and its value in each preset.
+      description: Laid out like OrcaSlicer's own tabs. Settings that could run a program, write a file or replace the G-code of the printer are not in it, and a job that names one is refused.
+      x-surface: [ui, mcp]
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettingsCatalog" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/v2/jobs:
@@ -841,6 +904,23 @@ paths:
               schema: { $ref: "#/components/schemas/Job" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/Problem" }
+  /api/v2/jobs/{job_id}/request:
+    get:
+      tags: [jobs]
+      operationId: getJobRequest
+      summary: What the job was created from, to change it and slice again.
+      x-surface: [ui]
+      parameters:
+        - { $ref: "#/components/parameters/JobId" }
+      responses:
+        "200":
+          description: The body of the createJob that made it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobCreate" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+
   /api/v2/jobs/{job_id}/preview:
     get:
       tags: [jobs]
@@ -1619,7 +1699,7 @@ components:
         paint_index:
           type: integer
           minimum: 0
-          description: Which filament channel this request is for. Omitted means channel 0. In v1 server-side slicing is single-material (docs/rewrite/README.md D4).
+          description: Which filament channel this request is for. Omitted means channel 0. A model takes up to four, numbered from 0 without gaps (docs/rewrite/README.md D4).
         material: { type: string, examples: ["PLA"], description: "Material family or variant as the user names it (PLA, PLA Matte, PETG)." }
         color:
           oneOf: [{ $ref: "./schemas/common.json#/$defs/ColorHex" }, { type: "null" }]
@@ -1644,6 +1724,151 @@ components:
           minItems: 1
           items: { $ref: "#/components/schemas/MaterialRequest" }
           description: Required for models. For G-code, defaults to the materials declared in the file.
+        process_settings:
+          allOf: [{ $ref: "#/components/schemas/Settings" }]
+          description: Changes to the process preset, for this job only.
+        filament_settings:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Settings" }
+          description: Changes to the filament preset of each material, in the order of `materials`.
+        scene:
+          allOf: [{ $ref: "#/components/schemas/Scene" }]
+          description: What stands on the plate. Without it, the file as it comes.
+
+    Settings:
+      type: object
+      additionalProperties: { type: string }
+      description: "Slicing settings by OrcaSlicer's names, with the values as OrcaSlicer writes them. `getSettings` lists them."
+      examples: [{ wall_loops: "4", sparse_infill_density: "25%" }]
+
+    SettingsCatalog:
+      type: object
+      additionalProperties: false
+      required: [process, filament, presets]
+      properties:
+        process: { type: array, items: { $ref: "#/components/schemas/SettingsPage" } }
+        filament: { type: array, items: { $ref: "#/components/schemas/SettingsPage" } }
+        presets:
+          type: object
+          additionalProperties: false
+          required: [process, filament]
+          description: The values of each preset, by its id.
+          properties:
+            process: { type: object, additionalProperties: { $ref: "#/components/schemas/Settings" } }
+            filament: { type: object, additionalProperties: { $ref: "#/components/schemas/Settings" } }
+
+    SettingsPage:
+      type: object
+      additionalProperties: false
+      required: [title, groups]
+      properties:
+        title: { type: string, examples: ["Strength"] }
+        groups:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, settings]
+            properties:
+              title: { type: string, examples: ["Walls"] }
+              settings: { type: array, items: { $ref: "#/components/schemas/SettingDefinition" } }
+
+    SettingDefinition:
+      type: object
+      additionalProperties: false
+      required: [key, label, kind, help, level]
+      properties:
+        key: { type: string, examples: ["wall_loops"] }
+        label: { type: string, examples: ["Wall loops"] }
+        full_label: { type: string, description: The label outside its group. }
+        kind:
+          type: string
+          enum: [toggle, integer, number, percent, number_or_percent, choice]
+          description: "What a value looks like. toggle: `0` or `1`. percent: `15%`. number_or_percent: `0.42` or `105%`. choice: one of `choices`."
+        help: { type: string }
+        unit: { type: string, examples: ["mm/s"] }
+        min: { type: number }
+        max: { type: number }
+        level: { type: string, enum: [simple, advanced, expert] }
+        choices:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [value, label]
+            properties:
+              value: { type: string }
+              label: { type: string }
+        per_object: { type: boolean, default: false, description: An object or a part may have its own value. }
+
+    Scene:
+      type: object
+      additionalProperties: false
+      required: [objects]
+      description: A plate laid out by hand. Its origin is the middle of the plate, in mm.
+      properties:
+        objects: { type: array, minItems: 1, items: { $ref: "#/components/schemas/SceneObject" } }
+        prime_tower:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: { type: number }
+          description: The front left corner of the prime tower, which a plate with several materials gets.
+
+    SceneObject:
+      type: object
+      additionalProperties: false
+      required: [name, matrix, parts]
+      properties:
+        name: { type: string }
+        matrix: { $ref: "#/components/schemas/Matrix" }
+        paint_index: { type: integer, minimum: 0, default: 0, description: The `paint_index` of its material. }
+        settings: { $ref: "#/components/schemas/Settings" }
+        parts: { type: array, minItems: 1, items: { $ref: "#/components/schemas/ScenePart" } }
+
+    ScenePart:
+      type: object
+      additionalProperties: false
+      required: [file_id]
+      description: One mesh of a stored model.
+      properties:
+        name: { type: string }
+        file_id: { type: string, pattern: "^[0-9a-f]{64}$" }
+        mesh: { type: integer, minimum: 0, default: 0, description: Its position in the geometry of the file. }
+        matrix: { $ref: "#/components/schemas/Matrix" }
+        kind:
+          type: string
+          enum: [normal_part, negative_part, modifier_part, support_enforcer, support_blocker]
+          default: normal_part
+          description: "negative_part is carved out of the object. modifier_part changes the settings of what lies inside it."
+        paint_index: { type: integer, minimum: 0, description: "The material of this part. Absent means the object's." }
+        settings: { $ref: "#/components/schemas/Settings" }
+        painting: { $ref: "#/components/schemas/Painting" }
+
+    Matrix:
+      type: array
+      minItems: 12
+      maxItems: 12
+      items: { type: number }
+      description: "A 3MF transform: three rows for the axes and one for the position, in mm. Absent means in place."
+
+    Painting:
+      type: object
+      additionalProperties: false
+      description: "Marks on the triangles of the mesh, as runs `[first triangle, how many, value]`. A layer that is absent stays as the file has it."
+      properties:
+        supports: { allOf: [{ $ref: "#/components/schemas/PaintRuns" }], description: 1 enforces supports and 2 blocks them. }
+        seam: { allOf: [{ $ref: "#/components/schemas/PaintRuns" }], description: 1 attracts the seam and 2 keeps it away. }
+        color: { allOf: [{ $ref: "#/components/schemas/PaintRuns" }], description: The `paint_index` of a material plus 1. }
+
+    PaintRuns:
+      type: array
+      items:
+        type: array
+        minItems: 3
+        maxItems: 3
+        items: { type: integer, minimum: 0 }
 
     PrintRequest:
       type: object

@@ -4,9 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kx_core::ports::{SliceError, SliceOutput, SliceRequest, Slicer};
+use kx_core::ports::{SliceError, SliceFilament, SliceOutput, SliceRequest, SliceSource, Slicer};
 use kx_slicer::{OrcaSlicer, SlicerConfig};
-use kx_types::{ColorHex, DEFAULT_PROCESS_PRESET, FileKind};
+use kx_types::{ColorHex, DEFAULT_PROCESS_PRESET, FileKind, Settings};
 use pretty_assertions::assert_eq;
 
 struct Bench {
@@ -34,12 +34,14 @@ impl Bench {
 
     fn request(&self) -> SliceRequest {
         SliceRequest {
-            model_path: self.dir.path().join("cube.stl"),
-            kind: FileKind::ModelStl,
-            plate: 1,
+            source: SliceSource::File { path: self.dir.path().join("cube.stl"), kind: FileKind::ModelStl, plate: 1 },
             process_preset: DEFAULT_PROCESS_PRESET.into(),
-            filament_presets: vec!["Anycubic PLA KX".into()],
-            filament_colors: vec![ColorHex::parse("#212721").ok()],
+            process_settings: Settings::from([("wall_loops".into(), "7".into())]),
+            filaments: vec![SliceFilament {
+                preset: "Anycubic PLA KX".into(),
+                color: ColorHex::parse("#212721").ok(),
+                settings: Settings::from([("nozzle_temperature".into(), "231".into())]),
+            }],
             work_dir: self.work(),
         }
     }
@@ -71,6 +73,10 @@ async fn an_stl_is_oriented_and_sliced_with_the_flat_presets() {
     }
     let machine = std::fs::read_to_string(bench.work().join("machine.json")).unwrap();
     assert!(machine.contains("G9111"));
+    let process = std::fs::read_to_string(bench.work().join("process.json")).unwrap();
+    assert!(process.contains(r#""wall_loops":"7""#), "the job's change");
+    let filament = std::fs::read_to_string(bench.work().join("filament.json")).unwrap();
+    assert!(filament.contains(r#""nozzle_temperature":["231"]"#));
 }
 
 #[tokio::test]

@@ -21,6 +21,20 @@ You are free to use, modify and redistribute this code under the terms of
 GPLv3 — including for commercial purposes — provided downstream forks remain
 under GPLv3 and source is made available to recipients.
 
+## What comes from OrcaSlicer (AGPLv3)
+
+[OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) is licensed under the
+**GNU Affero General Public License v3.0**. In `rust/crates/kx-slicer/`, these
+derive from its source and stay under that license:
+
+- `data/settings.json` — names, descriptions, limits and layout of the slicing
+  settings, extracted by `data/extract-settings.py`
+- `src/purge.rs` — the formula for how much filament to purge between two
+  colors
+
+Section 13 of both licenses allows combining them. Whoever offers the combined
+program over a network must offer its source to those who use it.
+
 ## What is **not** GPLv3-licensed
 
 The following items are **third-party material**, included here only for

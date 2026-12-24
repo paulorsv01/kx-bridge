@@ -10,9 +10,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kx_core::ports::{SliceError, SliceOutput, SliceRequest, Slicer};
+use kx_core::ports::{SliceError, SliceFilament, SliceOutput, SliceRequest, SliceSource, Slicer};
 use kx_slicer::{OrcaSlicer, SlicerConfig};
-use kx_types::{ColorHex, DEFAULT_PROCESS_PRESET, FileKind};
+use kx_types::{
+    ColorHex, DEFAULT_PROCESS_PRESET, FileId, FileKind, Matrix, Painting, PartKind, Scene, SceneObject, ScenePart,
+    Settings,
+};
 use zip::write::SimpleFileOptions;
 
 struct Sliced {
@@ -21,7 +24,20 @@ struct Sliced {
     _work: tempfile::TempDir,
 }
 
+fn filament(color: &str) -> SliceFilament {
+    SliceFilament { preset: "Anycubic PLA KX".into(), color: ColorHex::parse(color).ok(), settings: Settings::new() }
+}
+
 async fn slice(model: &Path, kind: FileKind, plate: u32) -> Result<Sliced, SliceError> {
+    let source = SliceSource::File { path: model.to_owned(), kind, plate };
+    slice_with(source, vec![filament("#75787B")], Settings::new()).await
+}
+
+async fn slice_with(
+    source: SliceSource,
+    filaments: Vec<SliceFilament>,
+    process_settings: Settings,
+) -> Result<Sliced, SliceError> {
     let slicer = OrcaSlicer::new(SlicerConfig {
         binary: std::env::var_os("ORCA_BIN").expect("ORCA_BIN names the slicer").into(),
         presets_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"),
@@ -30,12 +46,10 @@ async fn slice(model: &Path, kind: FileKind, plate: u32) -> Result<Sliced, Slice
     .unwrap();
     let work = tempfile::tempdir().unwrap();
     let request = SliceRequest {
-        model_path: model.to_owned(),
-        kind,
-        plate,
+        source,
         process_preset: DEFAULT_PROCESS_PRESET.into(),
-        filament_presets: vec!["Anycubic PLA KX".into()],
-        filament_colors: vec![ColorHex::parse("#75787B").ok()],
+        process_settings,
+        filaments,
         work_dir: work.path().to_owned(),
     };
     let output = slicer.slice(request).await?;
@@ -99,6 +113,99 @@ async fn the_reference_model_matches_the_desktop_slicer() {
     assert!(sliced.gcode.contains("; total layer number: 880"));
     assert!(sliced.gcode.contains("; thumbnail begin 230x110"));
     assert!(sliced.output.preview.is_some());
+}
+
+/// The extents of what each tool prints as part, by the feature comments.
+fn extents(gcode: &str) -> [Option<[f64; 6]>; 4] {
+    let mut found = [None; 4];
+    let (mut tool, mut z, mut at, mut is_part) = (0, 0.0, [0.0; 2], false);
+    for line in gcode.lines() {
+        if let Some(height) = line.strip_prefix(";Z:") {
+            z = height.parse().unwrap();
+        } else if let Some(feature) = line.strip_prefix(";TYPE:") {
+            is_part = !["Custom", "Skirt", "Brim", "Prime tower"].contains(&feature);
+        } else if let Some(number) = line.strip_prefix('T').and_then(|t| t.parse().ok()) {
+            tool = number;
+        } else if line.starts_with("G1 X") {
+            for word in line.split_whitespace() {
+                let value = word[1..].parse().unwrap_or(0.0);
+                match &word[..1] {
+                    "X" => at[0] = value,
+                    "Y" => at[1] = value,
+                    "E" if value > 0.0 && is_part => {
+                        let b: &mut [f64; 6] =
+                            found[tool].get_or_insert([f64::MAX, f64::MIN, f64::MAX, f64::MIN, f64::MAX, f64::MIN]);
+                        for (axis, value) in [at[0], at[1], z].into_iter().enumerate() {
+                            b[axis * 2] = b[axis * 2].min(value);
+                            b[axis * 2 + 1] = b[axis * 2 + 1].max(value);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Two filaments, a painted face, a mirrored and turned object with a part of
+/// its own, a hole and a setting of its own.
+#[tokio::test]
+#[ignore = "needs the real slicer"]
+async fn a_scene_prints_where_and_with_what_it_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let file: FileId = "0".repeat(64).parse().unwrap();
+    let files = [(file.clone(), (stl(dir.path()), FileKind::ModelStl))].into();
+    let part = |matrix: [f64; 12]| ScenePart {
+        name: None,
+        file_id: file.clone(),
+        mesh: 0,
+        matrix: Matrix(matrix),
+        kind: PartKind::Normal,
+        paint_index: None,
+        settings: Settings::new(),
+        painting: None,
+    };
+    let still = Matrix::default().0;
+    let object = |x: f64, parts| SceneObject {
+        name: "cube".into(),
+        matrix: Matrix([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 0.0]),
+        paint_index: 0,
+        settings: Settings::new(),
+        parts,
+    };
+    // The top of the first cube is the second filament's.
+    let mut painted = part(still);
+    painted.painting = Some(Painting { color: Some(vec![[2, 2, 2]]), ..Painting::default() });
+    let mut hole = part([0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, -1.0]);
+    hole.kind = PartKind::Negative;
+    // 10 mm further out on X, which the mirror turns to the left; twice as deep.
+    let mut arm = part([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 0.0]);
+    arm.paint_index = Some(1);
+    // A peg on top of the last cube, the second filament's too.
+    let mut peg = part([0.2, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.2, 8.0, 8.0, 20.0]);
+    peg.paint_index = Some(1);
+    let mut mirrored = object(-60.0, vec![arm]);
+    mirrored.matrix = Matrix([-1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.5, -60.0, 0.0, 0.0]);
+    let scene = Scene {
+        objects: vec![object(0.0, vec![painted]), object(40.0, vec![part(still), hole, peg]), mirrored],
+        prime_tower: Some([60.0, 60.0]),
+    };
+    let settings = Settings::from([("wall_loops".into(), "5".into()), ("sparse_infill_density".into(), "30%".into())]);
+    let source = SliceSource::Scene { scene, files };
+    let sliced = slice_with(source, vec![filament("#FFFFFF"), filament("#000000")], settings).await.unwrap();
+    assert_eq!((sliced.header("wall_loops"), sliced.header("sparse_infill_density")), ("5", "30%"));
+    assert_eq!(sliced.header("filament_colour"), "#FFFFFF;#000000");
+    assert!(sliced.output.preview.is_some());
+    assert!(sliced.gcode.contains(";TYPE:Prime tower"));
+    let [white, black, ..] = extents(&sliced.gcode);
+    let is_near = |found: Option<[f64; 6]>, expected: [f64; 6]| {
+        let found = found.unwrap();
+        assert!(found.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1.0), "{found:?} is not {expected:?}");
+    };
+    is_near(white, [120.0, 180.0, 120.0, 140.0, 0.2, 20.0]);
+    // From the mirrored arm, over the painted top, to the peg.
+    is_near(black, [50.0, 180.0, 110.0, 150.0, 0.2, 24.0]);
 }
 
 const FACES: [[usize; 3]; 12] = [

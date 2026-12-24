@@ -2,13 +2,14 @@
 //! its filament. The PNG also says how high each pixel is, so that a client
 //! can show the part as printed so far.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Cursor};
+use std::io::{self, Cursor};
 use std::path::Path;
 
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
 use kx_types::ColorHex;
+
+use crate::toolpath::{self, Move};
 
 const SIZE: u32 = 768;
 /// Drawn larger and scaled down, for smooth edges.
@@ -75,50 +76,17 @@ struct Bead {
     tool: usize,
 }
 
-/// Calls `draw` with each extrusion of the part. The presets use relative
-/// extrusion and no arcs.
+/// Calls `draw` with each extrusion of the part.
 fn walk(gcode: &Path, mut draw: impl FnMut(&Bead)) -> io::Result<()> {
-    let mut reader = BufReader::with_capacity(1 << 20, File::open(gcode)?);
-    let mut line = Vec::new();
-    let (mut at, mut z, mut height, mut width) = ([0.0f32; 2], 0.0, 0.2, 0.45);
-    let (mut part, mut outer, mut tool) = (false, false, 0);
-    while reader.read_until(b'\n', &mut line)? > 0 {
-        let text = std::str::from_utf8(&line).unwrap_or_default().trim_end();
-        if let Some(comment) = text.strip_prefix(';') {
-            let (key, value) = comment.split_once(':').unwrap_or_default();
-            let number = |old: f32| value.parse().unwrap_or(old);
-            match key {
-                "Z" => z = number(z),
-                "HEIGHT" => height = number(height),
-                "WIDTH" => width = number(width),
-                "TYPE" => {
-                    part =
-                        !["Custom", "Skirt", "Brim", "Prime tower"].contains(&value) && !value.starts_with("Support");
-                    outer = ["Outer wall", "Overhang wall"].contains(&value);
-                }
-                _ => {}
-            }
-        } else if text.starts_with("G1 ") || text.starts_with("G0 ") {
-            let (mut to, mut extrudes) = (at, false);
-            for word in text.split(';').next().unwrap_or_default().split_ascii_whitespace().skip(1) {
-                let Some(value) = word.get(1..).and_then(|v| v.parse::<f32>().ok()) else { continue };
-                match word.as_bytes()[0] {
-                    b'X' => to[0] = value,
-                    b'Y' => to[1] = value,
-                    b'E' => extrudes = value > 0.0,
-                    _ => {}
-                }
-            }
-            if part && extrudes && to != at {
-                draw(&Bead { from: at, to, z, height, width, outer, tool });
-            }
-            at = to;
-        } else if let Some(number) = text.strip_prefix('T').and_then(|t| t.parse().ok()) {
-            tool = number;
+    toolpath::walk(gcode, |step, feature| {
+        let is_part =
+            !["", "Custom", "Skirt", "Brim", "Prime tower"].contains(&feature) && !feature.starts_with("Support");
+        if step.extrudes && is_part {
+            let Move { from, to, z, height, width, tool, .. } = *step;
+            let outer = ["Outer wall", "Overhang wall"].contains(&feature);
+            draw(&Bead { from, to, z, height, width, outer, tool: tool.into() });
         }
-        line.clear();
-    }
-    Ok(())
+    })
 }
 
 /// A point as the camera sees it: right, up and away, in millimetres.

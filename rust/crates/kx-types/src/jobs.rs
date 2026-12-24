@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ColorHex, FileId, JobError, JobId, JobOrigin, JobStatus, Paint, Timestamp};
+use crate::{ColorHex, FileId, JobError, JobId, JobOrigin, JobStatus, Paint, Settings, Timestamp};
 
 /// openapi `Job`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,7 +182,7 @@ pub struct SliceResult {
 }
 
 /// openapi `JobCreate`: body of `POST /api/v2/jobs`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobCreate {
     pub file_id: FileId,
@@ -199,9 +199,154 @@ pub struct JobCreate {
     /// materials declared in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub materials: Option<Vec<MaterialRequest>>,
+    /// Changes to the process preset, for this job only.
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    pub process_settings: Settings,
+    /// Changes to the filament preset of each material, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filament_settings: Vec<Settings>,
+    /// What stands on the plate. Without it, the file as it comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<Scene>,
 }
 
+/// openapi `Scene`: a plate laid out by hand. Its origin is the middle of the
+/// plate, in mm.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scene {
+    pub objects: Vec<SceneObject>,
+    /// The front left corner of the prime tower.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prime_tower: Option<[f64; 2]>,
+}
+
+/// `Scene.objects[]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneObject {
+    pub name: String,
+    pub matrix: Matrix,
+    /// The `paint_index` of its material.
+    #[serde(default)]
+    pub paint_index: u32,
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    pub settings: Settings,
+    pub parts: Vec<ScenePart>,
+}
+
+/// `Scene.objects[].parts[]`: one mesh of a stored model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenePart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub file_id: FileId,
+    /// Its position in the file's geometry.
+    #[serde(default)]
+    pub mesh: u32,
+    /// Its place inside the object.
+    #[serde(default)]
+    pub matrix: Matrix,
+    #[serde(default)]
+    pub kind: PartKind,
+    /// Absent means the object's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub painting: Option<Painting>,
+}
+
+/// A 3MF transform: three rows for the axes and one for the position, in mm.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Matrix(pub [f64; 12]);
+
+impl Default for Matrix {
+    fn default() -> Self {
+        Self([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+    }
+}
+
+impl Matrix {
+    pub fn apply(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        let m = &self.0;
+        std::array::from_fn(|i| x * m[i] + y * m[3 + i] + z * m[6 + i] + m[9 + i])
+    }
+
+    /// First `self`, then `outer`.
+    pub fn then(&self, outer: &Self) -> Self {
+        let mut result = [0.0; 12];
+        for row in 0..4 {
+            for column in 0..3 {
+                let own = &self.0[row * 3..row * 3 + 3];
+                result[row * 3 + column] = (0..3).map(|k| own[k] * outer.0[k * 3 + column]).sum::<f64>()
+                    + if row == 3 { outer.0[9 + column] } else { 0.0 };
+            }
+        }
+        Self(result)
+    }
+
+    /// Finite and not flat, so the model keeps a volume.
+    pub fn is_solid(&self) -> bool {
+        let m = &self.0;
+        let determinant = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+            + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        m.iter().all(|n| n.is_finite() && n.abs() < 1e5) && determinant.abs() > 1e-9
+    }
+}
+
+string_enum! {
+    /// `ScenePart.kind`, by OrcaSlicer's names.
+    #[derive(Default)]
+    pub enum PartKind {
+        #[default]
+        Normal = "normal_part",
+        /// Carved out of the object.
+        Negative = "negative_part",
+        /// Changes the settings of what lies inside it.
+        Modifier = "modifier_part",
+        SupportEnforcer = "support_enforcer",
+        SupportBlocker = "support_blocker",
+    }
+}
+
+/// `ScenePart.painting`: marks on the mesh's triangles. A layer that is absent
+/// stays as the file has it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Painting {
+    /// 1 enforces supports, 2 blocks them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports: Option<Vec<PaintRun>>,
+    /// 1 attracts the seam, 2 keeps it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam: Option<Vec<PaintRun>>,
+    /// The material's `paint_index` plus 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Vec<PaintRun>>,
+}
+
+/// `[first triangle, how many, value]`.
+pub type PaintRun = [u32; 3];
+
 impl JobCreate {
+    /// Everything but the file at its default.
+    pub fn new(file_id: FileId) -> Self {
+        Self {
+            file_id,
+            name: None,
+            process_preset: None,
+            plate: None,
+            materials: None,
+            process_settings: Settings::new(),
+            filament_settings: Vec::new(),
+            scene: None,
+        }
+    }
+
     /// The plate, with the contract default 1.
     pub fn plate(&self) -> u32 {
         self.plate.unwrap_or(1)

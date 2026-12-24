@@ -126,9 +126,8 @@ impl Bench {
 
     fn create(&mut self, surface: Surface, file: &StoredFile) -> Job {
         self.add_file(file);
-        let request =
-            JobCreate { file_id: file.id.clone(), name: None, process_preset: None, plate: None, materials: None };
-        self.domain.create_job(surface, &request, &catalog(), self.now).unwrap().0
+        let request = JobCreate::new(file.id.clone());
+        self.domain.create_job(surface, &request, &catalog(), &settings(), self.now).unwrap().0
     }
 
     fn accept(&mut self, surface: Surface, id: &JobId, body: &PrintRequest) -> CoreResult<AcceptedPrint> {
@@ -198,6 +197,10 @@ impl Bench {
             })
             .collect()
     }
+}
+
+fn settings() -> kx_types::SettingsCatalog {
+    kx_types::SettingsCatalog { process: Vec::new(), filament: Vec::new(), presets: kx_types::PresetValues::default() }
 }
 
 fn catalog() -> PresetCatalog {
@@ -289,16 +292,15 @@ fn the_slice_the_user_reviewed_must_be_the_current_one() {
         color: kx_types::ColorHex::parse("#808080").ok(),
         slot_index: None,
     };
-    let mut request =
-        JobCreate { file_id: model.id.clone(), name: None, process_preset: None, plate: None, materials: None };
-    let refused = bench.domain.create_job(Surface::Mcp, &request, &catalog(), bench.now).unwrap_err();
+    let mut request = JobCreate::new(model.id.clone());
+    let refused = bench.domain.create_job(Surface::Mcp, &request, &catalog(), &settings(), bench.now).unwrap_err();
     assert_eq!(refused.field_errors[0].pointer, "/materials");
     request.materials = Some(vec![grey]);
-    let (job, task) = bench.domain.create_job(Surface::Mcp, &request, &catalog(), bench.now).unwrap();
+    let (job, task) = bench.domain.create_job(Surface::Mcp, &request, &catalog(), &settings(), bench.now).unwrap();
     let task = task.unwrap();
     // Scope item 31: the default preset; and the filament the mapping chose.
     assert_eq!(task.process_preset, "Balanced Fast 0.20 @Kobra X");
-    assert_eq!((task.filament_preset.as_str(), task.warnings.len()), ("Anycubic PLA KX", 0));
+    assert_eq!((task.filaments[0].preset.as_str(), task.warnings.len()), ("Anycubic PLA KX", 0));
     assert_eq!((job.status, job.name.as_str()), (JobStatus::Slicing, "cube"));
 
     let slice = SliceResult {

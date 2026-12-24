@@ -10,15 +10,15 @@ use kx_core::ports::Clock as _;
 use kx_core::ports::{
     BoxFuture, BoxReport, Camera, CameraUnavailable, Command, CommandOutcome, CommandRejection, FeedKind, Inbound,
     InfoReport, LinkError, MultiColorBoxReport, PrintReport, PrintSetting, PrinterLink, ProjectReport, Report,
-    RequestId, SentCommand, SliceError, SliceOutput, SliceRequest, Slicer, SlotReport, Snapshot, StorageEntry,
-    SystemClock, UploadError, UploadRequest,
+    RequestId, SentCommand, SliceError, SliceOutput, SliceRequest, SliceSource, Slicer, SlotReport, Snapshot,
+    StorageEntry, SystemClock, UploadError, UploadRequest,
 };
 use kx_core::{CoreConfig, CoreDeps, CoreHandle, Surface};
 use kx_types::{
     CameraStatus, CaptureState, ColorHex, DiscardRequest, EventsQuery, EventsStart, FeedDirection, FilamentPreset,
     FileKind, InstallMode, Job, JobCreate, JobStatus, LightRequest, Link, LinkStatus, MaterialRequest, Patch,
-    PipelineState, PreferencesPatch, PresetCatalog, PrintConfirmation, PrintRequest, ProblemCode, ProcessPreset,
-    SettingsSource, SlicerInfo, SlotUpdate, TemperaturesRequest, Timestamp,
+    PipelineState, PreferencesPatch, PresetCatalog, PresetValues, PrintConfirmation, PrintRequest, ProblemCode,
+    ProcessPreset, SettingsCatalog, SettingsSource, SlicerInfo, SlotUpdate, TemperaturesRequest, Timestamp,
 };
 use pretty_assertions::assert_eq;
 use tokio::sync::{broadcast, watch};
@@ -187,6 +187,10 @@ impl Slicer for FakeSlicer {
         }
     }
 
+    fn settings(&self) -> Arc<SettingsCatalog> {
+        Arc::new(SettingsCatalog { process: Vec::new(), filament: Vec::new(), presets: PresetValues::default() })
+    }
+
     fn slice(&self, request: SliceRequest) -> BoxFuture<'_, Result<SliceOutput, SliceError>> {
         self.requests.lock().unwrap().push(request.clone());
         Box::pin(async move {
@@ -330,7 +334,7 @@ impl Bench {
 }
 
 fn job_for(file: &kx_types::StoredFile) -> JobCreate {
-    JobCreate { file_id: file.id.clone(), name: None, process_preset: None, plate: None, materials: None }
+    JobCreate::new(file.id.clone())
 }
 
 fn confirmed(slice_id: Option<String>) -> PrintRequest {
@@ -423,7 +427,7 @@ async fn a_model_is_sliced_uploaded_and_printed() {
     let slice = job.slice.clone().unwrap();
     assert_eq!((slice.estimated_duration_s, slice.total_grams), (Some(3723), Some(9.5)));
     let request = bench.slicer.requests.lock().unwrap()[0].clone();
-    assert_eq!((request.kind, request.plate), (FileKind::ModelStl, 1));
+    assert!(matches!(request.source, SliceSource::File { kind: FileKind::ModelStl, plate: 1, .. }));
     assert_eq!(request.process_preset, "Balanced Fast 0.20 @Kobra X");
     assert!(!request.work_dir.exists(), "the work directory is gone");
 
