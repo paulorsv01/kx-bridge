@@ -8,20 +8,21 @@ import { colorName } from "../src/actions";
 import { Bridge } from "../src/bridge";
 import { createEvents } from "../src/events";
 import { createServer } from "../src/mcp";
-import { previewPicture, reviewPage, uploadPage } from "../src/pages";
+import { partMoves, previewPicture, reviewPage, uploadPage } from "../src/pages";
 import { startSession } from "../src/signin";
 import { fakeProvider } from "./fake-provider";
 import { seal, unseal } from "../src/seal";
+import type { Job, PrinterState } from "../src/bridge";
 import { FILE, fakeBridge, file, JOB, job, refusal, state } from "./fake-bridge";
 
 type Result = { content: { type: string; text?: string }[]; isError?: boolean; structuredContent?: unknown; _meta?: Record<string, string> };
 
 /** A client talking HTTP to the real handler, with a simulated bridge behind it. */
-async function connect(answers: Record<string, unknown> = {}, options: ClientOptions = {}, prepare?: (client: Client) => void, name = "test") {
+async function connect(answers: Record<string, unknown> = {}, options: ClientOptions = {}) {
   const fake = fakeBridge(answers);
   const bridge = new Bridge(fake.fetcher, env.BRIDGE_TOKEN);
   const events = createEvents(() => bridge);
-  const handler = createMcpHandler(({ era }) => createServer(bridge, events, era));
+  const handler = createMcpHandler(() => createServer(bridge, events));
   const url = new URL(env.MCP_RESOURCE);
   const transport = new StreamableHTTPClientTransport(url, {
     fetch: (input, init) => {
@@ -30,8 +31,7 @@ async function connect(answers: Record<string, unknown> = {}, options: ClientOpt
       return handler(request, env, createExecutionContext());
     },
   });
-  const client = new Client({ name, version: "1.0.0" }, options);
-  prepare?.(client);
+  const client = new Client({ name: "test", version: "1.0.0" }, options);
   await client.connect(transport);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = (await client.callTool({ name, arguments: args })) as Result;
@@ -49,7 +49,7 @@ describe("printing needs the owner", () => {
   it("prepares without touching the printer, and prints when the card confirms", async () => {
     const { call, changes } = await connect();
     const prepared = await call("prepare_print", { job_id: JOB });
-    expect(prepared.structuredContent).toMatchObject({ title: "Print phone-stand?", facts: expect.arrayContaining([["Time", "3 h 44 min"], ["Using", "Gray PLA, slot 1", "#757575"]]) });
+    expect(prepared.structuredContent).toMatchObject({ kind: "print", job_id: JOB, name: "phone-stand", facts: expect.arrayContaining([["Time", "3 h 44 min"], ["Using", "Gray PLA, slot 1", "#757575"]]) });
     expect(changes()).toEqual([]);
     const ticket = prepared._meta!["printer/ticket"]!;
     // What the model can read must not be enough to confirm.
@@ -64,36 +64,22 @@ describe("printing needs the owner", () => {
     ]);
   });
 
-  const withForms = { ...modern, capabilities: { elicitation: { form: {} } } };
-
-  it("shows the card in claude.ai, which announces forms only", async () => {
-    const { call, bridge } = await connect({ [`GET /jobs/${JOB}/preview`]: () => new Response("png") }, withForms);
-    const { _meta, structuredContent } = await call("prepare_print", { job_id: JOB });
+  it.each([
+    ["a client that announces nothing", {}],
+    ["claude.ai, which announces only its forms", { ...modern, capabilities: { elicitation: { form: {} } } }],
+  ])("asks on the card and the review page in %s", async (_, options) => {
+    const { call } = await connect({}, options);
+    const { _meta, structuredContent, text } = await call("prepare_print", { job_id: JOB });
     expect(_meta!["printer/ticket"]).toBeTruthy();
+    expect(text).toMatch(/review page/);
     expect((structuredContent as { expires_at: number }).expires_at).toBeGreaterThan(Date.now());
     expect(structuredContent).toMatchObject({ message: expect.stringContaining("nothing happened yet") });
-    const token = _meta!["printer/preview"]!.split("/preview/")[1]!;
-    expect(await (await previewPicture(token, bridge)).text()).toBe("png");
-    expect((await previewPicture(_meta!["printer/ticket"]!, bridge)).status).toBe(404);
   });
 
-  it("asks in a form in a terminal, which has no cards", async () => {
-    let answer: Record<string, boolean> = { bed_clear: true, plate_in_place: false };
-    const { call, changes } = await connect({}, withForms, (client) =>
-      client.setRequestHandler("elicitation/create", async ({ params }) => {
-        expect(params).toMatchObject({
-          message: "Print phone-stand?\n3 h 44 min, 73.3 g, Balanced Fast 0.20.\nWith gray PLA from slot 1.",
-          requestedSchema: { properties: { bed_clear: { title: "The bed is clear" }, plate_in_place: { title: "The plate is in place" } } },
-        });
-        return { action: "accept", content: answer };
-      }),
-      "claude-code",
-    );
-    expect((await call("prepare_print", { job_id: JOB })).text).toMatch(/did not confirm/);
-    expect(changes()).toEqual([]);
-    answer = { bed_clear: true, plate_in_place: true };
-    expect((await call("prepare_print", { job_id: JOB })).text).toMatch(/Sending phone-stand/);
-    expect(changes()).toMatchObject([{ ...print, body: { confirmation: { confirmed_via: "mcp_elicitation" } } }]);
+  // Catches a question that closes the card of the running print, and that the bridge would refuse anyway.
+  it("asks for no print while another one runs", async () => {
+    const { call } = await connect({ "GET /printer": state({ active_job_id: "job_01JFZ8Q4M2X7T4" }) });
+    expect(await call("prepare_print", { job_id: JOB })).toMatchObject({ isError: true, text: expect.stringContaining("job_01JFZ8Q4M2X7T4 is printing") });
   });
 
   it.each([
@@ -107,19 +93,13 @@ describe("printing needs the owner", () => {
     ["#2850E0", "blue"],
   ])("calls %s %s", (hex, name) => expect(colorName(hex)).toBe(name));
 
-  it("gives no card ticket to a client that has neither", async () => {
-    const { call } = await connect({}, modern);
-    const prepared = await call("prepare_print", { job_id: JOB });
-    expect(prepared._meta?.["printer/ticket"]).toBeUndefined();
-    expect(prepared.text).toMatch(/review page/);
-  });
-
   it("wants a choice when no slot fits, and prints from the chosen one", async () => {
     const entry = { ...job().slot_mapping!.entries[0]!, slot_index: null, candidates: [0, 1] };
     const { call, changes } = await connect({ [`GET /jobs/${JOB}`]: job({ slot_mapping: { ...job().slot_mapping!, status: "ambiguous", entries: [entry] } }) });
     const refused = await call("prepare_print", { job_id: JOB });
     expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("PLA #FF7F32, slot 2") });
     const prepared = await call("prepare_print", { job_id: JOB, slots: [{ filament: 1, slot: 2 }] });
+    expect(prepared.structuredContent).toMatchObject({ colors: ["#FF7F32"] });
     await call("confirm_action", { ticket: prepared._meta!["printer/ticket"], checked: 2 });
     expect(changes()).toMatchObject([{ body: { slot_mapping: [{ paint_index: 0, slot_index: 1 }] } }]);
   });
@@ -232,24 +212,97 @@ describe("tools", () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     for (const { name, annotations } of tools) expect(annotations, name).toMatchObject({ readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean) });
-    const { _meta } = tools.find(({ name }) => name === "confirm_action")!;
-    expect(_meta).toMatchObject({ ui: { visibility: ["app"] } });
+    for (const app of ["confirm_action", "follow_print"]) expect(tools.find(({ name }) => name === app)!._meta).toMatchObject({ ui: { visibility: ["app"] } });
   });
 
-  it("show the printer on a card, which can be opened without a chat", async () => {
-    const progress = { fraction: 0.417, layer: 96, total_layers: 410, elapsed_s: 1800, remaining_s: 2580 };
-    const { client, call } = await connect({
-      "GET /printer": state({ active_job_id: JOB, progress: progress as never, printer: { ...state().printer, phase: "printing" } }),
-      [`GET /jobs/${JOB}`]: job({ status: "printing" }),
+  const active = (status: Job["status"], phase: PrinterState["printer"]["phase"], changes: Partial<Job> = {}) => ({
+    "GET /printer": state({ active_job_id: JOB, printer: { ...state().printer, phase } }),
+    [`GET /jobs/${JOB}`]: job({ status, ...changes }),
+  });
+
+  // Catches a card for each look the assistant takes by itself.
+  it("open a card only to decide or to show the printer, and always the same one", async () => {
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const cards = tools.flatMap(({ name, _meta }) => {
+      const uri = (_meta?.ui as { resourceUri?: string } | undefined)?.resourceUri;
+      return uri ? [[name, uri]] : [];
     });
+    expect(cards.map(([name]) => name).sort()).toEqual(["prepare_cancel", "prepare_print", "show_printer"]);
+    expect(new Set(cards.map(([, uri]) => uri)).size).toBe(1);
+    expect(tools.find(({ name }) => name === "show_printer")!._meta!["openai/ui"]).toEqual({ entrypoints: [{ type: "global" }] });
+    const page = async (uri: string) => (await client.readResource({ uri })).contents[0] as { mimeType: string; text: string };
+    const current = await page(cards[0]![1]!);
+    expect(current).toMatchObject({ mimeType: "text/html;profile=mcp-app", _meta: { ui: { csp: { connectDomains: [new URL(env.MCP_RESOURCE).origin] } } } });
+    // Older conversations still ask for these.
+    for (const name of ["confirm", "confirm-v2", "status"]) expect((await page(`ui://printer/${name}.html`)).text).toBe(current.text);
+  });
+
+  it("give the assistant the printer's status in text and in data", async () => {
+    const progress = { fraction: 0.417, layer: 96, total_layers: 410, elapsed_s: 1800, remaining_s: 2580 };
+    const { call } = await connect({ ...active("printing", "printing"), "GET /printer": state({ active_job_id: JOB, progress: progress as never, printer: { ...state().printer, phase: "printing" } }) });
     const { text, structuredContent } = await call("get_printer_status");
     expect(structuredContent).toMatchObject({ phase: "printing", print: { name: "phone-stand", progress_percent: 41, remaining: "43 min", remaining_s: 2580 } });
     // Some clients give the assistant only one of the two.
     expect(structuredContent).toMatchObject(JSON.parse(text));
-    const { _meta } = (await client.listTools()).tools.find(({ name }) => name === "get_printer_status")!;
-    expect(_meta!["openai/ui"]).toEqual({ entrypoints: [{ type: "global" }] });
-    const { contents } = await client.readResource({ uri: (_meta!.ui as { resourceUri: string }).resourceUri });
-    expect(contents[0]).toMatchObject({ mimeType: "text/html;profile=mcp-app" });
+  });
+
+  type Part = { built: number | null; colors: string[]; moves: string; picture: string };
+  const follow = async (answers: Record<string, unknown>) =>
+    (await (await connect(answers)).call("follow_print", { job_id: JOB })).structuredContent as { job: Record<string, unknown>; part: Part | null };
+  const followed = async (answers: Record<string, unknown>) => (await follow(answers)).job;
+  const confirmation = { bed_clear: true, plate_in_place: true, confirmed_via: "mcp_review", confirmed_at: "2026-12-23T18:00:00.000Z" } as const;
+
+  // Catches a card that takes the end of the print before for the end of its own.
+  it.each<[string, Job["status"], PrinterState["printer"]["phase"], Partial<Job>, string]>([
+    ["sent to print while the printer shows the last print", "sending", "finished", { confirmation }, "sending"],
+    ["started, not yet reported", "starting", "cancelled", { confirmation }, "sending"],
+    ["only copied to the printer", "sending", "finished", {}, "ready"],
+    ["stored on the printer", "sent", "finished", {}, "ready"],
+    ["stopping", "printing", "stopping", { confirmation }, "cancelling"],
+  ])("follow a job by its own state: %s", async (_, status, phase, changes, expected) => {
+    expect((await followed(active(status, phase, changes))).state).toBe(expected);
+  });
+
+  it("follow a job to its end, whatever prints now", async () => {
+    const ended = { status: "completed", started_at: "2026-12-23T18:00:00.000Z", ended_at: "2026-12-23T21:09:10.000Z" } as const;
+    const answers = { "GET /printer": state({ active_job_id: "job_01JFZ8Q4M2X7T4", printer: { ...state().printer, phase: "stopping" } }), [`GET /jobs/${JOB}`]: job(ended) };
+    expect(await followed(answers)).toMatchObject({ state: "completed", took: "3 h 9 min" });
+  });
+
+  // Catches "0 min left" on a print that just began.
+  it.each<[Job["status"], number | null]>([["preparing", 7200], ["printing", 0], ["printing", null]])("say no time left when %s with %s s", async (status, remaining_s) => {
+    const progress = { fraction: 0, layer: null, total_layers: null, remaining_s };
+    expect(await followed(active(status, status as "printing", { progress }))).toMatchObject({ remaining: null, remaining_s: null });
+  });
+
+  // Catches a part drawn as finished before it is, or not growing with its layers.
+  it.each<[Job["status"], Job["progress"], number | null]>([
+    ["ready", null, null],
+    ["preparing", { fraction: 0.02, layer: 1, total_layers: 160, remaining_s: null }, 0],
+    ["printing", { fraction: 0.5, layer: 40, total_layers: 160, remaining_s: null }, 0.25],
+    ["printing", { fraction: 0.5, layer: null, total_layers: null, remaining_s: null }, 0.5],
+  ])("say how much of the part stands when %s with %o", async (status, progress, built) => {
+    expect((await follow(active(status, "printing", { progress }))).part).toMatchObject({ built, colors: ["#757575"] });
+  });
+
+  // Catches a card without its part, and links that open more than they are for.
+  it("link the part's moves and picture for the card alone", async () => {
+    const answers = { ...active("printing", "printing"), [`GET /jobs/${JOB}/preview`]: () => new Response("png"), [`GET /files/${"b".repeat(64)}/toolpath`]: () => new Response("moves") };
+    const { call, bridge } = await connect(answers);
+    const { moves, picture } = (await follow(answers)).part!;
+    const [toolpath, preview] = [moves.split("/toolpath/")[1]!, picture.split("/preview/")[1]!];
+    const answer = await partMoves(toolpath, bridge);
+    expect(await answer.text()).toBe("moves");
+    expect(answer.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(await (await previewPicture(preview, bridge)).text()).toBe("png");
+    expect((await partMoves(preview, bridge)).status).toBe(404);
+    expect((await previewPicture(toolpath, bridge)).status).toBe(404);
+    expect(JSON.stringify(await call("show_printer"))).not.toMatch(/toolpath|preview/);
+  });
+
+  it("show no part of a print whose file is only on the printer", async () => {
+    expect((await follow(active("printing", "printing", { file_id: null, slice: null }))).part).toBeNull();
   });
 
   it("have an icon that Claude accepts", async () => {

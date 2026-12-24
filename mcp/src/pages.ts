@@ -1,14 +1,24 @@
 // Pages for the owner's browser: the review page, for clients that show no
 // card, and the upload page.
-import { type Action, perform, type Review } from "./actions";
+import { type Action, perform, QUESTION, type Review } from "./actions";
 import { type Bridge, BridgeError } from "./bridge";
-import { defaultBridge } from "./connection";
+import { LOOK, REVIEW_STYLE } from "./card";
+import { defaultBridge, webBridge } from "./connection";
+import { frameStyle } from "./frame";
 import { escape, page } from "./page";
-import { BRAND, REVIEW_STYLE } from "./review";
 import { unseal } from "./seal";
 import { askToSignIn, signedIn } from "./signin";
 
 const swatch = (color?: string) => (color ? `<span class="swatch" style="background:${escape(color)}"></span>` : "");
+
+/** A page in the clothes of the card. */
+const cardPage = (status: number, name: string, detail: string, body: string) =>
+  page(
+    status,
+    `<title>${escape(name)}</title><style>${frameStyle(LOOK)}${REVIEW_STYLE}
+.card form { gap:16px; justify-items:stretch } .card .actions { margin:0 }</style>
+<main class="card"><header><span class="icon">${LOOK.icon}</span><div class="names"><h1>${escape(name)}</h1><p>${escape(detail)}</p></div></header>${body}</main>`,
+  );
 
 const problem = (error: unknown) => {
   if (error instanceof BridgeError) return page(502, `<title>Not done</title><h1>Not done</h1><p>${escape(error.message)}</p>`);
@@ -21,18 +31,17 @@ export async function reviewPage(request: Request, env: Env, token: string, brid
   const { action, review } = sealed;
   if (!(await signedIn(request, env))) return askToSignIn(request, env);
   const form = (status: number, notice = "") =>
-    page(
+    cardPage(
       status,
-      `<title>${escape(review.title)}</title><style>${REVIEW_STYLE}</style>
-<main class="review"><header>${BRAND}</header>
-<div class="part"><div><h1>${escape(review.title)}</h1>
-<dl>${review.facts.map(([label, value, color]) => `<dt>${escape(label)}</dt><dd>${swatch(color)}${escape(value)}</dd>`).join("")}</dl></div></div>
+      review.name,
+      QUESTION[review.kind],
+      `<dl>${review.facts.map(([label, value, color]) => `<dt>${escape(label)}</dt><dd>${swatch(color)}${escape(value)}</dd>`).join("")}</dl>
 ${review.warnings.map((warning) => `<p class="notice" data-tone="warning">${escape(warning)}</p>`).join("")}
 <form method="post">
 <ul>${review.checks.map(({ label, hint }, i) => `<li><label><input type="checkbox" name="check${i}" required><b>${escape(label)}</b><small>${escape(hint)}</small></label></li>`).join("")}</ul>
 ${notice && `<p class="notice" data-tone="danger" role="alert">${escape(notice)}</p>`}
-<div class="actions"><button class="primary${review.kind === "cancel" ? " danger" : ""}">${escape(review.button)}</button></div>
-</form></main>`,
+<div class="actions"><button class="button ${review.kind === "cancel" ? "danger" : "primary"}">${escape(review.button)}</button></div>
+</form>`,
     );
   if (request.method === "GET") return form(200);
   if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -41,10 +50,10 @@ ${notice && `<p class="notice" data-tone="danger" role="alert">${escape(notice)}
   const fields = await request.formData();
   if (!review.checks.every((_, i) => fields.has(`check${i}`))) return form(422, "Tick every box first.");
   try {
-    const done = await perform(bridge, action, "mcp_review");
-    return page(200, `<title>Done</title><h1>${escape(done)}</h1><p>You can close this page.</p>`);
+    return cardPage(200, review.name, await perform(bridge, action), "<p>You can close this page.</p>");
   } catch (error) {
-    return problem(error);
+    if (error instanceof BridgeError) return cardPage(502, review.name, "Not done", `<p class="notice" data-tone="danger">${escape(error.message)}</p>`);
+    throw error;
   }
 }
 
@@ -56,6 +65,15 @@ export async function previewPicture(token: string, bridge: Bridge = defaultBrid
   return new Response(picture, {
     headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=900", "Cross-Origin-Resource-Policy": "cross-origin", "X-Content-Type-Options": "nosniff" },
   });
+}
+
+/** The moves of the part, which the card draws. A few MB, so they stream through. */
+export async function partMoves(token: string, bridge: Bridge = webBridge()): Promise<Response> {
+  const file = await unseal<string>("toolpath", token);
+  const answer = file && (await bridge.toolpath(file).catch(() => undefined));
+  const headers = { "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" };
+  if (!answer) return new Response(null, { status: 404, headers });
+  return new Response(answer.body, { headers: { ...headers, "Content-Type": "application/octet-stream", "Cache-Control": "private, max-age=900" } });
 }
 
 /** The link itself is the permission. It can only store a file on the bridge, and only for a while. */

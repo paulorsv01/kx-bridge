@@ -1,5 +1,5 @@
 // What only a person may decide: starting a print and cancelling one. The
-// assistant can prepare either. It runs from a card, a form or the review page.
+// assistant can prepare either. It runs from the card or the review page.
 import type { Bridge, Job, PrinterState, PrintRequest, StoredFile } from "./bridge";
 import { BridgeError } from "./bridge";
 
@@ -13,28 +13,38 @@ export type Check = { label: string; hint: string };
 
 export type Review = {
   kind: Action["kind"];
-  title: string;
+  job_id: string;
+  name: string;
   /** The color is a hex code, for a swatch. */
   facts: [label: string, value: string, color?: string][];
   warnings: string[];
+  /** Of each filament to print with, by its number in the G-code. */
+  colors?: string[];
   /** What the owner must tick, all of them. */
   checks: Check[];
   button: string;
 };
 
-/** A review, and the same in a few sentences for a form, which shows plain text and may join its lines. */
-export type Prepared = { action: Action; review: Review; summary: string };
+/** What the owner is asked, next to the job's name. */
+export const QUESTION = { print: "Print it?", cancel: "Cancel it?" } satisfies Record<Action["kind"], string>;
 
-/** By the name the bridge gives to each confirmation. */
-export const CHECKS = {
-  bed_clear: { label: "The bed is clear", hint: "Empty and clean, with nothing left from the last print." },
-  plate_in_place: { label: "The plate is in place", hint: "Seated flat on the bed." },
-} satisfies Record<string, Check>;
+export type Prepared = { action: Action; review: Review };
+
+const CHECKS: Check[] = [
+  { label: "The bed is clear", hint: "Empty and clean, with nothing left from the last print." },
+  { label: "The plate is in place", hint: "Seated flat on the bed." },
+];
 
 export function duration(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
+
+/** Null under a minute, because the printer says 0 until it knows. */
+export const wholeMinutes = (seconds: number | null | undefined) => (seconds && seconds >= 60 ? duration(seconds) : null);
+
+/** Whole percent, rounded down. The inner rounding is for fractions such as 0.29, which times 100 is just under 29. */
+export const percent = (progress: { fraction: number } | null) => progress && Math.floor(Math.round(progress.fraction * 1000) / 10);
 
 /** The word a person would use for a color such as #FF7F32. */
 export function colorName(hex: string): string {
@@ -63,6 +73,15 @@ const loaded = (state: PrinterState, index: number) => {
   const color = slot?.color ?? undefined;
   return { name: `${color ? `${colorName(color)} ` : ""}${slot?.profile?.name ?? slot?.material ?? "filament"}`, slot: index + 1, color };
 };
+/** The color of each filament, by its number in the G-code: that of the spool it prints from. */
+export function filamentColors(entries: { paint_index: number; slot_index: number | null; requested?: { color?: string | null } }[], state: PrinterState): string[] {
+  const colors: string[] = [];
+  for (const { paint_index, slot_index, requested } of entries) {
+    colors[paint_index] = state.filament.slots.find(({ index }) => index === slot_index)?.color ?? requested?.color ?? "#888888";
+  }
+  return colors;
+}
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const slotName = (state: PrinterState, index: number) => {
@@ -74,6 +93,10 @@ const slotName = (state: PrinterState, index: number) => {
 export function reviewPrint(job: Job, file: StoredFile | null, state: PrinterState, slots: Map<number, number>): Prepared {
   if (job.status !== "ready" && job.status !== "sent") {
     throw new BridgeError(`Job ${job.id} is ${job.status}. Only a ready or sent job can print.`, "invalid_transition");
+  }
+  // The bridge would refuse it, and its card would close the one that follows the running print.
+  if (state.active_job_id && state.active_job_id !== job.id) {
+    throw new BridgeError(`Job ${state.active_job_id} is printing. Prepare this one when that print is over.`, "job_conflict");
   }
   const mapping = (job.slot_mapping?.entries ?? []).map((entry) => {
     const slot = slots.get(entry.paint_index) ?? entry.slot_index;
@@ -94,16 +117,10 @@ export function reviewPrint(job: Job, file: StoredFile | null, state: PrinterSta
   if (numbers?.estimated_duration_s) facts.push(["Time", duration(numbers.estimated_duration_s)]);
   if (numbers?.total_grams) facts.push(["Filament", `${Math.round(numbers.total_grams * 10) / 10} g`]);
   if (numbers?.process_preset) facts.push(["Quality", presetName(numbers.process_preset)]);
-  const amounts = facts.map(([, value]) => value).join(", ");
-  const filaments = mapping.map(({ slot_index }) => loaded(state, slot_index));
-  for (const { name, slot, color } of filaments) facts.push(["Using", `${capital(name)}, slot ${slot}`, color]);
-  const title = `Print ${job.name}?`;
-  const warnings = slice?.warnings ?? [];
-  const using = filaments.map(({ name, slot }) => `${name} from slot ${slot}`).join(" and ");
+  for (const { name, slot, color } of mapping.map(({ slot_index }) => loaded(state, slot_index))) facts.push(["Using", `${capital(name)}, slot ${slot}`, color]);
   return {
     action: { kind: "print", job: job.id, slice: slice?.slice_id ?? null, slots: slots.size ? mapping : null },
-    review: { kind: "print", title, facts, warnings, checks: Object.values(CHECKS), button: "Print" },
-    summary: [title, amounts && `${amounts}.`, using && `With ${using}.`, ...warnings].filter(Boolean).join("\n"),
+    review: { kind: "print", job_id: job.id, name: job.name, facts, warnings: slice?.warnings ?? [], colors: filamentColors(mapping, state), checks: CHECKS, button: "Print" },
   };
 }
 
@@ -112,22 +129,18 @@ export function reviewCancel(job: Job): Prepared {
     throw new BridgeError(`Job ${job.id} is ${job.status}, so there is no print to cancel.`, "no_active_print");
   }
   const facts: Review["facts"] = [];
-  if (job.progress) {
-    facts.push(["Done", `${Math.floor(job.progress.fraction * 100)}%`]);
-    if (job.progress.remaining_s !== null) facts.push(["Left", duration(job.progress.remaining_s)]);
-  }
-  const title = `Cancel ${job.name}?`;
+  const left = wholeMinutes(job.progress?.remaining_s);
+  if (job.progress) facts.push(["Done", `${percent(job.progress)}%`]);
+  if (left) facts.push(["Left", left]);
   const warnings = ["The part stops where it is and cannot be resumed."];
-  const progress = facts.map(([label, value]) => `${value} ${label.toLowerCase()}`).join(", ");
   return {
     action: { kind: "cancel", job: job.id },
-    review: { kind: "cancel", title, facts, warnings, checks: [], button: "Cancel print" },
-    summary: [title, progress && `${progress}.`, ...warnings].filter(Boolean).join("\n"),
+    review: { kind: "cancel", job_id: job.id, name: job.name, facts, warnings, checks: [], button: "Cancel print" },
   };
 }
 
 /** Runs a confirmed action. The bridge refuses it if the job or its slice changed since the review. */
-export async function perform(bridge: Bridge, action: Action, via: "mcp_elicitation" | "mcp_review"): Promise<string> {
+export async function perform(bridge: Bridge, action: Action): Promise<string> {
   if (action.kind === "cancel") {
     const job = await bridge.cancel(action.job);
     return `Cancelling ${job.name}.`;
@@ -135,7 +148,7 @@ export async function perform(bridge: Bridge, action: Action, via: "mcp_elicitat
   const job = await bridge.print(action.job, {
     ...(action.slice && { slice_id: action.slice }),
     ...(action.slots && { slot_mapping: action.slots }),
-    confirmation: { bed_clear: true, plate_in_place: true, confirmed_via: via },
+    confirmation: { bed_clear: true, plate_in_place: true, confirmed_via: "mcp_review" },
   });
   return job.status === "sending" ? `Sending ${job.name} to the printer. The print starts when it arrives.` : `Starting ${job.name}.`;
 }

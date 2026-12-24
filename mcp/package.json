@@ -9,7 +9,7 @@
   },
   "type": "module",
   "scripts": {
-    "vendor": "mkdir -p src/ui && cp node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js src/ui/mcp-app.vendor.js",
+    "vendor": "mkdir -p src/ui && cp node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js src/ui/mcp-app.vendor.js && NODE_PATH=node_modules esbuild src/ui/part.ts --bundle --minify --format=esm --target=es2022 --log-level=warning --outfile=src/ui/part.vendor.js",
     "postinstall": "npm run vendor",
     "generate": "npx openapi-typescript@7.13.0 ../api/openapi.yaml -o src/bridge-api.d.ts",
     "types": "wrangler types --strict-vars=false",
@@ -29,6 +29,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
     "@modelcontextprotocol/client": "2.6.0",
+    "three": "0.188.0",
     "typescript": "7.1.2",
     "vitest": "5.1.2",
     "wrangler": "4.177.0"

@@ -2,16 +2,23 @@ import { env } from "cloudflare:workers";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp/server";
 import { type AuthEnv, defaultHandler, signInProblem } from "./auth";
-import { APP_SCRIPT_PATH } from "./card";
+import { PART_SCRIPT_PATH } from "./card";
 import { defaultBridge } from "./connection";
 import { createEvents } from "./events";
+import { APP_SCRIPT_PATH } from "./frame";
 import { createServer } from "./mcp";
 import { SignInError } from "./signin";
 import { isWeb, web } from "./web";
 import appScript from "./ui/mcp-app.vendor.js";
+import partScript from "./ui/part.vendor.js";
+
+const scripts = new Map([
+  [APP_SCRIPT_PATH, appScript],
+  [PART_SCRIPT_PATH, partScript],
+]);
 
 const events = createEvents(defaultBridge);
-const mcpHandler = createMcpHandler(({ era }) => createServer(defaultBridge(), events, era));
+const mcpHandler = createMcpHandler(() => createServer(defaultBridge(), events));
 
 const provider = new OAuthProvider<AuthEnv>({
   apiRoute: "/mcp",
@@ -31,9 +38,10 @@ const provider = new OAuthProvider<AuthEnv>({
 export default {
   async fetch(request: Request, env: AuthEnv, ctx: ExecutionContext) {
     const { pathname } = new URL(request.url);
-    if (pathname === APP_SCRIPT_PATH) {
+    const script = scripts.get(pathname);
+    if (script) {
       // The card runs in the chat client's sandbox, on another origin.
-      return new Response(appScript, {
+      return new Response(script, {
         headers: { "Content-Type": "text/javascript", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600" },
       });
     }

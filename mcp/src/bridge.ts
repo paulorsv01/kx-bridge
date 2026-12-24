@@ -1,6 +1,7 @@
 // The only module that talks to KX-Bridge: over the BRIDGE Workers VPC Service
 // binding, to the bridge's MCP listener, with the mcp token. That listener
-// serves only the operations this server may use.
+// serves only the operations this server may use. The moves of a part are the
+// exception (connection.ts).
 import type { components, operations } from "./bridge-api";
 
 type Schemas = components["schemas"];
@@ -79,6 +80,8 @@ export class Bridge {
 
   files = (q: string | undefined, limit: number) => this.#json<FilesPage>("GET", "/files", { query: { q, limit } }).then((page) => page.files);
   file = (id: string) => this.#json<StoredFile>("GET", `/files/${id}`);
+  /** Only for the web interface's listener. The time limit covers the body too. */
+  toolpath = (id: string) => this.#send("GET", `/files/${id}/toolpath`, { timeoutMs: 60_000 });
   presets = () => this.#json<PresetCatalog>("GET", "/presets");
   /** `body` is a multipart form with one `file` part. It streams through. */
   upload = (body: ReadableStream, contentType: string) =>

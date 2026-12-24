@@ -12,5 +12,7 @@
     "isolatedModules": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  // It is of the web interface, with the browser's types, and esbuild bundles it.
+  "exclude": ["src/ui"]
 }

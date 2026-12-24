@@ -3,7 +3,7 @@
 import { env } from "cloudflare:workers";
 
 /** What a token is for. One made for a purpose never opens for another. */
-export type Purpose = "card" | "preview" | "review" | "form" | "upload" | "owner" | "signin";
+export type Purpose = "card" | "preview" | "toolpath" | "review" | "upload" | "owner" | "signin";
 
 const encoder = new TextEncoder();
 const encode = (bytes: Uint8Array) => bytes.toBase64({ alphabet: "base64url", omitPadding: true });

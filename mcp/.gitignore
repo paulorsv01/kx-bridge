@@ -6,4 +6,4 @@ dist/
 
 /wrangler.local.jsonc
 
-src/ui/mcp-app.vendor.js
+src/ui/*.vendor.js

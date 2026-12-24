@@ -1,5 +1,6 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
+import { webBridge } from "../src/connection";
 import { startSession } from "../src/signin";
 import { isWeb, web } from "../src/web";
 import { fakeProvider } from "./fake-provider";
@@ -56,4 +57,17 @@ it("takes changes only from its own pages", async () => {
 it("serves the document and its API, nothing else of the bridge", () => {
   expect(["/", "/api/v2/printer"].every(isWeb)).toBe(true);
   expect(["/mcp", "/server/files/upload", "/printer/print/start", "/api/version"].some(isWeb)).toBe(false);
+});
+
+// Catches a drawing that no chat can load: its script missing, or its moves asked of the listener that lacks them.
+it("serves what the card draws the part with", async () => {
+  const script = await (exports.default as { fetch(request: Request): Promise<Response> }).fetch(new Request(`${origin}/ui/part.js`));
+  expect(script.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  expect(await script.text()).toMatch(/export\s*\{[^}]*\bdrawPart\b/);
+  const asked = vi.spyOn(env.BRIDGE_UI, "fetch").mockResolvedValue(new Response("moves"));
+  await webBridge().toolpath("a".repeat(64));
+  const [url, init] = asked.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toMatch(/\/files\/a{64}\/toolpath$/);
+  expect(new Headers(init.headers).get("Authorization")).toBe("Bearer test-ui-token");
+  asked.mockRestore();
 });

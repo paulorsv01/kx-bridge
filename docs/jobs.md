@@ -120,7 +120,7 @@ The job stores the confirmation (`bed_clear`, `plate_in_place`, `confirmed_via`,
 **Who asks the person:**
 - **The interface** shows a dialog with the summary of the slice and two boxes, both empty at first. The Print button waits for both.
 - **OrcaSlicer:** the click on Print is the confirmation, because a person is at the slicer ([design.md D6](design.md#4-decisions)).
-- **The MCP:** the bridge cannot prove that a person answered. The [MCP server](../mcp/README.md#how-a-print-is-confirmed) is responsible for that, and never takes the answer from the model. If the client supports elicitation, it shows a form with the two boxes (`mcp_elicitation`). Otherwise the owner ticks them on the Worker's card in the chat or on its review page (`mcp_review`). No tool takes the two flags as arguments, not even when the user writes in the chat that the bed is clear.
+- **The MCP:** the bridge cannot prove that a person answered. The [MCP server](../mcp/README.md#how-a-print-is-confirmed) is responsible for that, and never takes the answer from the model. The owner ticks the two boxes on the Worker's card in the chat or on its review page (`mcp_review`). A client's own form would be `mcp_elicitation`, which the Worker does not use. No tool takes the two flags as arguments, not even when the user writes in the chat that the bed is clear.
 
 ## 3a. Origin
 
