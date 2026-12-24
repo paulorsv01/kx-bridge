@@ -180,6 +180,10 @@ impl Live {
 
     /// An unknown state keeps the phase and is logged once (scope item 13).
     fn known_phase(&mut self, raw: &str) -> Option<PrinterPhase> {
+        // Sent when a target temperature or another setting changes, in any phase.
+        if raw == "updated" && phase::is_printing(self.phase) {
+            return Some(self.phase);
+        }
         let phase = phase::from_raw(raw);
         if phase.is_none() && self.unknown_states.len() < 100 && self.unknown_states.insert(raw.to_owned()) {
             tracing::warn!(state = raw, "unknown printer state; keeping the current phase");
@@ -568,6 +572,17 @@ mod tests {
         live.print(&print("finished", 100.0), at(3));
         live.info(&info("finished", "free", 100.0), at(4));
         assert_eq!(snapshot(&live).progress, None);
+    }
+
+    #[test]
+    fn a_changed_setting_keeps_the_phase() {
+        let mut live = online();
+        for state in ["printing", "paused"] {
+            live.print(&print(state, 10.0), at(1));
+            let before = live.phase();
+            live.print(&print("updated", 10.0), at(2));
+            assert_eq!(live.phase(), before);
+        }
     }
 
     #[test]

@@ -101,7 +101,8 @@ The printer's raw state comes from `print/report` top-level `state` or from `inf
 |---|---|---|---|
 | `free` | idle | standby | standby |
 | `busy` | busy | standby | printing |
-| `preheating`, `auto_leveling`, `checking`, `updated`, `init` | preparing | printing | printing |
+| `preheating`, `auto_leveling`, `checking`, `init` | preparing | printing | printing |
+| `updated` | keep the phase during a print, otherwise preparing | printing | printing |
 | FW 2.0.x: `nozzle_heating`, `nozzle_cooling`, `nozzle_wiping`, `nozzle_purging`, `hotbed_heating`, `z_offset_calibrating`, `frequency_sweeping`, `extfilbox_filament_feeding`, `hotbed_cooling_off` | preparing | printing | printing |
 | `printing` | printing | printing | printing |
 | `pausing` | pausing | paused | paused |
@@ -117,6 +118,7 @@ The printer's raw state comes from `print/report` top-level `state` or from `inf
 
 Notes:
 - `busy` is mapped to its own phase, not to `printing`. It is the device-level flag, and the job state machine ignores it. **[?]** Whether `busy` ever appears without a `project.state` during a real print needs a capture.
+- `updated` says that a setting changed, such as the target temperature after the first layer. Firmware 1.2.0.6 sends it for about 3 s between two `printing` reports. [V] live, 2026-12-23
 - FW 2.0.x states were observed live on firmware 2.0.2.2 (`tests/test_fw2_print_states.py:1-25`). The owner's printer runs 1.2.0.6 (`api/fixtures/live-0.9.29/api_state.json`).
 - Progress is ignored while in `preparing`, because the printer sends per-step progress that would make it jump (`bridge_constants.py:48-58`, upstream issue 102).
 - Units on the wire: `print_time` and `remain_time` are **minutes** (×60 → seconds, `bridge_mqtt.py:145-148`), and `progress` is **percent** (÷100). Dryer durations are minutes, but values above 1440 are treated as seconds (`bridge_ams.py:469-478`).
