@@ -75,7 +75,7 @@ Connecting ──CONNACK ok──▶ Online ──I/O error / 15 s of silence─
 ```
 
 - **Timeouts:** TCP 5 s, TLS 5 s, CONNACK 3 s.
-- **Backoff:** 2, 4, 8, 15, 30, then 60 s, forever. It starts over only after a session of 30 s or more, so a printer that drops each session at once is not hammered. The first 5 failures are logged as warnings and the later ones at debug level.
+- **Backoff:** 2, 4, 8, then 10 s, forever, so a printer that was just switched on is back within seconds. It starts over only after a session of 30 s or more, so a printer that drops each session at once is not hammered. The first 5 failures are logged as warnings and the later ones at debug level.
 - **Socket options:** `SO_KEEPALIVE` with idle 5 s, interval 3 s and 3 probes, and on Linux `TCP_USER_TIMEOUT` 15 s. Keepalive alone does not notice an unplugged printer: with data in flight, the kernel falls back to `tcp_retries2`, which takes 13 to 30 minutes or more. [V] by unplugging a printer
 - **Subscription:** again after every connect.
 - **Link state:** `connecting`, `online` or `offline`, with the reason `unreachable`, `tls_failed`, `credentials_rejected` or `session_dropped`. `connection_lost` is raised after 15 s outside `online` ([events.md §5](../api/events.md)).
@@ -99,7 +99,7 @@ Outgoing envelope [V]:
 
 Incoming fields: `type`, `action`, `msgid` (optional), `timestamp`, `code`, `state`, `msg` and `data` (object, list or null). `code` 200 is success and 0 is a plain ACK. Any other code, for example 10112, or `state: "failed"` is a failure.
 
-Fields can be missing or change type: integers arrive as floats or strings, and `taskid` as a string or a number. A `taskid` of `""`, `"0"` or `"-1"` means that there is no task. A payload that is not a JSON object is logged and dropped.
+Fields can be missing or change type: integers arrive as floats or strings, and `taskid` as a string or a number. A `taskid` of `""`, `"0"` or `"-1"` means that the task has no id. That is so when nothing prints, and also during a print the bridge started (seen on firmware 1.2.0.6, which of the three was not recorded). A payload that is not a JSON object is logged and dropped.
 
 ## 7. State mapping (`PrinterPhase`)
 
@@ -193,7 +193,7 @@ Other topics are only logged, at debug level.
 |---|---|---|---|
 | `print/start` | slicer | section 8.4 | none: the printer's state confirms it (section 8.6) |
 | `print/pause`, `print/resume`, `print/stop` | slicer | `{"taskid": "<from print/report>"}` | 5 s, only to learn of a refusal |
-| `print/update` | **web** | `{"taskid":…,"settings":{"print_speed_mode":N}}`, `{"settings":{"target_nozzle_temp":N}}` or `{"settings":{"target_hotbed_temp":N}}`. **One setting per message.** | none |
+| `print/update` | **web** | `{"taskid":…,"settings":{"print_speed_mode":N}}`, `{"taskid":…,"settings":{"target_nozzle_temp":N}}` or `{"taskid":…,"settings":{"target_hotbed_temp":N}}`. **One setting per message.** | none |
 | `tempature/set`, when not printing | **web** | `{"type":0\|1\|2,"target_nozzle_temp":N,"target_hotbed_temp":B}`: type 0 nozzle, 1 bed, 2 both. Both targets are always present, and the unused one is 0, as Anycubic Slicer Next sends it. | none |
 | `multiColorBox/setInfo` | **web** | `{"multi_color_box":[{"id":box,"slots":[{"index":i,"type":"PLA","color":[r,g,b]}]}]}`. The printer must be idle and the slot loaded. | none; a refusal arrives as a failed `multiColorBox/report` |
 | `multiColorBox/feedFilament` | slicer | `{"multi_color_box":[{"id":box,"feed_status":{"slot_index":i,"type":1\|2\|3}}]}` | 5 s |

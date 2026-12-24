@@ -93,7 +93,7 @@ pub enum Command {
     /// which targets are set (at least one).
     SetTemperatureIdle { nozzle_target: Option<u16>, bed_target: Option<u16> },
     /// `print/update` on the web topic, one setting per message, while printing.
-    UpdatePrintSetting(PrintSetting),
+    UpdatePrintSetting { task_id: String, setting: PrintSetting },
     /// `multiColorBox/setInfo` on the web topic. Printer idle, slot loaded.
     SetSlotInfo { box_id: i32, slot_index: u8, material: String, color: ColorHex },
     /// `multiColorBox/feedFilament`.
@@ -120,7 +120,7 @@ impl Command {
             Self::LightControl { .. } => "light/control",
             Self::SetFanSpeed { .. } => "fan/setSpeed",
             Self::SetTemperatureIdle { .. } => "tempature/set",
-            Self::UpdatePrintSetting(_) => "print/update",
+            Self::UpdatePrintSetting { .. } => "print/update",
             Self::SetSlotInfo { .. } => "multiColorBox/setInfo",
             Self::FeedFilament { .. } => "multiColorBox/feedFilament",
             Self::PrintStart(_) => "print/start",
@@ -136,7 +136,7 @@ impl Command {
 /// One `print/update` setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrintSetting {
-    SpeedMode { task_id: String, mode: SpeedMode },
+    SpeedMode(SpeedMode),
     NozzleTarget(u16),
     BedTarget(u16),
 }

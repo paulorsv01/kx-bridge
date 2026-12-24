@@ -75,6 +75,8 @@ pub struct Live {
     raw_state: Option<String>,
     pub filename: Option<String>,
     pub task_id: Option<String>,
+    /// What the printer last reported in place of an id: `0` or `-1`.
+    pub placeholder_task: Option<String>,
     progress: Option<PrintProgress>,
     temperatures: TemperatureReport,
     fan_percent: Option<u8>,
@@ -99,6 +101,7 @@ impl Live {
             raw_state: None,
             filename: None,
             task_id: None,
+            placeholder_task: None,
             progress: None,
             temperatures: TemperatureReport::default(),
             fan_percent: None,
@@ -158,7 +161,8 @@ impl Live {
             layer: project.curr_layer,
             total_layers: project.total_layers,
         };
-        Some(self.observe(phase, raw, filename, task_id(project.task_id), measures, (None, None), at))
+        let task_id = self.named_task(project.task_id);
+        Some(self.observe(phase, raw, filename, task_id, measures, (None, None), at))
     }
 
     /// `None` for an ACK-shaped report: no state, no change.
@@ -176,10 +180,22 @@ impl Live {
         };
         let filename = report.filename.clone().filter(|f| !f.is_empty());
         let reason = (report.msg.clone().filter(|m| !m.trim().is_empty()), report.code);
-        Some(self.observe(phase, raw, filename, task_id(report.task_id.clone()), measures, reason, at))
+        let task_id = self.named_task(report.task_id.clone());
+        Some(self.observe(phase, raw, filename, task_id, measures, reason, at))
     }
 
-    /// An unknown state keeps the phase and is logged once (scope item 13).
+    /// The id of the task, if the printer gave it one. It fills the field with
+    /// `0` or `-1` when no task runs, and for prints started over the network.
+    fn named_task(&mut self, raw: Option<String>) -> Option<String> {
+        let id = raw.filter(|id| !id.is_empty())?;
+        if id == "0" || id == "-1" {
+            self.placeholder_task = Some(id);
+            return None;
+        }
+        Some(id)
+    }
+
+    /// An unknown state keeps the phase and is logged once.
     fn known_phase(&mut self, raw: &str) -> Option<PrinterPhase> {
         // Sent when a target temperature or another setting changes, in any phase.
         if raw == "updated" && phase::is_printing(self.phase) {
@@ -485,10 +501,6 @@ fn keep(field: &mut Option<String>, reported: &Option<String>) {
 
 fn percent(value: i64) -> u8 {
     value.clamp(0, 100) as u8
-}
-/// The firmware fills the field with these when no task runs.
-fn task_id(raw: Option<String>) -> Option<String> {
-    raw.filter(|id| !matches!(id.as_str(), "" | "0" | "-1"))
 }
 
 #[cfg(test)]

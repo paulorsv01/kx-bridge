@@ -67,8 +67,8 @@ impl Checker {
                 mode: ApplyMode::from(self.install_mode),
                 instructions: match self.install_mode {
                     InstallMode::Nix => {
-                        "Merge the server-config bump PR with a signed commit; home-server applies it within ~5 minutes \
-                         after CI passes."
+                        "Bring the server-config bump to main from a clone, with a signed commit. The server applies it \
+                         about 5 minutes after its checks pass."
                     }
                     InstallMode::Standalone => {
                         "Download the release archive, check it against SHA256SUMS and replace the binary."

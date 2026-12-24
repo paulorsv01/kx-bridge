@@ -158,15 +158,13 @@ pub fn encode_command(command: &Command) -> Request {
             });
             (Family::Web, data, FIRE_AND_FORGET)
         }
-        Command::UpdatePrintSetting(setting) => {
-            let data = match setting {
-                PrintSetting::SpeedMode { task_id, mode } => {
-                    json!({"taskid": task_id, "settings": {"print_speed_mode": mode.wire_value()}})
-                }
-                PrintSetting::NozzleTarget(t) => json!({"settings": {"target_nozzle_temp": t}}),
-                PrintSetting::BedTarget(t) => json!({"settings": {"target_hotbed_temp": t}}),
+        Command::UpdatePrintSetting { task_id, setting } => {
+            let settings = match setting {
+                PrintSetting::SpeedMode(mode) => json!({"print_speed_mode": mode.wire_value()}),
+                PrintSetting::NozzleTarget(t) => json!({"target_nozzle_temp": t}),
+                PrintSetting::BedTarget(t) => json!({"target_hotbed_temp": t}),
             };
-            (Family::Web, data, FIRE_AND_FORGET)
+            (Family::Web, json!({"taskid": task_id, "settings": settings}), FIRE_AND_FORGET)
         }
         Command::SetSlotInfo { box_id, slot_index, material, color } => {
             let data = json!({"multi_color_box": [{
@@ -591,6 +589,16 @@ mod tests {
                 "drying_settings":{"status":0,"target_temp":0,"duration":0,"remain_time":0},
                 "model_objects_skip_parts":[]}});
         assert_eq!(print_start_payload(&start), golden);
+    }
+
+    #[test]
+    fn every_print_setting_names_the_task() {
+        let data = |setting| {
+            let request = encode_command(&Command::UpdatePrintSetting { task_id: "77".into(), setting });
+            request.data
+        };
+        assert_eq!(data(PrintSetting::NozzleTarget(215)), json!({"taskid":"77","settings":{"target_nozzle_temp":215}}));
+        assert_eq!(data(PrintSetting::BedTarget(65)), json!({"taskid":"77","settings":{"target_hotbed_temp":65}}));
     }
 
     /// Units and retyped fields as the printer sends them.

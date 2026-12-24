@@ -251,6 +251,14 @@ impl Domain {
         self.active.as_ref().map(|a| &a.job)
     }
 
+    /// What names a job's print in a command. A print started over the network
+    /// can lack an id of its own. The printer then gets back the placeholder it
+    /// reported, or the one of `print/start`.
+    pub fn wire_task_id(&self, job: Option<&Job>) -> String {
+        let id = job.and_then(|job| job.printer_task_id.as_ref()).or(self.live.placeholder_task.as_ref());
+        id.cloned().unwrap_or_else(|| "-1".to_owned())
+    }
+
     pub fn job(&self, id: &JobId) -> CoreResult<(Job, JobInternal)> {
         self.store.get_job(id)?.ok_or_else(|| not_found(id))
     }
@@ -756,7 +764,7 @@ impl Domain {
                 return Err(problem(
                     ProblemCode::SlotsChanged,
                     format!(
-                        "slot {} no longer has {} loaded",
+                        "slot {} has no {} loaded",
                         entry.slot_index.map_or(0, |s| s + 1),
                         entry.requested.material
                     ),
@@ -945,10 +953,10 @@ impl Domain {
             return Err(wrong_status(&job, action.done()));
         }
         self.require_online()?;
-        let task_id = job
-            .printer_task_id
-            .clone()
-            .ok_or_else(|| problem(ProblemCode::PrinterBusy, "the printer has not reported the print's task id yet"))?;
+        if job.status == JobStatus::Starting && job.printer_task_id.is_none() {
+            return Err(problem(ProblemCode::PrinterBusy, "the printer has not confirmed the print yet"));
+        }
+        let task_id = self.wire_task_id(Some(&job));
         let command = match action {
             Control::Pause => Command::PrintPause { task_id },
             Control::Resume => Command::PrintResume { task_id },

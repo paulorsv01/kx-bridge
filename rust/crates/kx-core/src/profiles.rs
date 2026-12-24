@@ -100,7 +100,9 @@ impl Library {
             }
         }
         let generic = format!("Generic {family}");
-        match SYSTEM.iter().find(|p| p.name == generic) {
+        let exact = format!("GENERIC {}", material::normalize(raw));
+        let system = SYSTEM.iter().find(|p| material::normalize(&p.name) == exact);
+        match system.or_else(|| SYSTEM.iter().find(|p| p.name == generic)) {
             Some(profile) => slot_profile(profile, SlotProfileSource::Generic),
             None => SlotProfile {
                 id: generic.clone(),
@@ -237,6 +239,9 @@ mod tests {
         assert_eq!(pick("GEEETECH PLA Bas", None), ("Geeetech PLA Basic".into(), SlotProfileSource::RfidMatch));
         assert_eq!(library.slot_family("GEEETECH PLA Bas"), "PLA");
         assert_eq!(pick("Wood", None).0, "Generic WOOD");
+        assert_eq!(pick("PLASILK", None).0, "Generic PLA Silk");
+        assert_eq!(pick("PLA-CF", None).0, "Generic PLA-CF");
+        assert_eq!(pick("PLA+", None).0, "Generic PLA", "no profile of its own");
     }
 
     #[test]

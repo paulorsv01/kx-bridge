@@ -20,15 +20,10 @@ use crate::session::{Broken, Endpoint, Outgoing, Session};
 use crate::wire::{self, Envelope, Message, Request, Topics};
 use crate::{MqttCredentials, ProtoConfig, ProtoError, credentials, tls, upload};
 
-/// Reconnect delays (scope item 7); the last one repeats forever.
-const BACKOFF: [Duration; 6] = [
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-    Duration::from_secs(8),
-    Duration::from_secs(15),
-    Duration::from_secs(30),
-    Duration::from_secs(60),
-];
+/// Reconnect delays; the last one repeats forever, so a printer that was just
+/// switched on is back within seconds.
+const BACKOFF: [Duration; 4] =
+    [Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(10)];
 /// A session shorter than this does not reset the backoff, so a printer that
 /// accepts and drops us at once is not hammered every 2 s.
 const STABLE_SESSION: Duration = Duration::from_secs(30);

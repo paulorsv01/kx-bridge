@@ -90,7 +90,7 @@ Rules:
 4. **Losing the link changes no job.** The job keeps its status until the link returns and §6 settles it.
 5. `started_at` is the confirmed start, and `ended_at` the final transition. The printer's own `elapsed_s` is kept apart from them.
 
-`pause` needs a job in `preparing` or `printing`, `resume` one in `paused`, and `cancel` one that is on the printer, plus `confirm: true`. All three need the printer's `taskid`. While it is unknown they answer `409 printer_busy`.
+`pause` needs a job in `preparing` or `printing`, `resume` one in `paused`, and `cancel` one that is on the printer, plus `confirm: true`. All three name the print by the printer's `taskid`, or by the placeholder the printer reports in its place (`0` or `-1`). On firmware 1.2.0.6 a print started by the bridge got no id. While the job is `starting` and the printer has not confirmed it, they answer `409 printer_busy`.
 
 ## 3. Send vs print, and the confirmation rule
 
@@ -171,7 +171,7 @@ People name a material ("black PLA"), not a slot. Jobs created through `POST /jo
 
 **OrcaSlicer uploads (positional).** Used paint N prints from slot N. With filament sync the person already chose the slot of each filament in OrcaSlicer, so the bridge does not second-guess it. The mapping is `resolved` when slot N is loaded with the family the G-code declares for paint N. Otherwise it is `unsatisfiable`, and `/printer/print/start` answers 409. The colour does not matter here, so two similar spools never make such a print `ambiguous`.
 
-**Slicing uses the mapping.** Each slot has a filament profile: the one the user chose, else the one that matches the spool's RFID data, else `Generic <family>`. The slicer takes the preset with the name of that profile, else the first preset of the family. A family without a preset answers 422. [`rust/presets`](../rust/presets) has one filament preset, `Anycubic PLA KX`, so **the server slices only PLA today**. G-code sliced elsewhere can use any material. If the mapping is unresolved when the job is created, the family's preset is used and the job gets a warning: grams and time are then close, not exact.
+**Slicing uses the mapping.** Each slot has a filament profile: the one the user chose, else the one that matches the spool's RFID data, else `Generic <material>` (`Generic PLA Silk`), else `Generic <family>`. The slicer takes the preset with the name of that profile, else the first preset of the family. A family without a preset answers 422. [`rust/presets`](../rust/presets) has one filament preset, `Anycubic PLA KX`, so **the server slices only PLA today**. G-code sliced elsewhere can use any material. If the mapping is unresolved when the job is created, the family's preset is used and the job gets a warning: grams and time are then close, not exact.
 
 ## 5. Slicing
 

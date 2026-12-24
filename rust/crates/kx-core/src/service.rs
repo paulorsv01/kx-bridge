@@ -678,18 +678,11 @@ impl Core {
         self.require_online()?;
         let task_id = self.read(|domain| {
             let job = domain.active_job().filter(|job| job.started_at.is_some());
-            job.map(|job| job.printer_task_id.clone())
+            job.map(|job| domain.wire_task_id(Some(job)))
         });
-        match task_id {
-            Some(Some(task_id)) => {
-                let setting = PrintSetting::SpeedMode { task_id, mode: request.mode };
-                self.command(Command::UpdatePrintSetting(setting)).await
-            }
-            Some(None) => {
-                Err(problem(ProblemCode::PrinterBusy, "the printer has not reported the print's task id yet"))
-            }
-            None => Err(problem(ProblemCode::NoActivePrint, "the speed mode applies only to a running print")),
-        }
+        let task_id = task_id
+            .ok_or_else(|| problem(ProblemCode::NoActivePrint, "the speed mode applies only to a running print"))?;
+        self.command(Command::UpdatePrintSetting { task_id, setting: PrintSetting::SpeedMode(request.mode) }).await
     }
 
     async fn set_temperatures(&self, request: TemperaturesRequest) -> CoreResult<CommandAccepted> {
@@ -700,9 +693,11 @@ impl Core {
             return self.command(Command::SetTemperatureIdle { nozzle_target, bed_target }).await;
         }
         let settings = [nozzle_target.map(PrintSetting::NozzleTarget), bed_target.map(PrintSetting::BedTarget)];
+        let task_id = self.read(|d| d.wire_task_id(d.active_job()));
         let mut last = None;
         for setting in settings.into_iter().flatten() {
-            last = Some(self.command(Command::UpdatePrintSetting(setting)).await?);
+            let task_id = task_id.clone();
+            last = Some(self.command(Command::UpdatePrintSetting { task_id, setting }).await?);
         }
         last.ok_or_else(|| CoreError::validation(vec![FieldError::new("", "set a target")]))
     }
@@ -711,7 +706,7 @@ impl Core {
         update.validate().map_err(CoreError::validation)?;
         let slot = self.slot(index)?;
         let on_printer = update.material.is_some() || update.color.is_some();
-        let material = update.material.as_deref().map(str::trim).map(str::to_owned).or(slot.material.clone());
+        let material = update.material.as_deref().map(|m| m.trim().to_uppercase()).or(slot.material.clone());
         if on_printer {
             self.require_resting()?;
             if slot.status != SlotStatus::Loaded {

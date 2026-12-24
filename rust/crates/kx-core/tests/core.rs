@@ -15,9 +15,9 @@ use kx_core::ports::{
 };
 use kx_core::{CoreConfig, CoreDeps, CoreHandle, Surface};
 use kx_types::{
-    CameraStatus, CaptureState, ColorHex, DiscardRequest, EventsQuery, EventsStart, FeedDirection, FilamentPreset,
-    FileKind, InstallMode, Job, JobCreate, JobStatus, LightRequest, Link, LinkStatus, MaterialRequest, Patch,
-    PipelineState, PreferencesPatch, PresetCatalog, PresetValues, PrintConfirmation, PrintRequest, ProblemCode,
+    CameraStatus, CancelRequest, CaptureState, ColorHex, DiscardRequest, EventsQuery, EventsStart, FeedDirection,
+    FilamentPreset, FileKind, InstallMode, Job, JobCreate, JobStatus, LightRequest, Link, LinkStatus, MaterialRequest,
+    Patch, PipelineState, PreferencesPatch, PresetCatalog, PresetValues, PrintConfirmation, PrintRequest, ProblemCode,
     ProcessPreset, SettingsCatalog, SettingsSource, SlicerInfo, SlotUpdate, TemperaturesRequest, Timestamp,
 };
 use pretty_assertions::assert_eq;
@@ -554,8 +554,27 @@ async fn temperatures_use_the_wire_form_of_the_phase() {
     bench.until(|b| b.core.printer_state().active_job_id.is_some()).await;
     bench.core.set_temperatures(request).await.unwrap();
     let settings = [PrintSetting::NozzleTarget(210), PrintSetting::BedTarget(60)];
-    assert_eq!(bench.link.sent(), settings.map(Command::UpdatePrintSetting));
+    let update = |setting| Command::UpdatePrintSetting { task_id: "T1".into(), setting };
+    assert_eq!(bench.link.sent(), settings.map(update));
     assert_eq!(bench.core.feed_filament_slot(0, FeedDirection::Load).await.unwrap_err().code, ProblemCode::JobConflict);
+}
+
+/// Seen on firmware 1.2.0.6: a print started by the bridge got no id.
+#[tokio::test(start_paused = true)]
+async fn a_print_without_a_task_id_can_be_cancelled() {
+    for (reported, named) in [(Some("0"), "0"), (Some("-1"), "-1"), (Some(""), "-1"), (None, "-1")] {
+        let bench = Bench::new().await;
+        bench.link.report(Report::Print(PrintReport {
+            state: Some("printing".into()),
+            filename: Some("x.gcode".into()),
+            task_id: reported.map(str::to_owned),
+            ..PrintReport::default()
+        }));
+        bench.until(|b| b.core.printer_state().active_job_id.is_some()).await;
+        let job = bench.core.printer_state().active_job_id.clone().unwrap();
+        bench.core.cancel_job(Surface::Ui, job, CancelRequest { confirm: true }).await.unwrap();
+        assert_eq!(bench.link.sent(), [Command::PrintStop { task_id: named.into() }], "{reported:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -582,7 +601,7 @@ async fn slots_take_a_material_and_a_profile() {
     assert_eq!(wrong.field_errors[0].pointer, "/profile_id");
     assert_eq!(bench.link.sent(), [], "a profile is the bridge's business");
 
-    let update = SlotUpdate { material: Some("PETG".into()), ..SlotUpdate::default() };
+    let update = SlotUpdate { material: Some(" petg ".into()), ..SlotUpdate::default() };
     let slot = bench.core.update_filament_slot(0, update).await.unwrap();
     assert_eq!(slot.material.as_deref(), Some("PLA"), "unchanged until the printer reports it");
     let expected = Command::SetSlotInfo {
