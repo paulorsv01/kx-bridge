@@ -92,7 +92,7 @@ palette = { version = "0.7.7", default-features = false, features = ["std"] }
 # Tests (use under [dev-dependencies]).
 tempfile = "3.27"
 pretty_assertions = "1.4.1"
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 serde-saphyr = "3.1"
 regex = "1.13.2"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
